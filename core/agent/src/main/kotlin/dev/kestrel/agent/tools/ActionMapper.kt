@@ -1,5 +1,6 @@
 package dev.kestrel.agent.tools
 
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.port.CalendarFilter
@@ -32,7 +33,8 @@ object ActionMapper {
     /**
      * The proposal for the safety check. `share_media`'s [Proposal.shareCount] is left to the loop, which knows the kinds
      * of the task's media items. For `open_url` and `open_deep_link`, [receivingAppLabel] is the label of the app that
-     * opens the link, which the link's question names.
+     * opens the link, which the link's question names. For `web_fetch` with a web result's number, [resultAddress] is the
+     * address behind it ([DataPort.webAddresses]), which the safety check judges as the web's own (spec 12.1, D55).
      */
     fun proposal(
         call: AgentCall,
@@ -41,6 +43,7 @@ object ActionMapper {
         receivingPackage: String? = null,
         receivingAppLabel: String? = null,
         linkTargetPackage: String? = null,
+        resultAddress: String? = null,
     ): Proposal {
         fun of(kind: ActionKind, declared: Category? = null, target: TableEntry? = null, text: String? = null) =
             Proposal(call.tool, kind, declared, targetKey = target?.key, text = text, frontAppLabel = frontAppLabel)
@@ -73,6 +76,8 @@ object ActionMapper {
             is AgentCall.FindContact, is AgentCall.FindMedia, is AgentCall.ListEvents, AgentCall.ListNotifications,
             is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation, AgentCall.ListAlarms,
             -> of(ActionKind.READ_DATA)
+            is AgentCall.WebSearch -> of(ActionKind.SEARCH_WEB, text = call.query)
+            is AgentCall.WebFetch -> of(ActionKind.FETCH_URL).copy(link = resultAddress ?: call.address, fromWebResult = resultAddress != null)
             is AgentCall.SetAlarm, is AgentCall.SetTimer, is AgentCall.CreateEvent, is AgentCall.MediaControl, is AgentCall.Navigate ->
                 of(ActionKind.SETTINGS_DATA)
             is AgentCall.ShareMedia -> of(ActionKind.SHARE_MEDIA).copy(receivingPackage = receivingPackage, receivingAppLabel = receivingAppLabel)
@@ -135,6 +140,7 @@ object ActionMapper {
     /**
      * Runs a data tool, or returns null for a call that is none. `share_media` needs [sharePackage], the package that the
      * loop resolved from the app's name, and `delete_contact` [contactRef], the handle of the found contact that it names.
+     * [spent] gets the cost of a `web_search`. `web_fetch` reads [resultAddress], when it named a web result, so that it fetches the address that the check judged.
      * [shown] gives a result line's values as the request would show them, which `list_events`' `calendar` is matched
      * against ([CalendarPick]). [now] is the phone's time when the call runs, from which its days and set_alarm's plan
      * ([AlarmPlan]) are read.
@@ -146,6 +152,8 @@ object ActionMapper {
         shown: (DataLine) -> List<String>,
         sharePackage: String? = null,
         contactRef: String? = null,
+        resultAddress: String? = null,
+        spent: (ModelUsage) -> Unit = {},
     ): DataResult? {
         val today = now.toLocalDate()
         return when (call) {
@@ -183,6 +191,8 @@ object ActionMapper {
             AgentCall.ListAlarms -> DataResult.Opens(port.showAlarms(), LIST_ALARMS_DONE)
             is AgentCall.MediaControl -> port.mediaControl(call.action)
             is AgentCall.Navigate -> port.navigate(call.app, call.to, call.mode)
+            is AgentCall.WebSearch -> port.webSearch(call.query, spent)
+            is AgentCall.WebFetch -> port.webFetch(resultAddress ?: call.address)
             else -> null
         }
     }

@@ -1,8 +1,10 @@
 package dev.kestrel.app.settings
 
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Tools
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,5 +31,18 @@ class ModelBriefingTest {
         assertTrue(briefing.startsWith(SystemPrompt.of(screenOnly, marked = false)))
         assertTrue(Tools.offered(screenOnly).all { briefing.contains("\n\n${it.name}: ${it.description}\n") })
         assertFalse(briefing.contains("\n\n${Tools.LIST_SMS}: "))
+    }
+
+    // D55: the briefing is what a round with the owner's network access sends.
+    @Test
+    fun theBriefingFollowsNetworkAccess() {
+        for ((access, search) in NetworkAccess.entries.flatMap { listOf(it to false, it to true) }) {
+            val capabilities = Capabilities.of(dataTools = true, access, search)
+            val briefing = ModelBriefing.text(marked = false, capabilities)
+
+            assertTrue(briefing.startsWith(SystemPrompt.of(capabilities, marked = false)))
+            assertEquals(access == NetworkAccess.FULL, briefing.contains("\n\n${Tools.WEB_FETCH}: "))
+            assertEquals(access == NetworkAccess.FULL && search, briefing.contains("\n\n${Tools.WEB_SEARCH}: "))
+        }
     }
 }

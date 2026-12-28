@@ -21,7 +21,8 @@ import dev.kestrel.safety.SafetyCheck
 import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.ShareCount
 import dev.kestrel.screen.model.ScreenTree
-import java.time.LocalDateTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -77,12 +78,16 @@ internal class DataSteps(private val run: TaskRun) {
             if (found.isEmpty()) return Done(call.tool, Outcome.Failed(ActionMapper.FIND_FIRST))
             found.getOrNull(delete.contact - 1) ?: return Done(call.tool, Outcome.Failed("find_contact's newest result has no contact ${delete.contact}"))
         }
+        // web_fetch names a web result of the task by its number there; its address is the web's, never the model's (D55).
+        val resultAddress = (call as? AgentCall.WebFetch)?.number?.let { number ->
+            run.ports.data.webAddresses[number] ?: return Done(call.tool, Outcome.Failed("no web result of this task has the number $number"), detail = detail(call))
+        }
         // The phone's time of the call, which its days and set_alarm's plan are read from, once (plan 9A).
         val now = run.ports.clock.now().toLocalDateTime()
         while (true) {
             if (run.gate()) return Done(call.tool, result = ScreenSteps.PAUSED, summary = "Step ${run.replies}: the task was paused; nothing was done.", last = "paused; nothing was done", after = run.fresh(), progress = false, executed = false)
             val before = run.fresh()
-            var proposal = ActionMapper.proposal(call, run.observation.table, run.observation.appLabel, receivingPackage = sharePackage, receivingAppLabel = receivingLabel)
+            var proposal = ActionMapper.proposal(call, run.observation.table, run.observation.appLabel, receivingPackage = sharePackage, receivingAppLabel = receivingLabel, resultAddress = resultAddress)
             if (call is AgentCall.ShareMedia) proposal = proposal.copy(shareCount = count(call.items))
             if (contact != null) proposal = proposal.copy(contactName = contact.name, contactNumber = contact.number)
             val go = when (val clearance = run.decide(proposal, before, call.tool, null)) {
@@ -91,8 +96,9 @@ internal class DataSteps(private val run: TaskRun) {
                 is Clearance.Go -> clearance
             }
             val front = ScreenTree.frontWindow(before)?.packageName
-            val result = runAllowed(call, sharePackage, front, now, contact?.ref) ?: return Done(call.tool, Outcome.PermissionRefused)
+            val result = runAllowed(call, front) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
+            if (result is DataResult.Text) return page(call, result)
             var scheduled: DataResult.Ok? = null
             var stop: String? = null
             // The app's screen that the tool prepared opens only through the launch check (plan 6B-basefix).
@@ -145,6 +151,15 @@ internal class DataSteps(private val run: TaskRun) {
         }
     }
 
+    // The page of a long text that [call] asks for. Each page is a step of its own, so that `finish` can name it. The
+    // redaction of a text of 2 MB takes seconds, so it never runs on the round's own thread.
+    private suspend fun page(call: AgentCall, result: DataResult.Text): Done {
+        val text = withContext(Dispatchers.Default) { LongText(result, run.redactor, run.quoting) }
+        val page = text.page((call as? AgentCall.WebFetch)?.page ?: 1, call.tool)
+            ?: return Done(call.tool, Outcome.Failed(if (text.size == 1) "the text has only 1 page" else "the text has only ${text.size} pages"), detail = detail(call))
+        return Done(call.tool, Outcome.DataOk(1), detail = detail(call), data = page)
+    }
+
     // The items of a failed result that tell the model how to go on, as a result's text; null without any.
     private fun failedLines(result: DataResult.Failed): Redacted? =
         result.lines.takeIf { it.isNotEmpty() }?.let { DataResultText.of(DataResult.Ok(it), run.redactor, run.quoting) }
@@ -153,9 +168,9 @@ internal class DataSteps(private val run: TaskRun) {
     // leaves as it is (plan 9A: list_events' calendar is matched against the calendars' line as the model saw it).
     private fun shown(line: DataLine): List<String> = DataResultText.values(line, Redactor(run.redactor.vault.copy()), run.quoting)
 
-    // Runs the tool; asks for a missing permission or access once and runs it again. Null: the owner refused (D12).
-    private suspend fun runAllowed(call: AgentCall, sharePackage: String?, front: String?, now: LocalDateTime, contactRef: String? = null): DataResult? {
-        val first = ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
+    // Runs [call]'s [tool]; asks for a missing permission or access once and runs it again. Null: the owner refused (D12).
+    private suspend fun runAllowed(call: AgentCall, front: String?, tool: suspend () -> DataResult?): DataResult? {
+        val first = tool() ?: return DataResult.Failed(NOT_DATA)
         when (first) {
             is DataResult.NeedsPermission -> {
                 val end = run.waitForOwner { run.ports.owner.askPermission(first.permissions, why(call)) }
@@ -172,7 +187,7 @@ internal class DataSteps(private val run: TaskRun) {
         }
         // Back to the task's app before the tool runs again (D12, D15).
         if (front != null) run.launches.returnTo(front)
-        val again = ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
+        val again = tool() ?: return DataResult.Failed(NOT_DATA)
         return when (again) {
             is DataResult.NeedsPermission -> null
             is DataResult.NeedsAccess -> DataResult.Failed(NO_ACCESS)
@@ -254,6 +269,8 @@ internal class DataSteps(private val run: TaskRun) {
         is AgentCall.ListSms -> call.from?.let { run.redactor.redact(it) }
         is AgentCall.MediaControl -> call.action.name.lowercase(Locale.ROOT)
         is AgentCall.Navigate -> call.app.name.lowercase(Locale.ROOT)
+        is AgentCall.WebSearch -> run.redactor.redact(call.query)
+        is AgentCall.WebFetch -> listOfNotNull(run.redactor.redact(call.address), "page ${call.page}".takeIf { call.page != 1 }).joinToString(", ")
         else -> null
     }
 

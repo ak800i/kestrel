@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
@@ -24,6 +25,7 @@ import dev.kestrel.app.agent.LogTaskLog
 import dev.kestrel.app.agent.PermissionActivity
 import dev.kestrel.app.agent.Permissions
 import dev.kestrel.app.agent.RoundModels
+import dev.kestrel.app.agent.WebAccess
 import dev.kestrel.app.assist.KestrelAssistantService
 import dev.kestrel.app.commands.CommandEnvironment
 import dev.kestrel.app.commands.CommandOptions
@@ -170,6 +172,8 @@ import dev.kestrel.privacy.network.NetworkLogWriter
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
+import dev.kestrel.privacy.web.PageRenderer
+import dev.kestrel.privacy.web.WebClient
 import dev.kestrel.providers.catalog.Catalog
 import dev.kestrel.providers.chat.CacheFields
 import dev.kestrel.providers.cost.Spending
@@ -314,6 +318,9 @@ object SettingKeys {
     /** The Advanced page's settings: the owner's choice for "Mark untrusted text" (design D13 of sub-project 6). */
     val ADVANCED = SettingKey("advanced", AdvancedSettings.serializer(), AdvancedSettings())
 
+    /** The choice of the page "Network access" (spec 15, D55), restricted until the owner changes it. */
+    val NETWORK_ACCESS = SettingKey("network-access", NetworkAccess.serializer(), NetworkAccess.RESTRICTED)
+
     // sub-project 7: keys
 
     /**
@@ -385,23 +392,23 @@ class AppGraph(context: Context) {
      */
     val providerHttp: ProviderHttp by lazy { providerHttpOver(network.callFactory) }
 
+    /** Kestrel's version as its User-Agent names it. */
+    private val versionName: String by lazy { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "0" }
+
     /**
      * The providers' requests by [providerHttp]'s one rule, over [calls]: the gateway's call factory, or one that wraps it,
      * as the debug hook provider-live's agent case does to read an error reply's identifiers (plan 9A, Task 2).
      */
-    internal fun providerHttpOver(calls: Call.Factory): ProviderHttp {
-        val version = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "0"
-        return ProviderHttp(
-            calls = calls,
-            decorator = { builder, meta ->
-                meta.taskId?.let { builder.tag(TaskTag::class.java, TaskTag(it)) }
-                meta.logPath?.let { builder.tag(LogPathTag::class.java, LogPathTag(it)) }
-                if (builder.build().header("User-Agent") == null) builder.header("User-Agent", "Kestrel/$version")
-            },
-            classify = { error -> if (error is BlockedRequestException) ProviderError.NotAllowed else null },
-            clock = networkClock::nowMillis,
-        )
-    }
+    internal fun providerHttpOver(calls: Call.Factory): ProviderHttp = ProviderHttp(
+        calls = calls,
+        decorator = { builder, meta ->
+            meta.taskId?.let { builder.tag(TaskTag::class.java, TaskTag(it)) }
+            meta.logPath?.let { builder.tag(LogPathTag::class.java, LogPathTag(it)) }
+            if (builder.build().header("User-Agent") == null) builder.header("User-Agent", "Kestrel/$versionName")
+        },
+        classify = { error -> if (error is BlockedRequestException) ProviderError.NotAllowed else null },
+        clock = networkClock::nowMillis,
+    )
 
     /** The provider catalog that the app bundles (design spec, section 10.2), read from the assets on first use. */
     val catalog: Catalog by lazy { BundledCatalog.read(appContext) }
@@ -703,6 +710,14 @@ class AppGraph(context: Context) {
         RoundModels(debuggable, { settings.get(SettingKeys.AGENT_LIVE_SESSION) }, appModels::port, appModels::runChoice)
     }
 
+    // Built on first use, like the gateway.
+    private val webClient: WebClient by lazy { WebClient(network, versionName) }
+
+    private val pageRenderer: PageRenderer by lazy { PageRenderer(appContext, webClient) }
+
+    /** The web access of a round with Full network access (D55). */
+    private val webAccess = WebAccess(networkPolicy::openWeb, { address, taskId -> webClient.get(address, taskId) }, { page, taskId -> pageRenderer.render(page, taskId) })
+
     /** What each round of a goal needs from Kestrel's parts (design 5.5 and 7.1 of sub-project 7); the debug hooks read it. */
     internal val goalEnvironment: AppGoalEnvironment by lazy {
         AppGoalEnvironment(
@@ -717,6 +732,7 @@ class AppGraph(context: Context) {
             eyes = { agentEyes },
             showBadges = { session, badges -> showAgentBadges(session, badges) },
             hideBadges = { session -> hideAgentBadges(session) },
+            webAccess = webAccess,
             knownNames = { contacts.contacts().orEmpty().flatMap { it.names }.toSet() },
             debuggable = debuggable,
             report = reportFailure,

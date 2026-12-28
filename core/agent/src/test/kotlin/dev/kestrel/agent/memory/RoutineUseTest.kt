@@ -174,4 +174,36 @@ class RoutineUseTest {
         assertEquals("a touch", ReplayOutcome.NotCounted, touched.outcome())
         assertTrue(touched.model.requests.isEmpty())
     }
+
+    private val timer = RoutineStep(Tools.SET_TIMER, arguments = buildJsonObject { put("seconds", 180); put("label", "tea") })
+
+    // Review of 1.4.0's Task 3: the round's settings bound a routine as they bound the model. With "Use data tools" off, a
+    // routine with a data tool runs no step, is not counted as failing, and Kestrel says why the agent takes over.
+    @Test
+    fun aRoutineWithAToolThatTheOwnerTurnedOffRunsNoStepAndIsHandedOverWithAWord() = runTest {
+        val screenOnly = AgentSettings(safety = SafetySettings(testMode = false), datamarking = false, dataTools = false)
+        val tap = step(Tools.TAP, chats, "Ana Petrović", before = chats, after = chats)
+
+        val off = replay(check(tap, timer), chats, settings = screenOnly)
+        assertEquals(ReplayOutcome.NotCounted, off.outcome())
+        assertTrue(off.data.calls.isEmpty() && off.screen.actions.isEmpty())
+        assertTrue(off.requestText(0).contains("failed at step 2 of 2: the owner's settings turn its tool off, so none of its steps ran"))
+        assertEquals(listOf("Your saved routine needs a tool that you turned off in Kestrel's settings, so I'll do it step by step."), off.owner.said)
+
+        val on = replay(check(tap, timer), chats) { data.answer("set_timer", DataResult.Ok(emptyList())) }
+        assertEquals(ReplayOutcome.Replayed, on.outcome())
+        assertEquals(listOf("set_timer"), on.data.calls)
+        val screenRoutine = replay(check(wait, tap), chats, settings = screenOnly)
+        assertEquals("a routine of screen steps alone", 1, screenRoutine.screen.actions.size)
+    }
+
+    @Test
+    fun aRoutineWithAWebToolRunsNothingWhileNetworkAccessIsRestricted() = runTest {
+        val fetch = RoutineStep(Tools.WEB_FETCH, arguments = buildJsonObject { put("address", "https://kestrel.example/") })
+
+        val replayed = replay(check(wait, fetch), chats) { data.answer("web_fetch", DataResult.Ok(emptyList())) }
+
+        assertEquals(ReplayOutcome.NotCounted, replayed.outcome())
+        assertTrue(replayed.data.calls.isEmpty())
+    }
 }

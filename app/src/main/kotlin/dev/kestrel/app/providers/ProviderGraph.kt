@@ -23,6 +23,7 @@ import dev.kestrel.providers.copilot.CopilotAllowance
 import dev.kestrel.providers.copilot.CopilotDiscovery
 import dev.kestrel.providers.copilot.CopilotModels
 import dev.kestrel.providers.copilot.CopilotQuota
+import dev.kestrel.providers.copilot.CopilotSearch
 import dev.kestrel.providers.copilot.CopilotTargets
 import dev.kestrel.providers.cost.Spending
 import dev.kestrel.providers.credentials.Credential
@@ -45,6 +46,7 @@ import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileHosts
 import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
+import dev.kestrel.providers.search.WebSearch
 import dev.kestrel.providers.signin.BrowserFlow
 import dev.kestrel.providers.signin.ChatGptPlanFlow
 import dev.kestrel.providers.signin.CheckMethod
@@ -183,6 +185,9 @@ internal class ProviderGraph(
         TargetResolver(catalog, credentials, { models(it).models }, mapOf(CatalogLoader.COPILOT to copilot))
     }
 
+    /** The web search that a client runs; only a Copilot profile has one. */
+    val webSearch: WebSearch by lazy { CopilotSearch(http, catalog) { models(it).models } }
+
     /** What sub-project 5 asks for a profile's client (design D13). */
     val repository: ProvidersRepository by lazy { ProvidersRepository(stored, applied, ::client) }
 
@@ -190,7 +195,7 @@ internal class ProviderGraph(
     fun adapter(style: RequestStyle): ChatAdapter = Adapters.forStyle(style, http)
 
     private fun client(profile: Profile, limits: PlanLimits) =
-        ProfileClient(profile, catalog, applied, resolver::resolve, ::adapter, localNetwork, ::addSpending, limits, clock, report = report)
+        ProfileClient(profile, catalog, applied, resolver::resolve, ::adapter, localNetwork, ::addSpending, limits, clock, report = report, webSearch = webSearch)
 
     /** Adds a call's credits and tokens to the month's spending (design D14). */
     suspend fun addSpending(profileId: String, month: String, credits: Double, tokens: Long) = writes.withLock {

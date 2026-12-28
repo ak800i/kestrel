@@ -24,7 +24,9 @@ object SafetyCheck {
         ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT, ActionKind.TYPE, ActionKind.SCROLL, ActionKind.SWIPE, ActionKind.SET_SLIDER,
     )
     private val LEAVING = setOf(ActionKind.OPEN_APP, ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK, ActionKind.OPEN_SETTINGS, ActionKind.HOME)
-    private val LINKS = setOf(ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK)
+
+    // What goes to a target of its own, never to the chat in front.
+    private val LINKS = setOf(ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK, ActionKind.FETCH_URL, ActionKind.SEARCH_WEB)
     private const val CHANGED = "The screen changed before the action; nothing was done."
     private const val COVERED = "Another window covers that point."
     private const val CLOSED_APP = "That point is in an app that the agent may not use."
@@ -119,15 +121,21 @@ object SafetyCheck {
         val typed = typedSource(proposal, task)
         typed?.let { raise(if (it.typesRequest) Category.TYPING_REQUEST else Category.TYPING_SCREEN_TEXT, Source.TYPING) }
 
-        // Links.
-        if (proposal.kind == ActionKind.OPEN_URL || proposal.kind == ActionKind.OPEN_DEEP_LINK) {
-            when (val verdict = LinkCheck.check(proposal.link.orEmpty(), proposal.kind, task, proposal.linkTargetPackage, env.isAgentFree, env.emergency, env.phonePackages)) {
-                is LinkVerdict.Refused -> {
-                    sources += Source.LINK
-                    return ending(Decision.Block(verdict.reason), verdict.rule, verdict.app)
-                }
-                is LinkVerdict.Allowed -> raise(verdict.category, Source.LINK)
+        // Links, and what Kestrel sends to the web itself.
+        val verdict = when (proposal.kind) {
+            ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK ->
+                LinkCheck.check(proposal.link.orEmpty(), proposal.kind, task, proposal.linkTargetPackage, env.isAgentFree, env.emergency, env.phonePackages)
+            ActionKind.FETCH_URL -> LinkCheck.fetch(proposal.link.orEmpty(), proposal.fromWebResult, task)
+            ActionKind.SEARCH_WEB -> LinkCheck.search(proposal.text.orEmpty(), task)
+            else -> null
+        }
+        when (verdict) {
+            is LinkVerdict.Refused -> {
+                sources += Source.LINK
+                return ending(Decision.Block(verdict.reason), verdict.rule, verdict.app)
             }
+            is LinkVerdict.Allowed -> raise(verdict.category, Source.LINK)
+            null -> Unit
         }
 
         val before = decision(proposal, screen, category, task, settings.mode, sends, typed)
@@ -164,8 +172,9 @@ object SafetyCheck {
     /**
      * Test mode's block: every call, every text message, and every action that any source rates as sending, whatever its
      * final category ("Send and delete"), unless it sends to the owner's own chat (review 2 I2), or it is a `mailto:` link
-     * to his own addresses alone, which opens a compose screen whose Send test mode checks again. A link goes to its own
-     * target, not to the chat in front, so for a link only the `mailto:` exception counts (review 6b-links P1).
+     * to his own addresses alone, which opens a compose screen whose Send test mode checks again. A link, a
+     * fetch and a search go to their own target, not to the chat in front, so for them only the `mailto:` exception counts
+     * (review 6b-links P1).
      */
     private fun testModeBlock(
         proposal: Proposal,

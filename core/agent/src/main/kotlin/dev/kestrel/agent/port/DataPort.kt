@@ -1,5 +1,6 @@
 package dev.kestrel.agent.port
 
+import dev.kestrel.agent.ModelUsage
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -64,7 +65,25 @@ interface DataPort {
     /** Deletes the contact whose handle [ref] a `find_contact` line of this task carried, with every account's copy of it. */
     suspend fun deleteContact(ref: String): DataResult
 
-    /** Drops the task's media item table. */
+    /**
+     * Searches the web for [query], when the profile's provider has a search, and numbers the results (`w1`, `w2`, …) for
+     * the task (D55). [spent] gets what the search cost as soon as the provider has answered, also when it found nothing.
+     */
+    suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit): DataResult
+
+    /**
+     * Reads the page at the https [address], which the safety check has judged, and numbers the page and its links for the
+     * task (D55). The agent reads the whole text in pages, so a call for a later page asks for the same address again.
+     */
+    suspend fun webFetch(address: String): DataResult
+
+    /**
+     * The address behind each number that a web result of this task has. The web wrote it, or answered at it after the
+     * safety check had judged it, so a fetch of it sends nothing new (D55).
+     */
+    val webAddresses: Map<String, String>
+
+    /** Drops the task's media item table and its web results' numbers. */
     fun forgetTask()
 
     companion object {
@@ -138,6 +157,15 @@ sealed interface DataResult {
      */
     data class Ok(val lines: List<DataLine>, val note: String? = null, val footer: String? = null) : DataResult {
         override fun toString(): String = "Ok(lines=${lines.size}, note=${note != null}, footer=${footer != null})"
+    }
+
+    /**
+     * One long untrusted [text], whole and not redacted: the agent redacts it, cuts it and gives the model one page of it
+     * (D55). [header] names it: its fixed part is what a call for another page names it by, such as `w5`. [items] are what
+     * the text leads to, such as a web page's links, and [cut] says that the text is only the beginning of a longer one.
+     */
+    data class Text(val header: DataLine, val text: String, val items: List<DataLine> = emptyList(), val cut: Boolean = false) : DataResult {
+        override fun toString(): String = "Text(text=${text.length} chars, items=${items.size}, cut=$cut)"
     }
 
     data class NeedsPermission(val permissions: List<String>) : DataResult

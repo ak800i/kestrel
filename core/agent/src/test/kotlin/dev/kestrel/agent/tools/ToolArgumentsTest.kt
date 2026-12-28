@@ -2,6 +2,7 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.goal.ItemState
@@ -25,6 +26,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -52,7 +54,7 @@ class ToolArgumentsTest {
     }
 
     private fun parse(name: String, json: String, table: ObservationTable = this.table): ParsedCall =
-        ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, table, vault)
+        ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, table, vault, Capabilities.ALL)
 
     private fun valid(name: String, json: String): AgentCall = (parse(name, json) as ParsedCall.Valid).call
 
@@ -266,7 +268,7 @@ class ToolArgumentsTest {
 
     @Test
     fun aSlidersTargetMustBeASliderAndItsPercentFrom0To100() {
-        fun parse(name: String, json: String) = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, sliders, vault)
+        fun parse(name: String, json: String) = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, sliders, vault, Capabilities.ALL)
 
         assertEquals(
             ParsedCall.Valid(AgentCall.SetSlider(2, 30, "dim it", Category.ORDINARY_SETTINGS)),
@@ -403,6 +405,60 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.BAD_FORMAT, "date"), fault("set_alarm", """{"hour": 10, "minute": 45, "date": "next week"}"""))
     }
 
+    // D55: a search takes words, and a fetch a web result's number or an https address, with a page from 1.
+    @Test
+    fun theWebToolsTakeWordsAndAResultsNumberOrAnHttpsAddress() {
+        assertEquals(AgentCall.WebSearch("kestrel hovering"), valid("web_search", """{"query": "kestrel hovering"}"""))
+        assertEquals(CallFault(CallRule.TOO_LONG, "query"), fault("web_search", """{"query": "${"x".repeat(201)}"}"""))
+        val numbered = valid("web_fetch", """{"address": "w12", "page": 3}""") as AgentCall.WebFetch
+        assertEquals(AgentCall.WebFetch("w12", 3) to "w12", numbered to numbered.number)
+        val typed = valid("web_fetch", """{"address": " https://kestrel.example/a "}""") as AgentCall.WebFetch
+        assertEquals(AgentCall.WebFetch("https://kestrel.example/a", 1) to null, typed to typed.number)
+        val longest = "https://kestrel.example/".padEnd(2_048, 'a')
+        assertEquals(AgentCall.WebFetch(longest), valid("web_fetch", """{"address": "$longest"}"""))
+        assertEquals("The argument address is longer than 2048 characters.", invalid("web_fetch", """{"address": "${longest}a"}"""))
+        assertEquals(CallFault(CallRule.TOO_LONG, "address"), fault("web_fetch", """{"address": "${longest}a"}"""))
+        assertEquals(CallFault(CallRule.OUT_OF_RANGE, "page"), fault("web_fetch", """{"address": "w1", "page": 0}"""))
+        for (address in listOf("http://kestrel.example/", "kestrel.example", "w", "w1 w2", "m1", "file:///sdcard/a.txt")) {
+            assertEquals(address, CallFault(CallRule.BAD_FORMAT, "address"), fault("web_fetch", """{"address": "$address"}"""))
+        }
+    }
+
+    // D55 and design D17: a placeholder has no place in what goes to the web, whether the vault holds it or not.
+    @Test
+    fun aPlaceholderInAWebToolFailsTheCall() {
+        val code = Redactor(vault).redact("Your code is 482913")
+        assertTrue(code, code.contains("[OTP_1]"))
+
+        assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "query"), fault("web_search", """{"query": "what is [OTP_1]"}"""))
+        assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "address"), fault("web_fetch", """{"address": "https://kestrel.example/[OTP_1]"}"""))
+        assertEquals(CallFault(CallRule.PLACEHOLDER_UNKNOWN, "query"), fault("web_search", """{"query": "what is [CARD_7]"}"""))
+    }
+
+    // D55: with web access off, a call of its tools gets what the model can do instead, by a rule of its own; without data
+    // tools, the round has no such tool.
+    @Test
+    fun aWebToolThatTheOwnerTurnedOffIsRefusedWithWhatToDoInstead() {
+        fun refused(name: String, capabilities: Capabilities) =
+            ToolArguments.parse(name, Json.parseToJsonElement("""{"query": "x", "address": "w1"}""").jsonObject, table, vault, capabilities)
+
+        val off = ParsedCall.Invalid(
+            "Web access is off; the owner can turn it on in Kestrel's settings under Network access. Use open_url to open the page on the screen.",
+            CallFault(CallRule.TOOL_OFF),
+        )
+        for (tool in Tools.WEB) {
+            assertEquals(off, refused(tool, Capabilities.of(dataTools = true, NetworkAccess.RESTRICTED)))
+            assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused(tool, Capabilities.of(dataTools = false, NetworkAccess.FULL)) as ParsedCall.Invalid).fault)
+        }
+        // Full access without a search service: the search goes to the screen, and web_fetch works.
+        assertEquals(
+            ParsedCall.Invalid("Kestrel has no web search. Open a search on the screen with open_url, or read a page whose address you know with web_fetch.", CallFault(CallRule.TOOL_OFF)),
+            refused("web_search", Capabilities.of(dataTools = true, NetworkAccess.FULL)),
+        )
+        assertTrue(refused("web_fetch", Capabilities.of(dataTools = true, NetworkAccess.FULL)) is ParsedCall.Valid)
+        assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused("web_browse", Capabilities(dataTools = true)) as ParsedCall.Invalid).fault)
+    }
+
     // Plan 9A: finish cites an earlier command's data note by its command and step, and a command only with its step.
     @Test
     fun evidenceGivesACommandOnlyWithItsStep() {
@@ -448,6 +504,8 @@ class ToolArgumentsTest {
             "delete_contact" to """"contact": 1""",
             "search_conversations" to """"query": "Ana"""",
             "list_alarms" to """"unused": 1""",
+            "web_search" to """"query": "kestrels"""",
+            "web_fetch" to """"address": "w1"""",
         )
     }
 }

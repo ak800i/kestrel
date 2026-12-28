@@ -1,7 +1,11 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.observe.ObservationTable
+import dev.kestrel.agent.replay.JudgeInputs
 import dev.kestrel.agent.replay.RequestRecord
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.customization.ScreenshotScope
@@ -14,6 +18,8 @@ import dev.kestrel.providers.chat.ReasoningState
 import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.EmergencyNumbers
+import dev.kestrel.safety.TaskSafety
+import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -186,6 +192,24 @@ class BenchmarkTest {
         assertFalse("camera" in line)
         val read = BenchmarkRequests.decode(line, EmergencyNumbers.UNKNOWN).record.request.messages.single() as ChatMessage.Assistant
         assertEquals(listOf(AssistantPart.Reasoning(thought.state.withoutThinkingText())), read.parts)
+    }
+
+    // D55: a replay builds the prompt and the tools again for the network access that the round had; a record from before
+    // 1.4.0 names none, and its round had no web access.
+    @Test
+    fun aRequestsRecordKeepsTheRoundsWebAccess() {
+        val judge = JudgeInputs(ScreenSnapshot(0, emptyList(), emptyList()), ObservationTable(emptyList()), null, TaskSafety.start("Look it up"), mapOf("w1" to "https://birds.example/a"))
+        val request = ChatRequest(system = "", messages = emptyList(), maxOutputTokens = 1)
+        fun network(line: String) = (BenchmarkRequests.decode(line, EmergencyNumbers.UNKNOWN).record as RequestRecord.Step).settings.let { it.network to it.webSearch }
+
+        fun addresses(line: String) = (BenchmarkRequests.decode(line, EmergencyNumbers.UNKNOWN).record as RequestRecord.Step).judge.webAddresses
+
+        val line = BenchmarkRequests.encode(RequestRecord.Step(1, ModelRole.LIGHTWEIGHT, "model", request, AgentSettings(datamarking = true, network = NetworkAccess.FULL, webSearch = true), judge), null)
+
+        assertEquals(NetworkAccess.FULL to true, network(line))
+        assertEquals(judge.webAddresses, addresses(line))
+        assertEquals(emptyMap<String, String>(), addresses(line.replace(",\"webAddresses\":{\"w1\":\"https://birds.example/a\"}", "").also { assertFalse("webAddresses" in it) }))
+        assertEquals(NetworkAccess.RESTRICTED to false, network(line.replace(",\"network\":\"full\",\"webSearch\":true", "").also { assertFalse("network" in it) }))
     }
 
     @Test

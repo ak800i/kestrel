@@ -1,6 +1,7 @@
 package dev.kestrel.app.customization
 
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.safety.SafetySettings
 import kotlinx.serialization.json.Json
@@ -29,6 +30,18 @@ class RoundOverridesTest {
         assertTrue(screenOnly.safety.testMode)
         assertTrue(Capabilities.of(RoundOverrides.NONE.applied(owners)).dataTools)
         assertTrue(Capabilities.of(RoundOverrides(benchmark = true).applied(owners)).dataTools)
+    }
+
+    // D55: any session may set its rounds' network access, so that a live test leaves the owner's choice as it is.
+    @Test
+    fun aSessionsNetworkAccessTakesThePlaceOfTheOwnersForItsRounds() {
+        val owners = AgentSettings(datamarking = true, network = NetworkAccess.RESTRICTED)
+
+        assertTrue(Capabilities.of(RoundOverrides(network = NetworkAccess.FULL).applied(owners)).web)
+        assertFalse(Capabilities.of(RoundOverrides(network = NetworkAccess.RESTRICTED).applied(owners.copy(network = NetworkAccess.FULL))).web)
+        for (access in NetworkAccess.entries) assertEquals(access, RoundOverrides.NONE.applied(owners.copy(network = access)).network)
+        val stored = Json.encodeToString(RoundOverrides.serializer(), RoundOverrides(network = NetworkAccess.FULL))
+        assertTrue(stored, stored.contains("\"network\":\"full\""))
     }
 
     @Test

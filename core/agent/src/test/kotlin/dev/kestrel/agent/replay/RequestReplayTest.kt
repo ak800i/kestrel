@@ -1,6 +1,7 @@
 package dev.kestrel.agent.replay
 
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.loop.AuditEvidence
 import dev.kestrel.agent.loop.CompletionAudits
 import dev.kestrel.agent.loop.Conversation
@@ -41,8 +42,8 @@ class RequestReplayTest {
     private val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, screen, "Chat"))
     private val messages = listOf(ChatMessage.User(listOf(Part.Text("The owner's task: \"Say hi to Ana.\""))), ChatMessage.User(listOf(Part.Text(observation.text))))
 
-    private fun step(request: ChatRequest) =
-        RequestRecord.Step(1, ModelRole.LIGHTWEIGHT, "model", request, settings, JudgeInputs(screen, observation.table, "Chat", TaskSafety.start("Say hi to Ana.")))
+    private fun step(request: ChatRequest, settings: AgentSettings = this.settings, webAddresses: Map<String, String> = emptyMap()) =
+        RequestRecord.Step(1, ModelRole.LIGHTWEIGHT, "model", request, settings, JudgeInputs(screen, observation.table, "Chat", TaskSafety.start("Say hi to Ana."), webAddresses))
 
     private fun reply(vararg calls: AssistantPart.ToolCall, stop: StopReason = StopReason.TOOL_CALL) =
         ChatResponse(ChatMessage.Assistant(calls.toList()), stop, Usage(10, 5), "model")
@@ -86,6 +87,20 @@ class RequestReplayTest {
         assertEquals(RequestReplay.Judgement("sending", "hand-over", "recipient"), first.judgement)
         assertEquals("run", back.judgement?.decision)
         assertEquals(RequestReplay.Choice("tap invalid", judgement = null, invalid = "cut"), RequestReplay.choice(record, reply(call(Tools.TAP, send("x")), stop = StopReason.MAX_TOKENS)))
+    }
+
+    // D55: a fetch by number is judged as the run judged it, as a read of an address that the web gave.
+    @Test
+    fun aFetchByNumberIsJudgedByTheRecordedAddress() {
+        val record = step(
+            ChatRequest("s", messages, maxOutputTokens = 1), AgentSettings(safety = SafetySettings(testMode = false), datamarking = false, network = NetworkAccess.FULL),
+            webAddresses = mapOf("w2" to "https://birds.example/a?id=483920"),
+        )
+        fun judged(address: String) = RequestReplay.choice(record, reply(call(Tools.WEB_FETCH, buildJsonObject { put("address", address) }))).judgement
+
+        assertEquals(RequestReplay.Judgement("reading", "run", judged("w2")!!.rule), judged("w2"))
+        assertEquals("sending", judged("https://birds.example/a?id=483920")?.category)
+        assertNull(judged("w3"))
     }
 
     @Test

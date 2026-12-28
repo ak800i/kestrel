@@ -387,7 +387,7 @@ internal class ReplyBuilder(request: ChatRequest) {
 
     private fun add(id: String, name: String, arguments: JsonElement?, raw: String): String? {
         when {
-            name !in tools -> invalid = invalid ?: InvalidToolCall(InvalidKind.UNKNOWN_TOOL, raw)
+            name !in tools -> invalid = invalid ?: InvalidToolCall(InvalidKind.UNKNOWN_TOOL, raw, tool = name)
             arguments !is JsonObject -> invalid = invalid ?: InvalidToolCall(InvalidKind.ARGUMENTS_NOT_OBJECT, raw)
             else -> return unique(id).also { parts += AssistantPart.ToolCall(it, name, arguments) }
         }

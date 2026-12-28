@@ -95,6 +95,7 @@ class JsonActionsTest {
             val (response, _) = run(reply)
             assertEquals(reply, kind, response.invalidToolCall?.kind)
             assertEquals(reply, response.invalidToolCall?.text)
+            assertEquals(reply, "close_app".takeIf { kind == InvalidKind.UNKNOWN_TOOL }, response.invalidToolCall?.tool)
             assertEquals(listOf(AssistantPart.Text(reply)), response.message.parts)
         }
     }

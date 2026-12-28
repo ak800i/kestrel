@@ -31,6 +31,7 @@ import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.loop.clock.ClockApps
 import dev.kestrel.agent.memory.MemoryProposals
 import dev.kestrel.agent.memory.Recording
+import dev.kestrel.agent.memory.ReplayFault
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineReplayer
 import dev.kestrel.agent.memory.RoutineStep
@@ -226,7 +227,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val quoting = settings.quoting.collecting(quoted)
 
     // What the round may use besides the screen, from its effective settings (plan 9B, R2-7): its tools and its prompt.
-    private val capabilities = Capabilities.of(settings)
+    internal val capabilities = Capabilities.of(settings)
 
     // The texts of the run's say calls as the owner heard them (plan 9B).
     val said = mutableListOf<String>()
@@ -471,6 +472,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     }
                     is RoutineReplayer.ReplayEnd.Stopped -> {
                         routine = replay(end.failure.outcome)
+                        if (end.failure.fault == ReplayFault.TOOL_OFF) talk.say(ROUTINE_TOOL_OFF)
                         routineNote = end.failure.note
                     }
                 }
@@ -868,7 +870,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 val step = replies + 1
                 val priced = ports.model.call(role, request, step)
                 ports.requests.recorded(
-                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety)),
+                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety, ports.data.webAddresses.toMap())),
                     priced.response,
                 )
                 return priced
@@ -898,6 +900,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ports.requests.recorded(RequestRecord.Audit(replies, ModelRole.LIGHTWEIGHT, roleModel(ModelRole.LIGHTWEIGHT).id, request, evidence), response)
         return response?.let(CompletionAudits::verdict) ?: Audit.Unavailable
     }
+
+    /** Counts [answered], what a web search cost, as the run's own (D55), so that its credits count for the round's limit too. */
+    fun spent(answered: ModelUsage) = usage.add(answered)
 
     // One request beside the run's steps to [role]'s model (plan 9B, Tasks 10 and 11), whose cost counts as the run's; null
     // after a provider's error or a timeout.
@@ -1587,6 +1592,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         const val APP_STOPPED = "The app stopped; Kestrel went back."
         const val OWNER_DID_IT = "the owner did this step by hand"
         const val OWNER_DID_IT_RESULT = "The owner did this step by hand."
+        const val ROUTINE_TOOL_OFF = "Your saved routine needs a tool that you turned off in Kestrel's settings, so I'll do it step by step."
         const val CALL_PLACED = "You placed the call."
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)
         private const val OFFER_AT = 2
@@ -1600,7 +1606,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.MEMORY, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,
             Tools.SEARCH_CONVERSATIONS, Tools.SKILL,
-        )
+        ) + Tools.WEB
 
         /** The data tools whose result may first name a contact (spec 22.5.3). */
         private val CONTACT_TOOLS = setOf(Tools.FIND_CONTACT, Tools.LIST_SMS, Tools.LIST_CALLS)

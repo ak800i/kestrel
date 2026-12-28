@@ -8,6 +8,11 @@ import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.cost.Cost
+import dev.kestrel.providers.http.ProviderError
+import dev.kestrel.providers.search.WebSearchFailure
+import dev.kestrel.providers.search.WebSearchOutcome
+import dev.kestrel.providers.search.WebSearchReply
+import dev.kestrel.providers.search.WebSearchResult
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -27,6 +32,27 @@ class ProviderHooksLineTest {
         assertEquals(
             "case=tool outcome=ok matched=true style=ANTHROPIC input=250 output=12 estimated=true credits=0.030 priceKnown=false millis=900 standin=on",
             ProviderHooks.line("tool", true, listOf(first, last), 900, standIn = true),
+        )
+    }
+
+    @Test
+    fun theSearchCasesLineGivesCountsAndTheFailureButNoWordOfAResult() {
+        fun found(summary: String) = WebSearchReply(
+            WebSearchOutcome.Found(listOf(WebSearchResult("Title", "https://a.example/", summary), WebSearchResult("Other", "https://b.example/", ""))),
+            "gpt-6-luna", Usage(input = 100, output = 5, cacheRead = 20), Cost(0.001, 0.1, estimated = false, priceKnown = true, planUsage = false),
+        )
+
+        assertEquals(
+            "case=search outcome=ok matched=true results=2 summaries=1 input=120 output=5 credits=0.100 priceKnown=true millis=900",
+            ProviderHooks.searchLine(found("A page."), 900, standIn = false),
+        )
+        assertEquals(
+            "case=search outcome=ok matched=false results=2 summaries=1 input=120 output=5 credits=0.100 priceKnown=true millis=900 standin=on",
+            ProviderHooks.searchLine(found("A page. ([a.example](https://a.example/)"), 900, standIn = true),
+        )
+        assertEquals(
+            "case=search outcome=failed error=REFUSED cause=QuotaOrPolicy(status=403,code=null) input=0 output=0 credits=0.000 priceKnown=true millis=900",
+            ProviderHooks.searchLine(WebSearchReply(WebSearchOutcome.Failed(WebSearchFailure.REFUSED, ProviderError.QuotaOrPolicy(403))), 900, standIn = false),
         )
     }
 }

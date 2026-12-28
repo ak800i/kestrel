@@ -1,6 +1,7 @@
 package dev.kestrel.commands.phone
 
 import dev.kestrel.commands.text.Normalizer
+import java.time.YearMonth
 import java.util.Locale
 
 /**
@@ -16,6 +17,25 @@ object PhoneNumbers {
     // An optional "+", then digits with spaces, dashes, dots, slashes or brackets between them, not inside a word or a
     // number. Serbian numbers are often written as 064/123-45-67.
     private val CANDIDATE = Regex("""(?<![\p{L}\p{N}+])\+?[\d(][\d \u00A0\-./()]*\d(?![\p{L}\p{N}])""")
+
+    // The least digits of a number that [find] and [numbers] count.
+    private const val LEAST_DIGITS = 6
+
+    // Digit groups with any sign that people put between them, also inside a word, in a text's plain form.
+    private val LOOSE = Regex("""\+?[0-9(](?:[0-9\s\-./(),:;_]*[0-9])?""")
+    private val TRUNK = Regex("""\(\s*0\s*\)""")
+
+    // A complete date with its year, and a time with a colon.
+    private val DAY_FIRST = Regex("""([0-9]{1,2})([./ -]) ?([0-9]{1,2})\2 ?((?:19|20)[0-9]{2})(?![0-9])\.?""")
+    private val YEAR_FIRST = Regex("""((?:19|20)[0-9]{2})([./ -])([0-9]{1,2})\2([0-9]{1,2})(?![0-9])\.?""")
+    private val TIME = Regex("""(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])""")
+    private val BETWEEN_TIMES = Regex("""\s*[,-]?\s*""")
+    private const val MOST_TIMES = 4
+
+    // "December 28, 2026": the month's name before a day and its year.
+    private val MONTH_NAME = Regex("""\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*$""", RegexOption.IGNORE_CASE)
+    private val DAY_AND_YEAR = Regex("""([0-9]{1,2}),? ((?:19|20)[0-9]{2})""")
+    private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
     private const val DAY = """(?:0?[1-9]|[12]\d|3[01])"""
     private const val MONTH = """(?:0?[1-9]|1[0-2])"""
@@ -78,8 +98,78 @@ object PhoneNumbers {
             LEADING_GROUP.find(match.value)?.let { range = range.first + it.value.length..range.last }
         }
         val value = text.substring(range)
-        range.takeIf { value.count(Char::isDigit) in 6..15 && !DATE.matches(value) && !amount(text, range, value) }
+        range.takeIf { value.count(Char::isDigit) in LEAST_DIGITS..15 && !DATE.matches(value) && !amount(text, range, value) }
     }.toList()
+
+    /**
+     * Every number of 6 or more digits that [text] may hold, for a check of what leaves the phone, where a missed number is
+     * worse than a false one: unlike [find], it also takes amounts, codes, years side by side, longer numbers and numbers
+     * inside a word, and it leaves out only complete valid dates and times. Each is given as "+" and digits alone, without
+     * a bracketed trunk "(0)".
+     */
+    fun numbers(text: String): List<String> {
+        val plain = Normalizer.plain(text).text
+        return LOOSE.findAll(plain).filterNot { times(it.value) || dayOfMonthNamed(plain.substring(0, it.range.first), it.value) }
+            .map { match -> TRUNK.replace(match.value, "").filter { it == '+' || it in '0'..'9' } }
+            .filter { number -> number.count { it != '+' } >= LEAST_DIGITS }
+            .toList()
+    }
+
+    /**
+     * Whether [a] and [b], as [numbers] gives them, are the same whole number: digit for digit, or one with its country
+     * prefix ("+381…", "00381…") and the other without it, with or without its leading 0.
+     */
+    fun sameWhole(a: String, b: String): Boolean {
+        val first = international(a)
+        val second = international(b)
+        return when {
+            a == b -> true
+            first != null && second != null -> first == second
+            first != null -> prefixed(first, b)
+            second != null -> prefixed(second, a)
+            else -> false
+        }
+    }
+
+    private fun international(number: String): String? = when {
+        number.startsWith("+") -> number.drop(1)
+        number.startsWith("00") -> number.drop(2)
+        else -> null
+    }
+
+    // A country prefix has 1 to 3 digits.
+    private fun prefixed(international: String, national: String): Boolean {
+        val local = national.removePrefix("0")
+        return international == national || (local.length >= LEAST_DIGITS && international.endsWith(local) && international.length - local.length in 1..3)
+    }
+
+    // Whether [value] is nothing but dates and times, such as "28.12.2026 18:30" or a range of two dates.
+    private fun times(value: String): Boolean {
+        var at = 0
+        repeat(MOST_TIMES) {
+            val part = TIME.matchAt(value, at) ?: listOf(DAY_FIRST, YEAR_FIRST).firstNotNullOfOrNull { it.matchAt(value, at)?.takeIf(::isDate) } ?: return false
+            at = part.range.last + 1
+            if (at == value.length) return true
+            val gap = BETWEEN_TIMES.matchAt(value, at)?.takeIf { it.value.isNotEmpty() } ?: return false
+            at = gap.range.last + 1
+        }
+        return false
+    }
+
+    private fun isDate(date: MatchResult): Boolean {
+        val (first, sign, second, third) = date.destructured
+        if (first.length == 4) return isDay(first, second, third)
+        return isDay(third, second, first) || (sign == "/" && isDay(third, first, second))
+    }
+
+    private fun dayOfMonthNamed(before: String, value: String): Boolean {
+        val month = MONTH_NAME.find(before)?.groupValues?.get(1)?.lowercase(Locale.ROOT) ?: return false
+        val (day, year) = DAY_AND_YEAR.matchEntire(value)?.destructured ?: return false
+        return isDay(year, "${MONTHS.indexOf(month) + 1}", day)
+    }
+
+    private fun isDay(year: String, month: String, day: String): Boolean =
+        month.toInt() in 1..12 && day.toInt() in 1..YearMonth.of(year.toInt(), month.toInt()).lengthOfMonth()
 
     // Whether the last character before [start], after any spaces, is a letter.
     private fun followsWord(text: String, start: Int): Boolean = text.substring(0, start).trimEnd().lastOrNull()?.isLetter() == true

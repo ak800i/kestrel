@@ -48,7 +48,7 @@ class GridBarAndCardTest {
         while (!check()) delay(100)
     }
 
-    private fun confirmation(key: Int, text: String) = CardQuestion(key, text, listOf("Confirm", "Cancel"))
+    private fun confirmation(key: Int, text: String) = CardQuestion(key, text, listOf("Confirm", "Cancel"), more = "More")
 
     @Test
     fun theGridCoversTheScreenAndLetsTouchesThrough() = runBlocking {

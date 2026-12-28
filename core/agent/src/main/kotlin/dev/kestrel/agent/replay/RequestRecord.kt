@@ -50,7 +50,10 @@ sealed interface RequestRecord {
     }
 }
 
-/** What the safety check read when the step was asked: the [screen] and its [table] as the model saw them, and the run's [safety]. */
-class JudgeInputs(val screen: ScreenSnapshot, val table: ObservationTable, val appLabel: String?, val safety: TaskSafety) {
-    override fun toString(): String = "JudgeInputs(elements=${screen.elements.size}, table=${table.size}, safety=$safety)"
+/**
+ * What the safety check read when the step was asked: the [screen] and its [table] as the model saw them, the run's
+ * [safety], and the address behind each web number that the run had then ([webAddresses]), which a fetch by number stands for.
+ */
+class JudgeInputs(val screen: ScreenSnapshot, val table: ObservationTable, val appLabel: String?, val safety: TaskSafety, val webAddresses: Map<String, String>) {
+    override fun toString(): String = "JudgeInputs(elements=${screen.elements.size}, table=${table.size}, safety=$safety, webAddresses=${webAddresses.size})"
 }

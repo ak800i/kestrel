@@ -250,7 +250,6 @@ object OfferedModels {
 
     private fun byName(names: List<String>, rows: List<ModelEntry>): String? =
         names.firstNotNullOfOrNull { name ->
-            val wanted = CatalogLoader.normalise(name)
-            rows.firstOrNull { it.toolMode == ToolMode.NATIVE && (CatalogLoader.normalise(it.name) == wanted || CatalogLoader.normalise(it.id) == wanted) }?.id
+            rows.firstOrNull { it.toolMode == ToolMode.NATIVE && CatalogLoader.isNamed(name, it.id, it.name) }?.id
         }
 }

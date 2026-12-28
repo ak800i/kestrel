@@ -27,7 +27,7 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * What every request of a run carries before its turns (spec 22.2.1, item 2; plan 8B): the system prompt that the
- * datamarking switch chooses ([marked]) for the owner's [capabilities] ("Use data tools", plan 9B), and each tool that
+ * datamarking switch chooses ([marked]) for the owner's [capabilities] ("Use data tools", plan 9B, and "Network access", D55), and each tool that
  * they offer with its description and its parameters. The transcript leaves them out of each request and the About page
  * shows them once.
  */
@@ -42,14 +42,17 @@ internal object ModelBriefing {
 }
 
 /**
- * "What Kestrel tells the model", in chunks of [Chunks], as the datamarking switch stands now; the text, which holds every
+ * "What Kestrel tells the model", in chunks of [Chunks], as the datamarking switch, "Use data tools" and "Network
+ * access" stand now; the text, which holds every
  * tool's JSON, is built and cut off the main thread.
  */
 @Composable
 internal fun ModelBriefingPage(data: SettingsData, onBack: () -> Unit) {
     val advanced by data.advanced.collectAsState(initial = null)
+    val network by data.networkAccess.collectAsState(initial = null)
     val marking = advanced?.marking
-    val capabilities = advanced?.let { Capabilities(dataTools = it.dataTools) }
+    val webSearch by data.webSearch.collectAsState(initial = null)
+    val capabilities = advanced?.let { switches -> network?.let { access -> webSearch?.let { Capabilities.of(switches.dataTools, access, it) } } }
     val chunks by produceState<List<String>?>(null, marking, capabilities) {
         value = if (marking == null || capabilities == null) null else withContext(Dispatchers.Default) { Chunks.of(ModelBriefing.text(marking, capabilities)) }
     }

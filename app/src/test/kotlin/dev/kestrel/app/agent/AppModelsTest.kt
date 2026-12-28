@@ -4,12 +4,23 @@ import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.providers.catalog.AuthMethod
 import dev.kestrel.providers.catalog.CatalogLoader
+import dev.kestrel.providers.chat.ModelTarget
+import dev.kestrel.providers.chat.RequestStyle
+import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.client.PlanLimits
 import dev.kestrel.providers.client.ProfileClient
+import dev.kestrel.providers.http.ApiKeyAuth
+import dev.kestrel.providers.http.KeyHeader
+import dev.kestrel.providers.http.RequestMeta
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
+import dev.kestrel.providers.search.WebSearch
+import dev.kestrel.providers.search.WebSearchAnswer
+import dev.kestrel.providers.search.WebSearchOutcome
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -85,6 +96,33 @@ class AppModelsTest {
         assertEquals(RunChoice.FELL_BACK, AppModels.select(pin, pinned, noClient) { clients["main"] }!!.choice)
         assertEquals(RunChoice.PINNED, AppModels.resolve(pin, pinned, clients::get).choice)
         assertEquals(RunChoice.AUTO, AppModels.resolve(ModelChoice.Auto, null, clients::get).choice)
+    }
+
+    // D55: only a profile whose provider has a search, and whose sign-in may be used now, gives a round one.
+    @Test
+    fun aRoundHasASearchOnlyWhenItsProfileCanSearchNowAndItNamesTheTask() = runTest {
+        val metas = mutableListOf<RequestMeta>()
+        val service = object : WebSearch {
+            override suspend fun model(profile: Profile) = ProfileModel("a").takeIf { profile.id == "main" }
+
+            override suspend fun search(query: String, target: ModelTarget, meta: RequestMeta): WebSearchAnswer {
+                metas += meta
+                return WebSearchAnswer(WebSearchOutcome.Found(emptyList()), Usage(10, 5))
+            }
+        }
+        val target = ModelTarget("acme", RequestStyle.RESPONSES, "https://api.acme.test/v1".toHttpUrl(), catalog.provider("acme")!!.models.first(), auth = ApiKeyAuth("key", KeyHeader.BEARER))
+        fun searching(profile: Profile, applied: ProvidersSetting = setting) = ProfileClient(
+            profile, catalog, MutableStateFlow(applied), { _, _ -> target }, { error("no request is sent") }, { true },
+            spend = { _, _, _, _ -> }, limits = NoLimits, webSearch = service,
+        )
+
+        assertNull(AppModels.searchOf(clients.getValue("main")))
+        assertNull(AppModels.searchOf(searching(other)))
+        assertNull(AppModels.searchOf(searching(main, ProvidersSetting())))
+        val reply = AppModels.searchOf(searching(main))!!.search("kestrels", "task-1")
+
+        assertEquals(WebSearchOutcome.Found(emptyList()), reply.outcome)
+        assertEquals(listOf(RequestMeta("task-1", agentStep = true)), metas)
     }
 
     private object NoLimits : PlanLimits {

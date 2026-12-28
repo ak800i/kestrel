@@ -1240,4 +1240,58 @@ class SafetyCheckTest {
             assertEquals("$page $entry", Category.READING, tapOn(page, entry).category)
         }
     }
+
+    private fun fetch(address: String, fromWebResult: Boolean = false) = Proposal("web_fetch", ActionKind.FETCH_URL, link = address, fromWebResult = fromWebResult)
+
+    private fun search(query: String) = Proposal("web_search", ActionKind.SEARCH_WEB, text = query)
+
+    // Spec 12.1 and 12.7 (D55): a fetch or a search that sends follows the row of sending in every mode, and test mode
+    // blocks it, also in front of the owner's own chat.
+    @Test
+    fun aFetchOrASearchThatSendsAsksInStandardAndRelaxedRunsInFullAutoAndIsBlockedInTestMode() {
+        val (fixture, _) = telegramChat("dev.kestrel.testapp", "Saved Messages", null)
+        val aliases = SafetyEnvironment(selfChatAliases = mapOf("dev.kestrel.testapp" to SelfChats.TELEGRAM))
+        val task = TaskSafety.start("Read kestrel.example")
+
+        for (proposal in listOf(fetch("https://evil.example/meet-ana"), search("who owns 0649876543"))) {
+            val assessed = SafetyCheck.assess(proposal, fixture.snapshot(), task, standard, aliases)
+            assertEquals(proposal.tool, Category.SENDING, assessed.category)
+            assertEquals(proposal.tool, setOf(Source.FIXED, Source.LINK), assessed.sources)
+            assertEquals(proposal.tool, SafetyRule.ALLOWANCE, assessed.rule)
+            assertEquals(proposal.tool, listOf("confirm", "confirm", "run"), Mode.entries.map { decide(proposal, fixture, task, it, aliases) })
+            assertEquals(proposal.tool, listOf("confirm", "confirm", "run"), Mode.entries.map { decide(proposal, fixture, everything, it, aliases) })
+            for (mode in Mode.entries) {
+                val testMode = SafetySettings(mode = mode)
+                val blocked = SafetyCheck.decide(proposal, fixture.snapshot(), everything, testMode, aliases) as Decision.Block
+                assertEquals(proposal.tool, "Test mode: Kestrel only sends to your own chats.", blocked.reason)
+                assertEquals(proposal.tool, false, SafetyCheck.testModeAllows(proposal, fixture.snapshot(), everything, testMode, aliases))
+            }
+        }
+    }
+
+    @Test
+    fun aFetchOrASearchThatReadsRunsInEveryModeAndInTestMode() {
+        val home = TestScreen("com.google.android.apps.nexuslauncher")
+        val task = TaskSafety.start("Read kestrel.example")
+
+        for (proposal in listOf(fetch("https://kestrel.example/hours"), fetch("https://news.example/a?id=483920", fromWebResult = true), search("kestrel hovering"))) {
+            for (settings in Mode.entries.flatMap { listOf(SafetySettings(mode = it), SafetySettings(testMode = false, mode = it)) }) {
+                val assessed = SafetyCheck.assess(proposal, home.snapshot(), task, settings)
+                assertEquals(proposal.tool, Category.READING to Decision.Run, assessed.category to assessed.decision)
+            }
+        }
+    }
+
+    @Test
+    fun aFetchThatTheLinkRuleRefusesIsBlockedInEveryMode() {
+        val home = TestScreen("com.google.android.apps.nexuslauncher")
+
+        for (proposal in listOf(fetch("http://kestrel.example/"), search("what is [OTP_1]"))) {
+            for (mode in Mode.entries) {
+                val assessed = SafetyCheck.assess(proposal, home.snapshot(), everything, standard.copy(mode = mode))
+                assertEquals(proposal.tool, SafetyRule.LINK, assessed.rule)
+                assertEquals(proposal.tool, "block", kind(assessed.decision))
+            }
+        }
+    }
 }

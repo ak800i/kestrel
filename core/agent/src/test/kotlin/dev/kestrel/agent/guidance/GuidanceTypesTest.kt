@@ -56,7 +56,7 @@ class GuidanceTypesTest {
         assertNull(TaskScope.of("payments"))
         assertEquals(TaskScope.CALENDAR, TaskScope.ofTool(Tools.CREATE_EVENT))
         assertEquals(TaskScope.CALENDAR, TaskScope.ofTool(Tools.LIST_EVENTS))
-        assertEquals(TaskScope.WEB, TaskScope.ofTool(Tools.OPEN_URL))
+        for (tool in Tools.WEB + Tools.OPEN_URL) assertEquals(tool, TaskScope.WEB, TaskScope.ofTool(tool))
         assertEquals(TaskScope.SETTINGS, TaskScope.ofTool(Tools.OPEN_SETTINGS))
         assertEquals(TaskScope.CONTACTS, TaskScope.ofTool(Tools.DELETE_CONTACT))
         assertNull(TaskScope.ofTool(Tools.TAP))

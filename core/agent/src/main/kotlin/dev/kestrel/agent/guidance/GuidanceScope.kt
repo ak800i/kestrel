@@ -58,7 +58,7 @@ enum class TaskScope(val wire: String) {
             Tools.SET_ALARM to ALARMS, Tools.SET_TIMER to ALARMS, Tools.LIST_ALARMS to ALARMS,
             Tools.NAVIGATE to NAVIGATION,
             Tools.OPEN_SETTINGS to SETTINGS,
-            Tools.OPEN_URL to WEB,
+            Tools.OPEN_URL to WEB, Tools.WEB_SEARCH to WEB, Tools.WEB_FETCH to WEB,
         )
 
         private val BY_CATEGORY = mapOf(Category.SENDING to SEND, Category.CALLS to CALL, Category.DELETING to DELETE)
