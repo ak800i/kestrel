@@ -31,7 +31,7 @@ class WebClientTest {
     @After
     fun close() = web.close()
 
-    private fun get(url: String, key: WebKey? = null): WebAnswer = runBlocking { client.get(url, "task-1", key) }
+    private fun get(url: String): WebAnswer = runBlocking { client.get(url, "task-1") }
 
     private fun page(url: String): WebAnswer.Page = get(url) as WebAnswer.Page
 
@@ -50,41 +50,19 @@ class WebClientTest {
     }
 
     @Test
-    fun aRequestNamesKestrelAndCarriesNoCookieNoRefererAndNoKey() {
+    fun aRequestNamesKestrelAndCarriesNoCookieNoRefererAndNoCredential() {
         web.answer("", "Location" to "/next", "Set-Cookie" to "id=1; Path=/", code = 302)
         web.answer("one", "Content-Type" to "text/plain", "Set-Cookie" to "id=2; Path=/")
         web.answer("two", "Content-Type" to "text/plain")
 
         page(web.url(HOST))
-        page(web.url(HOST))
+        page(web.url("reader:made-up@$HOST"))
 
         repeat(3) {
             val headers = web.server.takeRequest().headers
             assertEquals("Kestrel/1.4.0", headers["User-Agent"])
             assertEquals(setOf("Host", "User-Agent", "Connection", "Accept-Encoding"), headers.names().toSet())
         }
-    }
-
-    @Test
-    fun aKeyGoesToItsOwnHostOnlyAndARedirectOfItsRequestIsRefused() {
-        val key = WebKey(HOST, "X-Subscription-Token", "made-up-key")
-        web.answer("{}", "Content-Type" to "application/json")
-        web.redirect(web.url(OTHER))
-        web.answer("{}", "Content-Type" to "application/json")
-
-        get(web.url(HOST), key)
-        assertEquals("made-up-key", web.server.takeRequest().headers["X-Subscription-Token"])
-        assertEquals(WebAnswer.Blocked("$HOST redirects a request that has a key"), get(web.url(HOST), key))
-        assertThrows(IllegalArgumentException::class.java) { get(web.url(OTHER), key) }
-
-        assertEquals(2, web.server.requestCount)
-    }
-
-    @Test
-    fun aKeyThatNoHeaderCanHoldIsRefusedWithoutItsText() {
-        val message = assertThrows(IllegalArgumentException::class.java) { WebKey(HOST, "X-Subscription-Token", "made-up\nkey") }.message
-
-        assertEquals("The key holds a character that a header cannot hold", message)
     }
 
     @Test
