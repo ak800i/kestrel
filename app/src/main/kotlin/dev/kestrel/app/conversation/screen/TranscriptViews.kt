@@ -1,19 +1,25 @@
 package dev.kestrel.app.conversation.screen
 
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,20 +38,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.R
@@ -56,18 +65,14 @@ import dev.kestrel.app.customization.screen.CustomizationTexts
 import dev.kestrel.app.customization.screen.DraftsWaiting
 import dev.kestrel.app.customization.screen.OfferDraft
 import dev.kestrel.app.customization.screen.SuggestionList
-import dev.kestrel.app.goal.GoalTexts
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
-import dev.kestrel.conversation.model.TaskOutcome
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
-import java.util.Locale
 
 /** The transcript's list, by which the device tests find and scroll it. */
 internal const val TRANSCRIPT_TAG = "transcript"
@@ -120,7 +125,7 @@ internal class TranscriptHost(
  * is always in sight while the screen is in front: it is the list's last item while the window holds the conversation's
  * end and that item is wholly on the screen, and it stands below the list whenever it is not: while the owner reads higher
  * up or older pages, while the keyboard covers the list's end, and while the first page loads. [live] for the open
- * conversation, whose runs may still work.
+ * conversation, whose runs may still work, and [task] how its open task stands.
  */
 @Composable
 internal fun TranscriptPane(
@@ -135,6 +140,7 @@ internal fun TranscriptPane(
     host: TranscriptHost,
     cardRow: @Composable (OwnerCard) -> Unit,
     modifier: Modifier = Modifier,
+    task: OpenTask? = null,
 ) {
     Column(modifier) {
         val listed = Modifier.weight(1f).fillMaxWidth()
@@ -143,7 +149,7 @@ internal fun TranscriptPane(
             val actions = remember(host, nowWall) { TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall, host.openReference, host.suggestions) }
             TranscriptList(items, atConversationEnd = true, zone, actions, cardRow, listed)
         } else {
-            OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, live, zone, nowWall, host, cardRow, listed)
+            OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, task, live, zone, nowWall, host, cardRow, listed)
         }
         if (card != null && !inline) Box(Modifier.testTag(CARD_BELOW_TAG)) { cardRow(card) }
     }
@@ -162,6 +168,7 @@ private fun OpenTranscriptList(
     continuedAtWall: Long?,
     endedAtWall: Long?,
     card: OwnerCard?,
+    task: OpenTask?,
     live: Boolean,
     zone: ZoneId,
     nowWall: () -> Long,
@@ -173,10 +180,10 @@ private fun OpenTranscriptList(
     val held by open.cache.held.collectAsState()
     val form = LocalContext.current.clockForm
     var expanded by rememberSaveable(open.id.value, stateSaver = ExpandedKeys.Saver) { mutableStateOf(ExpandedKeys()) }
-    val built by produceState<TranscriptPage?>(null, window, held, expanded, records, continuedAtWall, endedAtWall, card, live, zone, form) {
+    val built by produceState<TranscriptPage?>(null, window, held, expanded, records, continuedAtWall, endedAtWall, card, task, live, zone, form) {
         val source = TranscriptSource(
             window.events, window.atStart, window.atEnd, window.runs, records, window.firstEventCommand, continuedAtWall, endedAtWall,
-            expanded.keys.toSet(), held.details, held.failed, card, live, zone, form, { run, call -> host.screenshot(run, call) != null }, open.markdown,
+            expanded.keys.toSet(), held.details, held.failed, card, task, live, zone, form, { run, call -> host.screenshot(run, call) != null }, open.markdown,
         )
         value = withContext(Dispatchers.Default) { TranscriptItems.of(source) }
     }
@@ -198,7 +205,7 @@ private fun OpenTranscriptList(
     }
     if (!window.loaded || page == null) {
         val words = if (window.failed) TranscriptWords.TRANSCRIPT_FAILED else TranscriptWords.LOADING
-        Box(modifier, contentAlignment = Alignment.Center) { Text(words, style = MaterialTheme.typography.bodyMedium) }
+        Box(modifier, contentAlignment = Alignment.Center) { Text(words, style = ConversationLook.quiet, color = ConversationLook.muted) }
         return false
     }
     return TranscriptList(page.items, window.atEnd, zone, actions, cardRow, modifier, full = window.full)
@@ -253,14 +260,15 @@ internal fun TranscriptList(
     val edges = remember { EdgeWatch() }
     var anchor by remember { mutableStateOf<ListAnchor?>(null) }
     LaunchedEffect(list) {
-        snapshotFlow { ListView(list.firstVisibleItemIndex, list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1, list.layoutInfo.totalItemsCount) to current }
+        // Everything from one layout, because the list's own first index moves before the layout that a jump leads to.
+        snapshotFlow { list.layoutInfo.run { ListView(visibleItemsInfo.firstOrNull()?.index ?: 0, visibleItemsInfo.lastOrNull()?.index ?: -1, totalItemsCount) } to current }
             .distinctUntilChanged()
             .collect { (view, shown) ->
                 // New items that the list has not laid out yet: their layout comes next.
                 if (view.count != shown.size) return@collect
                 when (edges.seen(view, edge(shown.firstOrNull(), TranscriptItems.EDGE_BEFORE), edge(shown.lastOrNull(), TranscriptItems.EDGE_AFTER), fullNow)) {
                     WindowEdge.START -> {
-                        anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != TranscriptItems.EDGE_BEFORE }
+                        anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { shown[it.index].keepsItsPlace }
                             ?.let { ListAnchor(it.key as String, it.index, maxOf(0, -it.offset)) }
                         acts.nearStart()
                     }
@@ -279,14 +287,15 @@ internal fun TranscriptList(
         if (index > held.index) list.requestScrollToItem(index, held.offset)
     }
     if (items.isEmpty()) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.conversation_empty), style = MaterialTheme.typography.bodyMedium)
+        Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.conversation_empty_title), Modifier.semantics { heading() }, style = ConversationLook.title, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.conversation_empty), style = ConversationLook.quiet, color = ConversationLook.muted, textAlign = TextAlign.Center)
         }
     } else {
         val onLink: (String) -> Unit = remember { { address -> asking = address } }
-        LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
             items(items.size, key = { items[it].key }, contentType = { items[it]::class }) { index ->
-                Item(items[index], zone, actions, cardRow, onLink) { cardInView }
+                Item(items[index], index == 0, zone, actions, cardRow, onLink) { cardInView }
             }
         }
     }
@@ -313,7 +322,9 @@ private class HeldFlag(var value: Boolean)
 @Composable
 private fun timeOf(wall: Long, zone: ZoneId): String = LocalContext.current.clockForm.time(Instant.ofEpochMilli(wall).atZone(zone))
 
-private const val TICK_MILLIS = 1_000L
+// Whether a page before the window comes before this item. The edge stays the list's first, and the row of a task's state stays
+// above the steps of it that the window holds (spec 22.2.1).
+private val TranscriptItem.keepsItsPlace: Boolean get() = this !is TranscriptItem.Edge && this !is TranscriptItem.Task
 
 // The item that the owner was reading when the list asked for the page before: its key, its index then, and how far it
 // was scrolled past the list's top.
@@ -322,6 +333,7 @@ private class ListAnchor(val key: String, val index: Int, val offset: Int)
 @Composable
 private fun Item(
     item: TranscriptItem,
+    first: Boolean,
     zone: ZoneId,
     actions: TranscriptActions,
     cardRow: @Composable (OwnerCard) -> Unit,
@@ -329,48 +341,79 @@ private fun Item(
     cardInView: () -> Boolean,
 ) {
     val tagged = Modifier.fillMaxWidth().testTag(itemTag(item.key))
-    val inside = tagged.padding(start = 16.dp)
     when (item) {
-        is TranscriptItem.Edge -> Text(
-            if (item.key == TranscriptItems.EDGE_BEFORE) TranscriptWords.EARLIER else TranscriptWords.LATER,
-            tagged,
-            style = MaterialTheme.typography.labelMedium,
-        )
-        is TranscriptItem.Continued ->
-            Text(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
-        is TranscriptItem.Ended -> Text(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
-        is TranscriptItem.OwnerWords -> OwnerWords(item, zone, tagged)
-        is TranscriptItem.KestrelWords -> Box(tagged.kestrelSays()) { MarkdownView(item.words.blocks, onLink, Modifier.fillMaxWidth()) }
-        is TranscriptItem.KestrelQuestion -> Column(tagged) {
-            Text(stringResource(R.string.conversation_kestrel_asked), style = MaterialTheme.typography.labelMedium)
-            Text(item.text, style = MaterialTheme.typography.bodyLarge)
+        is TranscriptItem.Edge -> Aside(if (item.key == TranscriptItems.EDGE_BEFORE) TranscriptWords.EARLIER else TranscriptWords.LATER, tagged)
+        is TranscriptItem.Continued -> Aside(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged.padding(top = 24.dp))
+        is TranscriptItem.Ended -> Aside(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged.padding(top = 24.dp))
+        is TranscriptItem.OwnerWords -> OwnerWords(item, zone, if (item.kind == OwnerLine.COMMAND) tagged.padding(top = if (first) 4.dp else 28.dp) else tagged.padding(vertical = 6.dp))
+        is TranscriptItem.Task -> TaskRow(item, actions.toggle, tagged)
+        is TranscriptItem.KestrelWords -> Box(tagged.padding(vertical = 6.dp).kestrelSays()) { MarkdownView(item.words.blocks, onLink, Modifier.fillMaxWidth()) }
+        is TranscriptItem.KestrelQuestion -> Column(tagged.padding(vertical = 6.dp)) {
+            Text(stringResource(R.string.conversation_kestrel_asked), style = ConversationLook.small, color = ConversationLook.muted)
+            Text(item.text, style = ConversationLook.text)
         }
-        is TranscriptItem.Answer -> AnswerView(item, onLink, tagged)
-        is TranscriptItem.Outcome -> OutcomeLabel(item.outcome, tagged)
-        is TranscriptItem.Note -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
-        is TranscriptItem.LeftOut -> Text(stringResource(R.string.conversation_left_out, item.lines, item.data), tagged, style = MaterialTheme.typography.bodySmall)
-        is TranscriptItem.Checklist -> Card(tagged) {
-            Column(Modifier.padding(12.dp)) {
-                Text(stringResource(R.string.conversation_checklist, item.done, item.rows.size), style = MaterialTheme.typography.titleSmall)
-                for (row in item.rows) Text("${stringResource(stateLabel(row.state))} · ${row.text}", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        is TranscriptItem.RunHeading -> Text(item.text, tagged.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
-        is TranscriptItem.Notice -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
-        is TranscriptItem.Row -> RowView(item, actions, tagged)
-        is TranscriptItem.Decision -> Text(item.text, tagged, style = MaterialTheme.typography.labelMedium)
-        is TranscriptItem.Block -> BlockTitle(item, actions.copy, inside)
-        is TranscriptItem.Chunk -> Text(item.text, inside, fontFamily = if (item.mono) FontFamily.Monospace else null, style = MaterialTheme.typography.bodySmall)
-        is TranscriptItem.ModelText -> MarkdownView(item.words.blocks, onLink, inside)
-        is TranscriptItem.Detail -> Text(item.text, inside, style = MaterialTheme.typography.bodySmall)
-        is TranscriptItem.Reference -> TextButton(onClick = { actions.openReference(item.reference) }, modifier = inside) {
-            Text(TranscriptWords.reference(item.reference.path), style = MaterialTheme.typography.labelMedium)
-        }
-        is TranscriptItem.Screenshot -> ScreenshotView(item, actions.screenshot, inside)
-        is TranscriptItem.Footer -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
-        is TranscriptItem.Suggestions -> SuggestionsCard(item, actions.suggestions, tagged)
-        is TranscriptItem.Card -> CardSlot(item.card, cardInView(), cardRow, tagged)
+        is TranscriptItem.Answer -> AnswerView(item, onLink, tagged.padding(top = 4.dp))
+        is TranscriptItem.Note -> Text(item.text, tagged.padding(vertical = 4.dp), style = ConversationLook.quiet, color = ConversationLook.muted)
+        is TranscriptItem.LeftOut ->
+            Text(stringResource(R.string.conversation_left_out, item.lines, item.data), tagged.padding(vertical = 4.dp), style = ConversationLook.small, color = ConversationLook.muted)
+        is TranscriptItem.Checklist -> if (item.finished) WorkItem(item, actions, onLink, tagged) else ChecklistView(item, tagged.padding(vertical = 4.dp))
+        is TranscriptItem.Notice -> Text(item.text, tagged.padding(vertical = 4.dp), style = ConversationLook.quiet, color = ConversationLook.muted)
+        is TranscriptItem.Suggestions -> SuggestionsCard(item, actions.suggestions, tagged.padding(top = 12.dp))
+        is TranscriptItem.Card -> CardSlot(item.card, cardInView(), cardRow, tagged.padding(top = 8.dp))
+        is TranscriptItem.Chunk -> if (item.words) Text(item.text, tagged, style = ConversationLook.text) else WorkItem(item, actions, onLink, tagged)
+        is TranscriptItem.Row, is TranscriptItem.RunHeading, is TranscriptItem.Moment, is TranscriptItem.Block, is TranscriptItem.ModelText, is TranscriptItem.Detail,
+        is TranscriptItem.Reference, is TranscriptItem.Screenshot, is TranscriptItem.Footer,
+        -> WorkItem(item, actions, onLink, tagged)
     }
+}
+
+// What the screen says about the conversation itself, between its tasks.
+@Composable
+private fun Aside(text: String, modifier: Modifier) =
+    Text(text, modifier.padding(vertical = 8.dp), style = ConversationLook.small, color = ConversationLook.muted, textAlign = TextAlign.Center)
+
+// How a task stands (spec 22.2.1), at one place for every task, with what Kestrel did for it, which a tap opens. The state is
+// said by its icon and its words, never by the colour alone.
+@Composable
+private fun TaskRow(task: TranscriptItem.Task, onToggle: (String) -> Unit, modifier: Modifier) {
+    val color = stateColor(task.state)
+    val opens = if (task.work != null) Modifier.clickable(role = Role.Button) { onToggle(task.key) } else Modifier
+    Row(
+        modifier.then(opens).heightIn(min = 48.dp).semantics(mergeDescendants = true) {
+            contentDescription = task.description
+            heading()
+        },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (task.state == TaskState.WORKING) {
+            CircularProgressIndicator(Modifier.padding(2.dp).size(16.dp), color, strokeWidth = 2.dp)
+        } else {
+            Glyph(stateGlyph(task.state), tint = color)
+        }
+        Text(task.state.words, Modifier.weight(1f, fill = false), color = color, style = ConversationLook.quiet, fontWeight = FontWeight.Medium)
+        task.work?.let {
+            Text(it, style = ConversationLook.quiet, color = ConversationLook.muted)
+            Glyph(if (task.expanded) Glyphs.UP else Glyphs.DOWN, tint = ConversationLook.muted)
+        }
+    }
+}
+
+@Composable
+private fun stateColor(state: TaskState): Color = when (state) {
+    TaskState.WORKING, TaskState.WAITING_FOR_YOU, TaskState.PAUSED, TaskState.DONE -> MaterialTheme.colorScheme.primary
+    TaskState.NOT_CHECKED -> MaterialTheme.colorScheme.tertiary
+    TaskState.COULD_NOT -> MaterialTheme.colorScheme.error
+    TaskState.STOPPED, TaskState.ANSWERED -> ConversationLook.muted
+}
+
+private fun stateGlyph(state: TaskState): ImageVector = when (state) {
+    TaskState.WORKING, TaskState.DONE -> Glyphs.CHECK
+    TaskState.WAITING_FOR_YOU, TaskState.ANSWERED -> Glyphs.BUBBLE
+    TaskState.PAUSED -> Glyphs.PAUSE
+    TaskState.NOT_CHECKED -> Glyphs.DOUBT
+    TaskState.COULD_NOT -> Glyphs.CROSS
+    TaskState.STOPPED -> Glyphs.STOP
 }
 
 // Spec 22.8.1 (plans 8E and 8H): a turn's suggestions that still wait, each with its kind's answers, or that all are
@@ -389,8 +432,8 @@ private fun SuggestionsCard(item: TranscriptItem.Suggestions, suggestions: Trans
         Column(Modifier.padding(12.dp)) {
             if (waiting != null) DraftsWaiting(drafted, suggestions.openReview)
             when {
-                waiting == null -> Text(TranscriptWords.LOADING, style = MaterialTheme.typography.bodyMedium)
-                waiting.isEmpty() -> Text(CustomizationTexts.SUGGESTIONS_DONE, style = MaterialTheme.typography.bodyMedium)
+                waiting == null -> Text(TranscriptWords.LOADING, style = ConversationLook.quiet)
+                waiting.isEmpty() -> Text(CustomizationTexts.SUGGESTIONS_DONE, style = ConversationLook.quiet)
                 else -> SuggestionList(waiting, suggestions.accept, suggestions.edit, suggestions.reject, suggestions.draft, drafts)
             }
         }
@@ -420,40 +463,15 @@ private fun Modifier.kestrelSays(): Modifier {
     return semantics { contentDescription = speaker }
 }
 
-// A task's answer stands out in a card under its outcome, so that an unverified result never looks done (spec 22.2.1); the
-// newest one is read out when it comes.
+// A task's answer is plain text on the screen's whole width, under its state; the newest one is read out when it comes.
 @Composable
 private fun AnswerView(answer: TranscriptItem.Answer, onLink: (String) -> Unit, modifier: Modifier) {
     val live = if (answer.newest) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier
-    if (answer.outcome == null) {
-        Box(live.kestrelSays()) { MarkdownView(answer.words.blocks, onLink, Modifier.fillMaxWidth()) }
-        return
-    }
-    val colors = MaterialTheme.colorScheme
-    val container = if (answer.outcome == TaskOutcome.DONE) colors.secondaryContainer else colors.surfaceVariant
-    Card(live, colors = CardDefaults.cardColors(containerColor = container)) {
-        Column(Modifier.padding(12.dp)) {
-            OutcomeLabel(answer.outcome, Modifier)
-            MarkdownView(answer.words.blocks, onLink, Modifier.fillMaxWidth())
-        }
-    }
+    Box(live.kestrelSays()) { MarkdownView(answer.words.blocks, onLink, Modifier.fillMaxWidth()) }
 }
 
-@Composable
-private fun OutcomeLabel(outcome: TaskOutcome, modifier: Modifier) {
-    val label = GoalTexts.outcome(outcome)
-    val described = stringResource(R.string.conversation_kestrel_outcome, label)
-    Text(
-        label,
-        modifier.semantics {
-            contentDescription = described
-            heading()
-        },
-        style = MaterialTheme.typography.titleSmall,
-    )
-}
-
-// The owner's words on the right, with what they were, whether he typed or spoke them, and a command's time.
+// The owner's words in a bubble on the right, below a small line that says what they were and a command's time, with a
+// microphone when he spoke them.
 @Composable
 private fun OwnerWords(line: TranscriptItem.OwnerWords, zone: ZoneId, modifier: Modifier) {
     val kind = when (line.kind) {
@@ -463,83 +481,60 @@ private fun OwnerWords(line: TranscriptItem.OwnerWords, zone: ZoneId, modifier: 
         OwnerLine.TOO_LATE -> R.string.conversation_you_added_too_late
         OwnerLine.CONTINUE -> R.string.conversation_you_continued
     }
-    val channel = line.channel?.let { if (it == InputChannel.TEXT) R.string.conversation_typed else R.string.conversation_spoken }
-    val label = listOfNotNull(kind?.let { stringResource(it) }, channel?.let { stringResource(it) }, line.atWall?.let { timeOf(it, zone) }).joinToString(" · ")
+    val facts = listOfNotNull(kind?.let { stringResource(it) }, line.atWall?.let { timeOf(it, zone) })
+    val channel = line.channel?.let { stringResource(if (it == InputChannel.TEXT) R.string.conversation_typed else R.string.conversation_spoken) }
+    val described = stringResource(R.string.conversation_you_said, (facts + listOfNotNull(channel)).joinToString(" · "))
     Column(modifier, horizontalAlignment = Alignment.End) {
-        val described = stringResource(R.string.conversation_you_said, label)
-        Text(label, Modifier.semantics { contentDescription = described }, style = MaterialTheme.typography.labelMedium)
-        Card { Text(line.text, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyLarge) }
-    }
-}
-
-// A row: its status mark, its words with its number, time and cost, and whether it is open; a tap expands or collapses it,
-// and TalkBack and Voice Access read its description (spec 22.2.4). A row that waits for its model counts its seconds
-// here, from when its request was sent, so that only this row changes each second.
-@Composable
-private fun RowView(row: TranscriptItem.Row, actions: TranscriptActions, modifier: Modifier) {
-    val text = row.waitingSince?.let { since -> waitingWords(row, since, actions.nowWall) } ?: words(row)
-    Row(
-        modifier
-            .padding(start = if (row.nested) 16.dp else 0.dp)
-            .clickable { actions.toggle(row.key) }
-            .semantics(mergeDescendants = true) { contentDescription = row.description },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(mark(row.status), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(if (row.expanded) "▾" else "▸", style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-// "Waiting for the model · 4 s", counted on from [since] each second.
-@Composable
-private fun waitingWords(row: TranscriptItem.Row, since: Long, nowWall: () -> Long): String {
-    val now by produceState(nowWall(), since) {
-        while (true) {
-            delay(TICK_MILLIS)
-            value = nowWall()
+        Row(Modifier.semantics(mergeDescendants = true) { contentDescription = described }, verticalAlignment = Alignment.CenterVertically) {
+            if (line.channel == InputChannel.VOICE) Glyph(Glyphs.MICROPHONE, Modifier.padding(end = 4.dp), ConversationLook.muted, 14.sp)
+            Text(facts.joinToString(" · "), style = ConversationLook.small, color = ConversationLook.muted)
         }
+        Box(
+            Modifier.padding(start = 40.dp, top = 4.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(18.dp, 4.dp, 18.dp, 18.dp))
+                .widthIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        ) { Text(line.text, style = ConversationLook.text, color = MaterialTheme.colorScheme.onSecondaryContainer) }
     }
-    return words(row.copy(text = TranscriptWords.waiting((now - since).coerceAtLeast(0) / 1_000)))
 }
 
-// `4 · tapped "Send" (Button) → another screen · 2.1 s · 0.30 credits` (spec 22.2.1).
-private fun words(row: TranscriptItem.Row): String = listOfNotNull(
-    row.step?.toString(),
-    row.text,
-    row.seconds?.let { String.format(Locale.ROOT, "%.1f s", it) },
-    row.cost,
-).joinToString(" · ")
-
-private fun mark(status: RowStatus?): String = when (status) {
-    RowStatus.DONE -> "✓"
-    RowStatus.FAILED -> "✗"
-    RowStatus.REFUSED -> "⛔"
-    RowStatus.NOT_RUN -> "–"
-    RowStatus.INVALID -> "!"
-    RowStatus.CANCELLED -> "⊘"
-    RowStatus.RUNNING, RowStatus.WAITING -> "…"
-    null -> "•"
-}
-
-// A block's title, with Copy, which the owner taps himself (spec 22.2.4).
+// The plan that Kestrel keeps for a task with several parts: how far it is, and each part with its state's icon and, for the
+// states that an icon does not tell apart, their word.
 @Composable
-private fun BlockTitle(block: TranscriptItem.Block, onCopy: (String) -> Unit, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(block.title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-        block.copy?.let { text ->
-            TextButton(onClick = { onCopy(text) }, modifier = Modifier.testTag(copyTag(block.key))) { Text(stringResource(R.string.transcript_copy)) }
+internal fun ChecklistView(list: TranscriptItem.Checklist, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.conversation_checklist, list.done, list.rows.size), style = ConversationLook.small, color = ConversationLook.muted)
+        for (row in list.rows) {
+            val state = stringResource(stateLabel(row.state))
+            Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "$state: ${row.text}" }, Arrangement.spacedBy(8.dp)) {
+                val now = row.state == ItemState.DOING
+                val tint = when (row.state) {
+                    ItemState.FAILED -> MaterialTheme.colorScheme.error
+                    ItemState.DOING -> MaterialTheme.colorScheme.primary
+                    ItemState.TODO, ItemState.DONE, ItemState.SKIPPED -> ConversationLook.muted
+                }
+                Glyph(itemGlyph(row.state), tint = tint)
+                Text(
+                    if (row.state == ItemState.SKIPPED || row.state == ItemState.FAILED) "${row.text} ($state)" else row.text,
+                    style = ConversationLook.quiet,
+                    fontWeight = if (now) FontWeight.Medium else null,
+                )
+            }
         }
     }
 }
 
-// The screenshot that went to the model, from the same bytes, decoded off the main thread; nothing once the run is gone.
-@Composable
-private fun ScreenshotView(item: TranscriptItem.Screenshot, read: (String, String) -> ByteArray?, modifier: Modifier) {
-    val image by produceState<ImageBitmap?>(null, item.key) {
-        value = withContext(Dispatchers.Default) { read(item.run, item.call)?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
-    }
-    image?.let { Image(it, stringResource(R.string.transcript_screenshot), modifier) }
+private fun itemGlyph(state: ItemState): ImageVector = when (state) {
+    ItemState.TODO, ItemState.SKIPPED -> Glyphs.CIRCLE
+    ItemState.DOING -> Glyphs.DOT
+    ItemState.DONE -> Glyphs.CHECK
+    ItemState.FAILED -> Glyphs.CROSS
+}
+
+private fun stateLabel(state: ItemState): Int = when (state) {
+    ItemState.TODO -> R.string.conversation_item_todo
+    ItemState.DOING -> R.string.conversation_item_doing
+    ItemState.DONE -> R.string.conversation_item_done
+    ItemState.SKIPPED -> R.string.conversation_item_skipped
+    ItemState.FAILED -> R.string.conversation_item_failed
 }
 
 // Spec 22.2.5: a link that came from a model could hide another address, so its tap asks first; the dialog is a window of
@@ -555,12 +550,4 @@ private fun LinkQuestion(address: String, onOpen: () -> Unit, onCancel: () -> Un
         confirmButton = { TextButton(onClick = onOpen) { Text(stringResource(R.string.transcript_open)) } },
         dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.conversation_cancel)) } },
     )
-}
-
-private fun stateLabel(state: ItemState): Int = when (state) {
-    ItemState.TODO -> R.string.conversation_item_todo
-    ItemState.DOING -> R.string.conversation_item_doing
-    ItemState.DONE -> R.string.conversation_item_done
-    ItemState.SKIPPED -> R.string.conversation_item_skipped
-    ItemState.FAILED -> R.string.conversation_item_failed
 }

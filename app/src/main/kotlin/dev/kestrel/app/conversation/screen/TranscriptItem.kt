@@ -6,7 +6,6 @@ import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.Block
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.conversation.model.InputChannel
-import dev.kestrel.conversation.model.TaskOutcome
 
 /** The owner's kinds of line in a transcript. */
 internal enum class OwnerLine { COMMAND, ANSWER, STEERING, TOO_LATE, CONTINUE }
@@ -71,15 +70,15 @@ internal sealed interface TranscriptItem {
     }
 
     /**
-     * A command's final answer, drawn as Markdown (spec 22.2.5): a task's in a card under its [outcome], and an answer without
-     * a run, such as to "remember", without one. [newest] for the conversation's last answer, which TalkBack reads out.
+     * How a task stands, right above its result (spec 22.2.1), with what Kestrel did for it in brief ([work],
+     * such as "14 steps, 2 min 4 s"), which opens into the steps; null when Kestrel took no step. [description] is TalkBack's.
      */
-    data class Answer(override val key: String, val words: MarkdownText, val outcome: TaskOutcome? = null, val newest: Boolean = false) : TranscriptItem {
-        override fun toString(): String = "Answer(key=$key, words=$words, outcome=$outcome)"
-    }
+    data class Task(override val key: String, val state: TaskState, val work: String?, val expanded: Boolean, val description: String) : TranscriptItem
 
-    /** A task's [outcome] above an answer that is too long for its card. */
-    data class Outcome(override val key: String, val outcome: TaskOutcome) : TranscriptItem
+    /** A task's final answer, drawn as Markdown (spec 22.2.5). [newest] for the conversation's last answer, which TalkBack reads out. */
+    data class Answer(override val key: String, val words: MarkdownText, val newest: Boolean = false) : TranscriptItem {
+        override fun toString(): String = "Answer(key=$key, words=$words)"
+    }
 
     /** A note in the record. */
     data class Note(override val key: String, val text: String) : TranscriptItem {
@@ -89,8 +88,8 @@ internal sealed interface TranscriptItem {
     /** How many lines and data notes a record of a command from before plan 8A left out (design 8.1 of sub-project 7). */
     data class LeftOut(override val key: String, val lines: Int, val data: Int) : TranscriptItem
 
-    /** A goal's checklist, one card that updates, and how many of its items are done. */
-    data class Checklist(override val key: String, val rows: List<ChecklistRow>, val done: Int) : TranscriptItem {
+    /** A task's plan, one list that updates, and how many of its items are done; a [finished] one is part of the work. */
+    data class Checklist(override val key: String, val rows: List<ChecklistRow>, val done: Int, val finished: Boolean = false) : TranscriptItem {
         override fun toString(): String = "Checklist(key=$key, rows=${rows.size}, done=$done)"
     }
 
@@ -100,18 +99,17 @@ internal sealed interface TranscriptItem {
     }
 
     /**
-     * A line of its own: a pinned model that fell back, a run that was interrupted, or a part of the transcript that cannot
-     * be read.
+     * A line of its own: a pinned model that fell back, or a part of the transcript that cannot be read.
      */
     data class Notice(override val key: String, val text: String) : TranscriptItem {
         override fun toString(): String = "Notice(key=$key)"
     }
 
     /**
-     * A row that expands (spec 22.2.1): a step, with its number, its words, its status, its time and its cost; the run's
-     * input; Kestrel's message to the model; a fold of reading steps; a step's thinking. [nested] inside an expanded fold
-     * or row. [description] names it for TalkBack and Voice Access, with "expand" or "collapse". [waitingSince] is when a
-     * request that still waits for its model was sent, from which the screen counts its seconds.
+     * A row that expands (spec 22.2.1): a step, with its number, its icon, what it did, its status and, quietly, that it
+     * [failed]; the run's input; Kestrel's message to the model; a fold of reading steps; a step's thinking. [nested] inside
+     * an expanded fold or row. [description] names it for TalkBack and Voice Access, with "expand" or "collapse".
+     * [waitingSince] is when a request that still waits for its model was sent, from which the screen counts its seconds.
      */
     data class Row(
         override val key: String,
@@ -120,17 +118,20 @@ internal sealed interface TranscriptItem {
         val description: String,
         val step: Int? = null,
         val status: RowStatus? = null,
-        val seconds: Double? = null,
-        val cost: String? = null,
+        val icon: StepIcon = StepIcon.NOTE,
+        val failed: String? = null,
         val nested: Boolean = false,
         val waitingSince: Long? = null,
     ) : TranscriptItem {
         override fun toString(): String = "Row(key=$key, step=$step, status=$status, expanded=$expanded, nested=$nested)"
     }
 
-    /** The safety check's decision on a call, at its place after the question and the answer ("Confirmed by you"). */
-    data class Decision(override val key: String, val text: String) : TranscriptItem {
-        override fun toString(): String = "Decision(key=$key)"
+    /**
+     * Something that happened between a task's steps: the safety check's decision on a call ("Confirmed by you"), where the
+     * task was interrupted, what Kestrel had done until then, and that the owner continued it.
+     */
+    data class Moment(override val key: String, val text: String) : TranscriptItem {
+        override fun toString(): String = "Moment(key=$key)"
     }
 
     /** The title of an expanded block, with the whole block's text for Copy ([copy]), marked sensitive when copied. */
@@ -138,8 +139,11 @@ internal sealed interface TranscriptItem {
         override fun toString(): String = "Block(key=$key, copy=${copy?.length})"
     }
 
-    /** One chunk of a block, at most [Chunks.LINES] lines and [Chunks.CHARS] characters, in the monospace style when [mono]. */
-    data class Chunk(override val key: String, val text: String, val mono: Boolean = true) : TranscriptItem {
+    /**
+     * One chunk of a block, at most [Chunks.LINES] lines and [Chunks.CHARS] characters, in the monospace style when [mono];
+     * or of Kestrel's [words] that are too long for Markdown.
+     */
+    data class Chunk(override val key: String, val text: String, val mono: Boolean = true, val words: Boolean = false) : TranscriptItem {
         override fun toString(): String = "Chunk(key=$key, text=${text.length} chars)"
     }
 

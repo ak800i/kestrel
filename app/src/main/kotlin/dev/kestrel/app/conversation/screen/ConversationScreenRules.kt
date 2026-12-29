@@ -4,7 +4,6 @@ import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.SentInput
 import dev.kestrel.app.goal.ForegroundState
-import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.machine.QuietClock
@@ -16,25 +15,37 @@ import dev.kestrel.conversation.model.InputIntent
 
 /**
  * What the screen shows for the goal: nothing (also while a continue or limit card carries the goal's buttons), Stop while
- * it works, or how to go on with Continue and Cancel while it is held.
+ * it works, or why it is paused, with Stop and Continue, while it is held.
  */
 internal sealed interface GoalControls {
     data object None : GoalControls
 
-    /** The goal works; [behindCommand] while its round waits until the owner's instant command has ended (plan 7E). */
-    data class Working(val behindCommand: Boolean = false) : GoalControls
-
-    data class Held(val how: String) : GoalControls {
-        override fun toString(): String = "Held(how=${how.length} chars)"
+    /** The goal works or waits for the owner: what it does [now] ([TaskWords.now]). */
+    data class Working(val now: String) : GoalControls {
+        override fun toString(): String = "Working(now=${now.length} chars)"
     }
+
+    /** The goal is paused, and [why]. */
+    data class Held(val why: String) : GoalControls {
+        override fun toString(): String = "Held(why=${why.length} chars)"
+    }
+}
+
+/**
+ * What the screen adds to the open card's own words: [why] the task that it asks to continue was paused, and the [app] in
+ * which the task last acted, where a card that only the app answers waits. toString prints no words.
+ */
+internal data class CardNote(val why: String? = null, val app: String? = null) {
+    override fun toString(): String = "CardNote(why=${why != null}, app=${app != null})"
 }
 
 /**
  * The conversation screen as it is drawn (design 10.1 of sub-project 7; plan 8B): the conversation whose transcript it
  * shows ([shown]: the open one, or the one that has just ended) with its [records] and where it was continued and ended,
  * the goal's controls, whether "New conversation" reads "Stop and start new" ([stopAndNew]), the open question's or
- * hand-over's [card], which the transcript shows inline as its last item while the screen is in front, and the
- * conversation's model choice ([model]). toString prints no words.
+ * hand-over's [card], which the transcript shows inline as its last item while the screen is in front, the conversation's
+ * model choice ([model]), how its open [task] stands, what the screen adds to the card ([cardNote]), and what the owner's
+ * next message does ([sends]). toString prints no words.
  */
 internal data class ScreenUi(
     val shown: ConversationId?,
@@ -45,6 +56,9 @@ internal data class ScreenUi(
     val stopAndNew: Boolean,
     val card: OwnerCard?,
     val model: ModelChoice,
+    val task: OpenTask? = null,
+    val cardNote: CardNote = CardNote(),
+    val sends: SendMeaning = SendMeaning.NEW_TASK,
 ) {
     override fun toString(): String =
         "ScreenUi(shown=${shown != null}, records=${records.size}, ended=${endedAtWall != null}, goal=$goal, stopAndNew=$stopAndNew, card=${card?.key}, model=$model)"
@@ -132,13 +146,19 @@ internal object ConversationScreenRules {
         } else {
             when (view.goal) {
                 null -> GoalControls.None
-                GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER -> GoalControls.Working(view.waitsBehindCommand)
-                GoalPhase.PAUSED, GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> GoalControls.Held(view.hold?.let(ConversationTexts::held) ?: ConversationTexts.GO_ON)
+                GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER -> GoalControls.Working(TaskWords.now(view))
+                GoalPhase.PAUSED, GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> GoalControls.Held(TaskWords.paused(view.hold))
             }
         },
         stopAndNew = view.goal != null,
         card = card,
         model = view.model,
+        task = OpenTask.of(view),
+        cardNote = CardNote(
+            why = view.hold?.takeIf { card?.kind == QuestionKind.CONTINUE_GOAL }?.let(TaskWords::paused),
+            app = view.records.firstOrNull { it.number == view.goalRecord }?.apps?.lastOrNull()?.label,
+        ),
+        sends = SendMeaning.of(view, ended = state.endedAtWall != null),
     )
 
     /** The newest [view], with what is known of the goal service ([foreground]), at [nowWall]. */

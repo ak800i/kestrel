@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.EndReason
@@ -138,7 +139,7 @@ class TranscriptScreenTest {
         // field's focus brought back with the screen: below the transcript, or as its last item where the list has room for it.
         TypedTests.bringScreen(screen, compose)
         ScreenKeyboard.close(compose, screen)
-        val reply = hasText(TypedTests.text(R.string.card_reply)) and hasAnyAncestor(hasTestTag(CARD_BELOW_TAG) or hasTestTag(TRANSCRIPT_TAG))
+        val reply = hasText(TypedTests.text(R.string.conversation_card_type)) and hasAnyAncestor(hasTestTag(CARD_BELOW_TAG) or hasTestTag(TRANSCRIPT_TAG))
         compose.waitUntil(10_000) { compose.onAllNodes(reply).fetchSemanticsNodes().isNotEmpty() }
         // A card ignores taps for its first 600 ms (design D32 item 21 of sub-project 5).
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
@@ -201,6 +202,7 @@ class TranscriptScreenTest {
 
         TypedTests.bringScreen(screen, compose)
         ScreenKeyboard.close(compose, screen)
+        openWork()
         val first = hasContentDescription("Step 1,", substring = true)
         compose.waitUntil(10_000) { compose.onAllNodes(first).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(first).performClick()
@@ -211,12 +213,8 @@ class TranscriptScreenTest {
         check(VoiceTests.waitUntil(15_000) { transcript(id).any { it.kind == EventKind.RUN_ENDED } }) { "The run's end was not stored" }
         // The run's last words are its record's answer, which the step that ends the goal stores after the run's end, and
         // which the list shows only once that write has reached its window (spec 22.2.4).
-        val lastWords = hasText("I stop here.", substring = true) and hasAnyAncestor(hasTestTag(TRANSCRIPT_TAG))
-        compose.waitUntil(15_000) { compose.onAllNodes(lastWords).fetchSemanticsNodes().isNotEmpty() }
-
-        // The run's last words came after the open row, which is still open.
-        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasText("I stop here.", substring = true))
-        openWork()
+        // They come below the open row, which is still open and fills the screen, and the list stays where the owner reads.
+        compose.waitUntil(15_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasText("I stop here.", substring = true)) }.isSuccess }
         compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(first)
         compose.onNode(first).assert(endsWith("collapse"))
         // The model's words as the screen draws them, not its call's arguments, which the open row shows too.
@@ -238,11 +236,14 @@ class TranscriptScreenTest {
         TypedTests.prepare(ScriptedModel(listOf(fail)))
         val pin = checkNotNull(runBlocking { graph.appModels.choices() }.flatMap { it.models }.firstOrNull()) { "kestrel-api37's profiles offer no model" }
 
+        openMenu()
         compose.onNodeWithTag(MODEL_PICKER_TAG).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag(modelTag(pin.choice)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(modelTag(pin.choice)).performClick()
         check(VoiceTests.waitUntil(5_000) { conversations.view.value.model == pin.choice }) { "The choice did not reach the conversation" }
-        assertTrue(compose.onAllNodesWithText(TypedTests.text(R.string.model_picker, pin.name)).fetchSemanticsNodes().isNotEmpty())
+        openMenu()
+        assertTrue(compose.onAllNodesWithText(TypedTests.text(R.string.model_picker, pin.name), substring = true).fetchSemanticsNodes().isNotEmpty())
+        Espresso.pressBack()
         val ended = AgentTests.ended(TypedTests.send(compose, "Look at the fixture"))
 
         assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
@@ -255,7 +256,8 @@ class TranscriptScreenTest {
         compose.onNodeWithText(TypedTests.text(R.string.conversation_new)).performClick()
         check(VoiceTests.waitUntil(10_000) { conversations.view.value.id == null }) { "The conversation did not close" }
         assertTrue(conversations.view.value.model == ModelChoice.Auto)
-        compose.onNodeWithText(TypedTests.text(R.string.model_picker, TypedTests.text(R.string.model_auto))).assertIsDisplayed()
+        openMenu()
+        compose.onNodeWithText(TypedTests.text(R.string.model_picker, TypedTests.text(R.string.model_auto)), substring = true).assertIsDisplayed()
     }
 
     // Spec 22.2.4: a conversation of 2,000 steps opens at its newest steps, pages back to its request as the owner scrolls
@@ -267,6 +269,10 @@ class TranscriptScreenTest {
         val id = seeded(words, STEPS) { step -> "Observation $step" }
 
         openPast(id)
+        openWork()
+        // The steps open below the state's row, which stays where it is, so the newest are at the list's end.
+        val newest = hasContentDescription("Step $STEPS,", substring = true)
+        compose.waitUntil(60_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(newest) }.isSuccess }
         compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Step $STEPS,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(compose.onAllNodesWithText(TypedTests.marked(words)).fetchSemanticsNodes().isEmpty())
         // The edge before the window loads the page before it each time it comes into view.
@@ -293,6 +299,7 @@ class TranscriptScreenTest {
         val block = listOfNotNull(sent.line, sent.body).joinToString("\n")
 
         openPast(id)
+        openWork()
         val step = hasContentDescription("Step 1,", substring = true)
         compose.waitUntil(15_000) { compose.onAllNodes(step).fetchSemanticsNodes().isNotEmpty() }
         val key = compose.onNode(step).fetchSemanticsNode().config[SemanticsProperties.TestTag].removePrefix("item-")
@@ -333,7 +340,9 @@ class TranscriptScreenTest {
         all
     }
 
-    // The steps of a command that has ended stand in its one row (spec 22.2.1), which a tap opens.
+    private fun openMenu() = compose.onNodeWithText(TypedTests.text(R.string.conversation_more)).performClick()
+
+    // A task's steps are in the row of its state (spec 22.2.1), which a tap opens.
     private fun openWork() {
         val row = itemTag("worked/1")
         compose.waitUntil(15_000) { compose.onAllNodesWithTag(TRANSCRIPT_TAG).fetchSemanticsNodes().isNotEmpty() }

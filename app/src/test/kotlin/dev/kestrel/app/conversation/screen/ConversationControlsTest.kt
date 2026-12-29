@@ -2,24 +2,34 @@ package dev.kestrel.app.conversation.screen
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -28,7 +38,11 @@ import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
 import dev.kestrel.app.agent.PickerModel
 import dev.kestrel.app.agent.PickerProfile
-import dev.kestrel.conversation.model.TaskOutcome
+import dev.kestrel.app.conversation.CardChoice
+import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.conversation.channel.QuestionKind
+import dev.kestrel.conversation.model.GoalHold
+import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.cost.Price
 import dev.kestrel.providers.cost.PriceChoice
@@ -81,11 +95,13 @@ class ConversationControlsTest {
     }
 
     @Test
-    fun theStatusLineSaysWhetherKestrelListensAndHowSafeItIsAndItsTapTogglesListening() {
+    fun theStatusLineSaysWhetherKestrelListensAndHowSafeItIsAndTheMenuTogglesListening() {
         show(TalkStatus(ListeningLine.PAUSED, safety = Mode.RELAXED, testMode = true))
 
         val line = listOf(text(R.string.conversation_status_paused), text(R.string.conversation_status_safety, text(R.string.safety_mode_relaxed)), text(R.string.conversation_status_test_mode))
-        compose.onNodeWithText(line.joinToString(" · ")).performClick()
+        compose.onNodeWithText(line.joinToString(" · ")).assertExists()
+        compose.onNodeWithText(text(R.string.conversation_more)).performClick()
+        compose.onNodeWithText(text(R.string.conversation_start_listening)).performClick()
 
         assertEquals(listOf("toggle"), taps)
     }
@@ -139,7 +155,8 @@ class ConversationControlsTest {
     @Test
     fun theModelPickerIsTheSettingsPickerWithAutoAndASectionPerProfile() {
         show(choices = profiles, model = luna)
-        compose.onNodeWithTag(MODEL_PICKER_TAG).performClick()
+        compose.onNodeWithText(text(R.string.conversation_more)).performClick()
+        compose.onNodeWithTag(MODEL_PICKER_TAG).assert(hasText(text(R.string.model_picker, "GPT-6 Luna"))).performClick()
 
         compose.onNodeWithTag(modelTag(luna)).assertIsSelected()
             .assert(hasText(listOf(text(R.string.providers_hint_context, "400K"), text(R.string.providers_hint_price, "0.10", "0.50")).joinToString(" · "), substring = true))
@@ -155,6 +172,7 @@ class ConversationControlsTest {
     @Test
     fun autoSaysWhatItDoesAndAPinnedModelThatIsGoneSaysSo() {
         show(choices = profiles, model = ModelChoice.Pinned("p1", "gpt-old"))
+        compose.onNodeWithText(text(R.string.conversation_more)).performClick()
         compose.onNodeWithTag(MODEL_PICKER_TAG).performClick()
 
         compose.onNodeWithText(text(R.string.providers_not_offered_detail), substring = true).assertIsSelected()
@@ -163,17 +181,85 @@ class ConversationControlsTest {
         assertEquals(ModelChoice.Auto, chosen)
     }
 
+    // TalkBack reads the request, then how its task stands, as a heading by which the owner jumps from task to task, and then
+    // the answer; what opens and what a tap answers is at least 48 dp high.
     @Test
-    fun anUnverifiedAnswerCarriesItsLabelAsAHeading() {
+    fun aTaskReadsInTheOrderOfItsStoryAndItsRowsAreLargeEnoughToTouch() {
+        val said = TranscriptWords.described(TaskState.NOT_CHECKED, "1 step, 2 s", expanded = true)
         val items = listOf(
-            TranscriptItem.OwnerWords("1", OwnerLine.COMMAND, "Set the alarm", null),
-            TranscriptItem.Answer("2", MarkdownText.of("I set it, but I couldn't check it."), TaskOutcome.NOT_VERIFIED, newest = true),
+            TranscriptItem.OwnerWords("1", OwnerLine.COMMAND, "Set the alarm", InputChannel.VOICE, atWall = 0),
+            TranscriptItem.Task("worked/1", TaskState.NOT_CHECKED, "1 step, 2 s", expanded = true, said),
+            TranscriptItem.Row("r1/0", "Set an alarm: 06:45", expanded = false, "Step 1, Set an alarm: 06:45, done, expand", 1, RowStatus.DONE, StepIcon.PHONE),
+            TranscriptItem.Answer("2", MarkdownText.of("I set it, but I couldn't check it."), newest = true),
         )
-        val nothing = TranscriptActions({}, {}, {}, {}, {}, { _, _ -> null }, {}, { 0 }, {})
-        compose.setContent { MaterialTheme { TranscriptList(items, atConversationEnd = true, ZoneId.of("UTC"), nothing, {}) } }
+        val toggled = mutableListOf<String>()
+        val nothing = TranscriptActions({ toggled += it }, {}, {}, {}, {}, { _, _ -> null }, {}, { 0 }, {})
+        compose.setContent {
+            MaterialTheme { TranscriptList(items, atConversationEnd = true, ZoneId.of("UTC"), nothing, {}) }
+        }
 
-        compose.onNodeWithText("Not verified").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(text(R.string.conversation_kestrel_outcome, "Not verified"))))
-        compose.onNodeWithTag(itemTag("2")).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+        val state = compose.onNodeWithTag(itemTag("worked/1")).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Probably done, not checked, 1 step, 2 s, collapse")))
+        val step = compose.onNode(hasContentDescription("Step 1, Set an alarm: 06:45, done, expand")).assertHasClickAction()
+        val answer = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+        val tops = listOf(compose.onNodeWithText("Set the alarm"), state, step, answer).map { it.getUnclippedBoundsInRoot().top }
+        assertEquals(tops.sorted(), tops)
+        for (row in listOf(state, step)) row.assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("worked/1", "r1/0"), toggled)
+    }
+
+    // Spec 22.2.4: the row of a long task's state stays at the top of the window while older steps come below it, so the step
+    // that the owner was reading is what keeps its place, and the list asks for one page for each time he scrolls up to it.
+    @Test
+    fun olderStepsOfAnOpenTaskKeepTheStepThatTheOwnerWasReadingInPlace() {
+        fun window(from: Int) = listOf(TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE, from.toLong()), TranscriptItem.Task("worked/1", TaskState.DONE, "90 steps", expanded = true, "Done")) +
+            (from..90).map { TranscriptItem.Row("s$it", "Step $it", expanded = false, "Step $it", it, RowStatus.DONE, StepIcon.TOUCH) }
+        var items by mutableStateOf(window(60))
+        var asked = 0
+        val actions = TranscriptActions({}, {}, {}, { asked++ }, {}, { _, _ -> null }, {}, { 0 }, {})
+        compose.setContent {
+            MaterialTheme { Box(Modifier.requiredHeight(400.dp)) { TranscriptList(items, atConversationEnd = true, ZoneId.of("UTC"), actions, {}) } }
+        }
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(20)
+        compose.waitForIdle()
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(0)
+        compose.runOnIdle { items = window(30) }
+
+        compose.onNodeWithTag(itemTag("s60")).assertIsDisplayed()
+        compose.onNodeWithTag(itemTag("s30")).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, asked) }
+    }
+
+    // The card is what needs the owner: his answers are its buttons, and a question that only the app answers says so.
+    @Test
+    fun theCardSaysWhereItIsAnsweredAndWhyATaskWaits() {
+        val confirm = OwnerCard(5, "Send it to Mila?", listOf(CardChoice.Confirm, CardChoice.Cancel), question = 5, kind = QuestionKind.CONFIRM)
+        val goOn = OwnerCard(6, "Continue the task?", listOf(CardChoice.Stop, CardChoice.Continue), question = 6, kind = QuestionKind.CONTINUE_GOAL)
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    CardRow(confirm, {}, actions, CardNote(app = "Viber"))
+                    CardRow(goOn, {}, actions, CardNote(why = TaskWords.paused(GoalHold.LOCK)))
+                }
+            }
+        }
+
+        compose.onNodeWithText(text(R.string.conversation_card_in_app, "Viber")).assertExists()
+        assertEquals(0, compose.onAllNodes(hasText(text(R.string.card_confirm))).fetchSemanticsNodes().size)
+        compose.onNodeWithText(TaskWords.paused(GoalHold.LOCK)).assertExists()
+        compose.onNodeWithText(text(R.string.card_continue)).assertExists()
+    }
+
+    // Beside Send, the screen says what the next message does.
+    @Test
+    fun theComposerSaysWhatSendDoesNow() {
+        var ui by mutableStateOf(ScreenUi(null, emptyList(), null, null, GoalControls.None, stopAndNew = false, card = null, model = ModelChoice.Auto))
+        compose.setContent { MaterialTheme { ConversationScreen(ui, "", {}, null, 0, null, PickerChoices(), actions, null, {}) { modifier, _ -> Box(modifier) } } }
+
+        for (meaning in SendMeaning.entries) {
+            ui = ui.copy(sends = meaning)
+            compose.onNodeWithText(text(meaning.words)).assertExists()
+            compose.onNodeWithTag(FIELD_TAG).assert(hasText(text(meaning.hint)))
+        }
     }
 }

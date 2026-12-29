@@ -22,9 +22,17 @@ import dev.kestrel.app.conversation.screen.ConversationScreen
 import dev.kestrel.app.conversation.screen.GoalControls
 import dev.kestrel.app.conversation.screen.PickerChoices
 import dev.kestrel.app.conversation.screen.ScreenUi
+import dev.kestrel.app.conversation.screen.SendMeaning
+import dev.kestrel.app.conversation.screen.TaskState
+import dev.kestrel.app.conversation.screen.TaskWords
+import dev.kestrel.app.conversation.screen.TranscriptActions
+import dev.kestrel.app.conversation.screen.TranscriptItem
+import dev.kestrel.app.conversation.screen.TranscriptList
+import dev.kestrel.app.conversation.screen.TranscriptWords
 import dev.kestrel.app.customization.screen.CustomizationsTab
 import dev.kestrel.app.customization.screen.Tabs
 import dev.kestrel.app.customization.screen.TransferButtons
+import dev.kestrel.conversation.model.GoalHold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -33,6 +41,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.ZoneId
 
 /** With Android's largest font, no control of a full-screen page is squeezed off the screen or broken inside a word. */
 @RunWith(RobolectricTestRunner::class)
@@ -87,5 +96,25 @@ class LargeFontTest {
         assertFalse("the title is cut", cut(layout(text(R.string.conversation_title))))
         compose.onNodeWithText(text(R.string.conversation_stop_and_new)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_more)).assertIsDisplayed()
+    }
+
+    // The state of a task, what Kestrel did for it and the buttons of the bar are the words that the owner acts on.
+    @Test
+    fun aTasksStateAndItsButtonsAreWhole() {
+        val actions = ConversationActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, {})
+        val ui = ScreenUi(null, emptyList(), null, null, GoalControls.Held(TaskWords.paused(GoalHold.TOUCH)), true, null, ModelChoice.Auto, sends = SendMeaning.CONTINUES)
+        val task = TranscriptItem.Task("worked/1", TaskState.NOT_CHECKED, TranscriptWords.worked(124, 754_000), expanded = false, description = "")
+        val nothing = TranscriptActions({}, {}, {}, {}, {}, { _, _ -> null }, {}, { 0 }, {})
+        show {
+            ConversationScreen(ui, "", {}, null, 0, null, PickerChoices(), actions, null, {}) { modifier, _ ->
+                TranscriptList(listOf(task), atConversationEnd = true, ZoneId.of("UTC"), nothing, {}, modifier)
+            }
+        }
+
+        for (label in listOf(TaskState.NOT_CHECKED.words, checkNotNull(task.work))) compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+        for (label in listOf(R.string.conversation_stop, R.string.conversation_continue, R.string.conversation_send, R.string.conversation_speak)) {
+            compose.onNodeWithText(text(label)).assertIsDisplayed()
+            assertFalse(text(label), cut(layout(text(label))))
+        }
     }
 }

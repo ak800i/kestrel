@@ -2,17 +2,20 @@ package dev.kestrel.app.conversation.screen
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.GuidanceReference
-import dev.kestrel.agent.loop.StepResult
 import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
+import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.ThinkingKind
 import dev.kestrel.agent.transcript.TurnEvent
+import dev.kestrel.app.agent.AgentTexts
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.CommandRecord
+import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.conversation.transcript.EventDetails
@@ -33,7 +36,7 @@ import dev.kestrel.agent.goal.Checklist as GoalChecklist
  * in their order, whether it holds the conversation's first ([atStart]) and newest ([atEnd]) events, every start and end of
  * its [runs], its [records], the command of its first event ([firstEventCommand]; null without events), where it was
  * continued and ended, the [expanded] keys, the [details] that the cache holds by `seq` and those whose read [failed], the
- * open question's [card], whether it is the open conversation ([live]), the [zone] and the [form] of its times, whether a run's screenshot is still in
+ * open question's [card], how the conversation's open [task] stands, whether it is the open conversation ([live]), the [zone] and the [form] of its times, whether a run's screenshot is still in
  * memory ([screenshots]), and the transcript's parsed Markdown ([markdown]), which every build of its items shares. In the
  * open conversation a run without an end still works: every run of this process gets its end, and the restore ends those
  * that the end of an earlier process cut (plan 8B). toString prints only counts.
@@ -51,6 +54,7 @@ internal class TranscriptSource(
     val details: Map<Long, EventDetails>,
     val failed: Set<Long>,
     val card: OwnerCard?,
+    val task: OpenTask?,
     val live: Boolean,
     val zone: ZoneId,
     val form: ClockForm,
@@ -80,9 +84,10 @@ internal class TranscriptPage(val items: List<TranscriptItem>, val reads: Map<St
 
 /**
  * The transcript's items (spec 22.2.1 and 22.2.4; plan 8B): one plain function from what the screen holds to a flat list of
- * keyed items, which the conversation screen and a past conversation's page draw in one lazy list. The rules are this
- * plan's Task 6's; [total] is the conversation's header, and each turn's footer follows its final answer. The steps of a
- * command that has ended stand in one row ([worked]).
+ * keyed items, which the conversation screen and a past conversation's page draw in one lazy list. Each command is one task
+ * to the owner, always told in the same order: what he and Kestrel said, how the task stands ([TranscriptItem.Task]), and its
+ * result; everything that Kestrel did for it, its pauses and its footer included, is in the row of its state, which opens into
+ * it. [total] is the conversation's cost.
  */
 internal object TranscriptItems {
     /** The tools whose steps only read the screen, which fold (spec 22.2.1). */
@@ -100,6 +105,9 @@ internal object TranscriptItems {
 
     /** Whether [key] is an open card's item's. */
     fun isCardKey(key: String): Boolean = key.startsWith("$CARD/")
+
+    /** What a task's key begins with, before its command's number. */
+    const val TASK = "worked"
 
     private const val CARD = "card"
 
@@ -124,12 +132,8 @@ internal object TranscriptItems {
         ) + ends.mapNotNull { it.summary?.modelSwitch }.joinToString("") { "\n${it.fields()}" }
     }
 
-    /** What command [command]'s ended runs took, "Worked 2 min 4 s · 14 steps"; null without one. */
-    fun worked(command: Int, runs: List<EventSummary>): String? {
-        val ends = ends(runs) { it.command == command }
-        if (ends.isEmpty()) return null
-        return TranscriptWords.worked(ends.sumOf { it.summary?.millis ?: 0L }, ends.sumOf { it.summary?.steps ?: 0 })
-    }
+    /** The ends of command [command]'s runs. */
+    fun ended(command: Int, runs: List<EventSummary>): List<TurnSummary> = ends(runs) { it.command == command }.mapNotNull { it.summary }
 
     /** Each run's cost unit, by its start. */
     fun units(runs: List<EventSummary>): Map<String, CostUnit> =
@@ -152,6 +156,12 @@ internal object TranscriptItems {
 
 private const val CONTINUED = "continued"
 private const val ENDED = "ended"
+
+// The ends of a run whose task may go on in another run.
+private val HOLDING = setOf(EndReason.INTERRUPTED, EndReason.PAUSED_AT_LIMIT)
+
+// The states of a task that has not ended, whose steps are those so far.
+private val OPEN_STATES = setOf(TaskState.WORKING, TaskState.WAITING_FOR_YOU, TaskState.PAUSED)
 private val PRETTY = Json { prettyPrint = true }
 
 // One build of the items, in two passes: the steps' events are grouped first, and then every event takes its place.
@@ -159,18 +169,21 @@ private class Builder(private val source: TranscriptSource) {
     // A step's row with the items of its expansion, which a fold may take, or items that no fold takes. The expansion is
     // built only where the row is drawn, so that a row inside a collapsed fold reads no details.
     private sealed interface Piece {
-        /** The command whose work this piece shows, which goes into the command's one row once it has ended; else null. */
-        val work: Int?
+        val command: Int
 
-        class Step(val row: TranscriptItem.Row, val more: () -> List<TranscriptItem>, val run: String?, val foldable: Boolean, override val work: Int?) : Piece
+        class Step(val row: TranscriptItem.Row, val more: () -> List<TranscriptItem>, val run: String?, val foldable: Boolean, override val command: Int) : Piece
 
-        class Items(val items: List<TranscriptItem>, override val work: Int? = null) : Piece
+        class Items(val items: List<TranscriptItem>, override val command: Int, val place: Place) : Piece
     }
+
+    // Where a piece stands in its task's story: among what the owner and Kestrel said, in the work that the row of the task's
+    // state opens into, or in what came of it, below that row.
+    private enum class Place { TALK, WORK, RESULT }
 
     // The events of one step: its request, its response or failure, and its calls' results in their order; [key] is its
     // own identity (`stepKey`), which its rows' keys begin with, and [anchor] the seq of its first event in the window,
     // where its rows stand.
-    private class StepEvents(val run: String?, val key: String, val anchor: Long) {
+    private class StepEvents(val run: String?, val command: Int, val key: String, val anchor: Long) {
         var sent: EventSummary? = null
         var response: EventSummary? = null
         var failed: EventSummary? = null
@@ -189,15 +202,17 @@ private class Builder(private val source: TranscriptSource) {
     private val steps = LinkedHashMap<String, StepEvents>()
     private val decisions = HashMap<String, EventSummary>()
 
-    // The commands that have ended, each with its row's words, whose steps fold into that row (spec 22.2.1).
-    private val worked: Map<Int, String> = source.records.filter { it.end != null }
-        .mapNotNull { record -> TranscriptItems.worked(record.number, source.runs)?.let { record.number to it } }.toMap()
+    private val records: Map<Int, CommandRecord> = source.records.associateBy { it.number }
+
+    // The question that waits stands on its card, so the transcript does not say it a second time.
+    private val onCard: Long? = source.events.lastOrNull { it.kind == EventKind.OWNER_LINE || it.kind == EventKind.KESTREL_LINE }
+        ?.takeIf { source.live && source.atEnd && source.card?.question != null && it.summary?.kestrelLine == KestrelLineKind.ASKED }?.seq
     private val lastAnswer: Long? = source.events.lastOrNull { it.summary?.kestrelLine == KestrelLineKind.ANSWER }?.seq?.takeIf { source.live && source.atEnd }
 
     fun build(): TranscriptPage {
         val items = mutableListOf<TranscriptItem>()
         if (!source.atStart) items += TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE, source.events.firstOrNull()?.seq)
-        if (source.atStart) source.records.filter { it.number < (source.firstEventCommand ?: Int.MAX_VALUE) }.forEach { add(record(it)) }
+        if (source.atStart) source.records.filter { it.number < (source.firstEventCommand ?: Int.MAX_VALUE) }.forEach(::record)
         group()
         for (event in source.events) event(event)
         items += folded()
@@ -212,12 +227,10 @@ private class Builder(private val source: TranscriptSource) {
         return TranscriptPage(items, reads)
     }
 
-    private fun add(item: TranscriptItem, work: Int? = null) {
-        pieces += Piece.Items(listOf(item), work?.takeIf(worked::containsKey))
-    }
+    private fun add(item: TranscriptItem, command: Int, place: Place = Place.TALK) = add(listOf(item), command, place)
 
-    private fun add(items: List<TranscriptItem>, work: Int? = null) {
-        pieces += Piece.Items(items, work?.takeIf(worked::containsKey))
+    private fun add(items: List<TranscriptItem>, command: Int, place: Place = Place.TALK) {
+        pieces += Piece.Items(items, command, place)
     }
 
     private fun group() {
@@ -225,7 +238,7 @@ private class Builder(private val source: TranscriptSource) {
             val summary = event.summary ?: continue
             if (event.kind == EventKind.CALL_DECIDED) summary.call?.let { decisions["${event.runId}/$it"] = event }
             val key = stepKey(event, summary) ?: continue
-            val step = steps.getOrPut(key) { StepEvents(event.runId, key, event.seq) }
+            val step = steps.getOrPut(key) { StepEvents(event.runId, event.command, key, event.seq) }
             when (event.kind) {
                 EventKind.REQUEST_SENT -> step.sent = event
                 EventKind.RESPONSE_RECEIVED -> step.response = event
@@ -248,26 +261,26 @@ private class Builder(private val source: TranscriptSource) {
         val kind = event.kind ?: return
         val summary = event.summary
         if (summary == null) {
-            add(TranscriptItem.Notice("${event.seq}", TranscriptWords.UNREADABLE_ROW))
+            add(TranscriptItem.Notice("${event.seq}", TranscriptWords.UNREADABLE_ROW), event.command)
             return
         }
         when (kind) {
             EventKind.OWNER_LINE -> owner(event, summary)
             EventKind.KESTREL_LINE -> kestrel(event, summary)
             // Spec 22.8.1 (plan 8E): the engine stores a turn's suggestions after its final answer, where their card stands.
-            EventKind.SUGGESTED -> if (summary.suggestions.isNotEmpty()) add(TranscriptItem.Suggestions("${event.seq}", summary.suggestions))
+            EventKind.SUGGESTED -> if (summary.suggestions.isNotEmpty()) add(TranscriptItem.Suggestions("${event.seq}", summary.suggestions), event.command, Place.RESULT)
             EventKind.RUN_STARTED -> started(event, summary)
             EventKind.RUN_INPUT -> expandable(event, TranscriptWords.input(summary.references.size)) { key, out ->
                 input(key, event, out)
                 references(key, summary.references, out)
             }
             EventKind.MESSAGE_SENT -> expandable(event, TranscriptWords.message(summary.message)) { key, out -> message(key, event, out) }
-            EventKind.CALL_DECIDED -> TranscriptWords.decision(summary.decision, summary.answer)?.let { add(TranscriptItem.Decision("${event.seq}", it), event.command) }
+            EventKind.CALL_DECIDED -> TranscriptWords.decision(summary.decision, summary.answer)?.let { add(TranscriptItem.Moment("${event.seq}", it), event.command, Place.WORK) }
             EventKind.REQUEST_SENT, EventKind.RESPONSE_RECEIVED, EventKind.REQUEST_FAILED, EventKind.RESULT_SENT -> {
                 val step = stepKey(event, summary)?.let(steps::get) ?: return
                 if (step.anchor == event.seq) step(step, event.command)
             }
-            EventKind.RUN_ENDED -> if (summary.end == EndReason.INTERRUPTED) add(TranscriptItem.Notice("${event.seq}", TranscriptWords.INTERRUPTED))
+            EventKind.RUN_ENDED -> if (summary.end in HOLDING) add(TranscriptItem.Moment("${event.seq}", TranscriptWords.INTERRUPTED), event.command, Place.WORK)
             EventKind.GUIDANCE_ARRIVED -> expandable(event, TranscriptWords.arrived(summary.references)) { key, out -> references(key, summary.references, out) }
         }
     }
@@ -281,29 +294,58 @@ private class Builder(private val source: TranscriptSource) {
             OwnerLineKind.TOO_LATE -> OwnerLine.TOO_LATE
             null -> return
         }
-        if (line == OwnerLine.COMMAND) continued(event.command)?.let { add(it) }
-        add(TranscriptItem.OwnerWords("${event.seq}", line, summary.text.orEmpty(), summary.channel, event.atWall.takeIf { line == OwnerLine.COMMAND }))
+        owner(TranscriptItem.OwnerWords("${event.seq}", line, summary.text.orEmpty(), summary.channel, event.atWall.takeIf { line == OwnerLine.COMMAND }), event.command)
+    }
+
+    // A "continue" adds nothing to what the owner asked for, so it stands among the task's steps, where they went on.
+    private fun owner(words: TranscriptItem.OwnerWords, command: Int) = when (words.kind) {
+        OwnerLine.COMMAND -> {
+            continued(command)?.let { add(it, command) }
+            add(words, command)
+        }
+        OwnerLine.CONTINUE ->
+            add(TranscriptItem.Moment(words.key, if (words.channel == InputChannel.VOICE) TranscriptWords.CONTINUED_ALOUD else TranscriptWords.CONTINUED), command, Place.WORK)
+        OwnerLine.ANSWER, OwnerLine.STEERING, OwnerLine.TOO_LATE -> add(words, command)
     }
 
     private fun kestrel(event: EventSummary, summary: TurnSummary) {
         val key = "${event.seq}"
         val text = summary.text.orEmpty()
         when (summary.kestrelLine) {
-            KestrelLineKind.SAID -> add(said(key, text))
-            KestrelLineKind.ASKED -> add(asked(key, text))
-            KestrelLineKind.NOTE -> add(TranscriptItem.Note(key, text))
+            KestrelLineKind.SAID -> if (whileHeld(event)) report(event, text) else add(said(key, text), event.command)
+            KestrelLineKind.ASKED -> when {
+                event.seq == onCard -> Unit
+                text == ConversationTexts.CONTINUE_GOAL -> add(TranscriptItem.Moment(key, TranscriptWords.ASKED_TO_CONTINUE), event.command, Place.WORK)
+                else -> add(asked(key, text), event.command)
+            }
+            KestrelLineKind.NOTE -> add(TranscriptItem.Note(key, text), event.command)
             KestrelLineKind.ANSWER -> {
-                add(answer(key, text, outcome(event.command), newest = event.seq == lastAnswer))
-                TranscriptItems.footer(event.command, source.runs)?.let { add(TranscriptItem.Footer("footer/${event.command}", it)) }
+                TranscriptItems.footer(event.command, source.runs)?.let { add(TranscriptItem.Footer("footer/${event.command}", it), event.command, Place.WORK) }
+                add(answer(key, text, event.command, newest = event.seq == lastAnswer), event.command, Place.RESULT)
             }
             null -> Unit
         }
     }
 
+    // Whether the task's newest run before [event] had ended held: only the conversation speaks then, to report.
+    private fun whileHeld(event: EventSummary): Boolean =
+        source.runs.lastOrNull { it.command == event.command && it.seq < event.seq }?.let { it.kind == EventKind.RUN_ENDED && it.summary?.end in HOLDING } == true
+
+    // What Kestrel had done when its task was paused. While the task stays paused, the owner reads it under the task's state,
+    // without that it stopped, which the state says, and how to go on, which the buttons below say, unless the task's plan says
+    // better how far it is; once the task went on or ended, it is one of its moments.
+    private fun report(event: EventSummary, text: String) {
+        val words = ConversationTexts.withoutHowToGoOn(text).removePrefix(AgentTexts.STOPPED).trimStart().ifEmpty { return }
+        val task = source.task
+        val planned = records[event.command]?.checklist != null
+        val now = !planned && task?.record == event.command && task.state == TaskState.PAUSED && source.runs.none { it.command == event.command && it.seq > event.seq }
+        if (now) add(said("${event.seq}", TranscriptWords.soFar(words)), event.command, Place.RESULT) else add(TranscriptItem.Moment("${event.seq}", words), event.command, Place.WORK)
+    }
+
     // A run's heading, and once per command that a pinned model fell back (spec 22.2.6).
     private fun started(event: EventSummary, summary: TurnSummary) {
-        TranscriptWords.heading(summary.runKind, summary.cause, summary.text)?.let { add(TranscriptItem.RunHeading("${event.seq}", it), event.command) }
-        if (summary.choice == RunChoice.FELL_BACK && fellBack.add(event.command)) add(TranscriptItem.Notice("${event.seq}/fell-back", TranscriptWords.FELL_BACK))
+        TranscriptWords.heading(summary.runKind, summary.cause, summary.text)?.let { add(TranscriptItem.RunHeading("${event.seq}", it), event.command, Place.WORK) }
+        if (summary.choice == RunChoice.FELL_BACK && fellBack.add(event.command)) add(TranscriptItem.Notice("${event.seq}/fell-back", TranscriptWords.FELL_BACK), event.command, Place.RESULT)
     }
 
     // A row that expands to [expansion]'s items: the run's input, or Kestrel's message to the model.
@@ -312,7 +354,7 @@ private class Builder(private val source: TranscriptSource) {
         val open = key in source.expanded
         val items = mutableListOf<TranscriptItem>(TranscriptItem.Row(key, text, open, TranscriptWords.described(null, text, null, open)))
         if (open) expansion(key, items)
-        add(items, event.command)
+        add(items, event.command, Place.WORK)
     }
 
     private fun input(key: String, event: EventSummary, out: MutableList<TranscriptItem>) {
@@ -339,36 +381,39 @@ private class Builder(private val source: TranscriptSource) {
         val response = step.response
         val failed = step.failed
         when {
-            response == null && failed != null ->
-                addStep(step, command, 0, 0, number, TranscriptWords.requestFailed(failed.summary?.failure), RowStatus.FAILED, null, null, null)
+            response == null && failed != null -> {
+                val status = if (failed.summary?.failure == RequestFailure.CANCELLED) RowStatus.CANCELLED else RowStatus.FAILED
+                addStep(step, command, 0, 0, number, note(TranscriptWords.requestFailed(failed.summary?.failure)), status, null, null, null)
+            }
             // Spec 22.2.1: a request that got no response is a failed row once its run has ended.
             response == null && sent != null ->
                 if (live) {
-                    addStep(step, command, 0, 0, number, TranscriptWords.WAITING, RowStatus.WAITING, null, null, null, sent.atWall)
+                    addStep(step, command, 0, 0, number, note(TranscriptWords.WAITING), RowStatus.WAITING, null, null, null, sent.atWall)
                 } else {
-                    addStep(step, command, 0, 0, number, TranscriptWords.NO_RESPONSE, RowStatus.FAILED, null, null, null)
+                    addStep(step, command, 0, 0, number, note(TranscriptWords.NO_RESPONSE), RowStatus.FAILED, null, null, null)
                 }
             response == null -> step.results.forEachIndexed { index, result ->
-                addStep(step, command, index, step.results.size, number, words(result), status(result), seconds(null, result), null, result)
+                addStep(step, command, index, step.results.size, number, line(result), status(result), millis(null, result), null, result)
             }
             else -> {
                 val calls = response.summary?.calls ?: 0
                 val cost = response.summary?.let { cost(it, unitOf(step)) }
                 if (calls == 0) {
-                    addStep(step, command, 0, 0, number, TranscriptWords.NO_USABLE_CALL, RowStatus.INVALID, seconds(response, null), cost, null)
+                    addStep(step, command, 0, 0, number, note(TranscriptWords.NO_USABLE_CALL), RowStatus.INVALID, millis(response, null), cost, null)
                 } else {
                     for (index in 0 until calls) {
                         val result = step.results.getOrNull(index)
                         val status = result?.let(::status) ?: if (live) RowStatus.RUNNING else RowStatus.CANCELLED
-                        val text = result?.let(::words) ?: response.summary?.tools?.getOrNull(index).orEmpty()
-                        addStep(step, command, index, calls, number, text, status, seconds(response.takeIf { index == 0 }, result), cost.takeIf { index == 0 }, result)
+                        val line = result?.let(::line) ?: StepWords.of(response.summary?.tools?.getOrNull(index), null, status)
+                        val now = if (status == RowStatus.RUNNING) line.copy(what = TranscriptWords.ACTING) else line
+                        addStep(step, command, index, calls, number, now, status, millis(response.takeIf { index == 0 }, result), cost.takeIf { index == 0 }, result)
                     }
                 }
             }
         }
         // Spec 22.2.1: the checklist stands where the model first set it, which only a window that holds the turn's start knows.
         if (step.results.any { it.summary?.tool == Tools.UPDATE_CHECKLIST } && command in begun && checklisted.add(command)) {
-            source.records.firstOrNull { it.number == command }?.checklist?.let { add(checklist("checklist/$command", it)) }
+            records[command]?.checklist?.let { checklist("checklist/$command", it, command) }
         }
     }
 
@@ -378,23 +423,32 @@ private class Builder(private val source: TranscriptSource) {
         index: Int,
         count: Int,
         number: Int?,
-        text: String,
+        line: StepLine,
         status: RowStatus,
-        seconds: Double?,
+        millis: Long?,
         cost: String?,
         result: EventSummary?,
         waitingSince: Long? = null,
     ) {
         val key = "${step.key}/$index"
         val open = key in source.expanded
-        val row = TranscriptItem.Row(key, text, open, TranscriptWords.described(number, text, status, open), number, status, seconds, cost, waitingSince = waitingSince)
+        val row = TranscriptItem.Row(
+            key, line.what, open, TranscriptWords.described(number, line.what, status, open), number, status, line.icon, line.failed, waitingSince = waitingSince,
+        )
         val tool = step.response?.summary?.tools?.getOrNull(index) ?: result?.summary?.tool
         val foldable = count == 1 && tool in TranscriptItems.READING && status != RowStatus.RUNNING && status != RowStatus.WAITING
-        pieces += Piece.Step(row, { if (open) expansion(key, step, index, count, result) else emptyList() }, step.run, foldable, command.takeIf(worked::containsKey))
+        val more = {
+            if (!open) {
+                emptyList()
+            } else {
+                listOf(TranscriptItem.Detail("$key/about", TranscriptWords.about(number, status, millis, cost))) + expansion(key, step, index, count, result)
+            }
+        }
+        pieces += Piece.Step(row, more, step.run, foldable, command)
     }
 
-    // An expanded step row (spec 22.2.1): what the model sent, its thinking, the safety check's decision, what the model got
-    // back, and the request's timing and cost on call 1.
+    // An expanded step row (spec 22.2.1), below its number, status, time and cost: what the model sent, its thinking, the
+    // safety check's decision, what the model got back, and the request's timing and cost on call 1.
     private fun expansion(key: String, step: StepEvents, index: Int, count: Int, result: EventSummary?): List<TranscriptItem> {
         val out = mutableListOf<TranscriptItem>()
         if (count > 1) {
@@ -487,42 +541,62 @@ private class Builder(private val source: TranscriptSource) {
     private fun said(key: String, text: String): List<TranscriptItem> =
         if (text.length <= Chunks.CHARS) listOf(TranscriptItem.KestrelWords(key, source.markdown.of(text))) else chunks(key, text)
 
-    private fun answer(key: String, text: String, outcome: TaskOutcome? = null, newest: Boolean = false): List<TranscriptItem> =
-        if (text.length <= Chunks.CHARS) {
-            listOf(TranscriptItem.Answer(key, source.markdown.of(text), outcome, newest))
-        } else {
-            listOfNotNull(outcome?.let { TranscriptItem.Outcome("$key/outcome", it) }) + chunks(key, text)
-        }
-
-    // How the command's task ended, by its record's end and otherwise by its last run's; null for a request without a run.
-    private fun outcome(command: Int): TaskOutcome? {
-        val run = source.runs.lastOrNull { it.kind == EventKind.RUN_ENDED && it.command == command }?.summary?.end ?: return null
-        return TaskOutcome.of(source.records.firstOrNull { it.number == command }?.end ?: run)
+    // The answer, without the words that the task's state above it says already.
+    private fun answer(key: String, text: String, command: Int, newest: Boolean = false): List<TranscriptItem> {
+        val words = if (state(command) == TaskState.COULD_NOT) AgentTexts.withoutCouldNot(text) else text
+        return if (words.length <= Chunks.CHARS) listOf(TranscriptItem.Answer(key, source.markdown.of(words), newest)) else chunks(key, words)
     }
 
-    // Spec 22.2.1: the steps of each command that has ended are one row, where its first step stands, which opens into them.
-    private fun withoutWork(): List<Piece> {
-        val shown = mutableListOf<Piece>()
-        val rows = mutableSetOf<Int>()
-        for (piece in pieces) {
-            val command = piece.work
-            if (command == null) {
-                shown += piece
-                continue
-            }
-            val key = "worked/$command"
-            val open = key in source.expanded
-            if (rows.add(command)) {
-                val text = worked.getValue(command)
-                shown += Piece.Items(listOf(TranscriptItem.Row(key, text, open, TranscriptWords.described(null, text, null, open))))
-            }
-            if (open) shown += piece
+    // How command [command]'s task stands: as the conversation says while it is open; else by its record's end, or its last
+    // run's. A run that ended held has ended for good once the conversation is no longer open. A record without a run and
+    // without a trace of one was a reply only, such as to "remember", which may also have refused the wish.
+    private fun state(command: Int): TaskState {
+        source.task?.takeIf { source.live && it.record == command }?.let { return it.state }
+        val record = records[command]
+        val ran = source.runs.any { it.command == command } || record?.run { ledger.isNotEmpty() || data.isNotEmpty() || apps.isNotEmpty() || acted } == true
+        val end = record?.end ?: TranscriptItems.ended(command, source.runs).lastOrNull()?.end
+        return when {
+            end == null || (source.live && record != null && record.end == null) -> if (source.live) TaskState.WORKING else TaskState.STOPPED
+            !ran && end == EndReason.FINISHED -> TaskState.ANSWERED
+            else -> TaskState.of(TaskOutcome.of(end))
         }
-        return shown
     }
+
+    // What Kestrel did for command [command], in brief: the steps of its ended runs and, while one works, those that the window
+    // shows of it, whose newest step has the highest number; null when it took none.
+    private fun work(command: Int, state: TaskState): String? {
+        val ends = TranscriptItems.ended(command, source.runs)
+        val open = steps.values.filter { it.command == command && it.run !in endedRuns }.groupBy { it.run }.values
+            .sumOf { steps -> steps.maxOf { step -> step.sent?.summary?.step ?: step.results.firstOrNull()?.summary?.step ?: 0 } }
+        val count = ends.sumOf { it.steps ?: 0 } + open
+        if (count == 0 && pieces.none { it.command == command && it.inWork }) return null
+        return TranscriptWords.worked(count, ends.sumOf { it.millis ?: 0L }.takeUnless { state in OPEN_STATES })
+    }
+
+    private val Piece.at: Place get() = if (this is Piece.Items) place else Place.WORK
+    private val Piece.inWork: Boolean get() = at == Place.WORK
+
+    // Spec 22.2.1: each task's pieces in the order of its story, whatever order their events came in, also when the last
+    // events of one task came after the next one's request. Its work shows only while its row is open.
+    private fun tasks(): List<Piece> = pieces.groupBy { it.command }.flatMap { (command, own) ->
+        val places = own.groupBy { it.at }
+        val row = Piece.Items(listOf(task(command)), command, Place.WORK)
+        val work = places[Place.WORK].orEmpty().takeIf { taskKey(command) in source.expanded }.orEmpty()
+        places[Place.TALK].orEmpty() + row + work + places[Place.RESULT].orEmpty()
+    }
+
+    private fun task(command: Int): TranscriptItem.Task {
+        val key = taskKey(command)
+        val state = state(command)
+        val work = work(command, state)
+        val open = work != null && key in source.expanded
+        return TranscriptItem.Task(key, state, work, open, TranscriptWords.described(state, work, open))
+    }
+
+    private fun taskKey(command: Int): String = "${TranscriptItems.TASK}/$command"
 
     private fun chunks(key: String, text: String): List<TranscriptItem> =
-        Chunks.of(text).mapIndexed { index, chunk -> TranscriptItem.Chunk("$key/$index", chunk, mono = false) }
+        Chunks.of(text).mapIndexed { index, chunk -> TranscriptItem.Chunk("$key/$index", chunk, mono = false, words = true) }
 
     // Kestrel's question as its card and its speech give it, without the model's Markdown marks (spec 22.2.5).
     private fun asked(key: String, text: String): TranscriptItem = TranscriptItem.KestrelQuestion(key, MarkdownBlocks.plain(text))
@@ -558,7 +632,10 @@ private class Builder(private val source: TranscriptSource) {
         return ((details as? EventDetails.Readable)?.event as? TranscriptEvent.Run)?.event
     }
 
-    private fun words(result: EventSummary): String = result.summary?.text?.let(StepResult::words).orEmpty()
+    private fun line(result: EventSummary): StepLine = StepWords.of(result.summary?.tool, result.summary?.text, status(result))
+
+    // What became of a request that led to no step.
+    private fun note(text: String): StepLine = StepLine(StepIcon.NOTE, text)
 
     private fun status(result: EventSummary): RowStatus = when (result.summary?.status) {
         CallStatus.DONE -> RowStatus.DONE
@@ -571,10 +648,8 @@ private class Builder(private val source: TranscriptSource) {
     }
 
     // The step's time: its reply's latency and its action's time.
-    private fun seconds(response: EventSummary?, result: EventSummary?): Double? {
-        val parts = listOfNotNull(response?.summary?.millis, result?.summary?.millis)
-        return if (parts.isEmpty()) null else parts.sum() / 1_000.0
-    }
+    private fun millis(response: EventSummary?, result: EventSummary?): Long? =
+        listOfNotNull(response?.summary?.millis, result?.summary?.millis).takeIf { it.isNotEmpty() }?.sum()
 
     private fun unitOf(step: StepEvents): CostUnit = step.run?.let(units::get) ?: CostUnit.CREDITS
 
@@ -587,34 +662,38 @@ private class Builder(private val source: TranscriptSource) {
             TranscriptItem.Continued(CONTINUED, it)
         }
 
-    private fun checklist(key: String, checklist: GoalChecklist) =
-        TranscriptItem.Checklist(key, checklist.items.map { ChecklistRow(it.text, it.state) }, checklist.done)
+    // The plan of a task that is done and checked says nothing that the answer does not, so it goes with the work.
+    private fun checklist(key: String, checklist: GoalChecklist, command: Int) {
+        val finished = state(command) == TaskState.DONE && checklist.done == checklist.items.size
+        val item = TranscriptItem.Checklist(key, checklist.items.map { ChecklistRow(it.text, it.state) }, checklist.done, finished)
+        add(item, command, if (finished) Place.WORK else Place.RESULT)
+    }
 
-    // A command from before plan 8A, drawn from its record as before.
-    private fun record(record: CommandRecord): List<TranscriptItem> = buildList {
+    // A command from before plan 8A, drawn from its record.
+    private fun record(record: CommandRecord) {
         val key = "record/${record.number}"
-        continued(record.number)?.let { add(it) }
-        add(TranscriptItem.OwnerWords("$key/request", OwnerLine.COMMAND, record.typed(), record.channel, record.atWall))
-        if (record.droppedLines > 0 || record.droppedData > 0) add(TranscriptItem.LeftOut("$key/left-out", record.droppedLines, record.droppedData))
+        val command = record.number
+        owner(TranscriptItem.OwnerWords("$key/request", OwnerLine.COMMAND, record.typed(), record.channel, record.atWall), command)
+        if (record.droppedLines > 0 || record.droppedData > 0) add(TranscriptItem.LeftOut("$key/left-out", record.droppedLines, record.droppedData), command)
         record.lines.forEachIndexed { index, line ->
             val at = "$key/$index"
             when (line.kind) {
-                LineKind.KESTREL_SAID -> addAll(said(at, line.text))
-                LineKind.KESTREL_ASKED -> add(asked(at, line.text))
-                LineKind.OWNER_ANSWERED -> add(TranscriptItem.OwnerWords(at, OwnerLine.ANSWER, line.text, line.channel))
-                LineKind.OWNER_STEERED -> add(TranscriptItem.OwnerWords(at, OwnerLine.STEERING, line.text, line.channel))
-                LineKind.OWNER_TOO_LATE -> add(TranscriptItem.OwnerWords(at, OwnerLine.TOO_LATE, line.text, line.channel))
-                LineKind.OWNER_CONTINUED -> add(TranscriptItem.OwnerWords(at, OwnerLine.CONTINUE, line.text, line.channel))
-                LineKind.NOTE -> add(TranscriptItem.Note(at, line.text))
+                LineKind.KESTREL_SAID -> add(said(at, line.text), command)
+                LineKind.KESTREL_ASKED -> add(asked(at, line.text), command)
+                LineKind.OWNER_ANSWERED -> owner(TranscriptItem.OwnerWords(at, OwnerLine.ANSWER, line.text, line.channel), command)
+                LineKind.OWNER_STEERED -> owner(TranscriptItem.OwnerWords(at, OwnerLine.STEERING, line.text, line.channel), command)
+                LineKind.OWNER_TOO_LATE -> owner(TranscriptItem.OwnerWords(at, OwnerLine.TOO_LATE, line.text, line.channel), command)
+                LineKind.OWNER_CONTINUED -> owner(TranscriptItem.OwnerWords(at, OwnerLine.CONTINUE, line.text, line.channel), command)
+                LineKind.NOTE -> add(TranscriptItem.Note(at, line.text), command)
             }
         }
-        record.checklist?.let { add(checklist("$key/checklist", it)) }
-        record.answer?.let { addAll(answer("$key/answer", it)) }
+        record.checklist?.let { checklist("$key/checklist", it, command) }
+        record.answer?.let { add(answer("$key/answer", it, command), command, Place.RESULT) }
     }
 
     // Folding (spec 22.2.1): FOLD_FROM or more foldable steps in a row of one run become one row, which expands to them.
     private fun folded(): List<TranscriptItem> {
-        val pieces = withoutWork()
+        val pieces = tasks()
         val out = mutableListOf<TranscriptItem>()
         var from = 0
         while (from < pieces.size) {
