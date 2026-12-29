@@ -49,7 +49,7 @@ $UpgradeTestModel = 'kestrel-upgrade-model'
 $UpgradeTestLogEntry = 'GET 127.0.0.1/v1/models'
 
 # The SHA-256 digest of the certificate of Kestrel's release key, which .github\workflows\release.yml checks too.
-$ReleaseCertificateDigest = 'ad26dda70846e874d1624783c7983b09f209301c00aa92c157d46571c16003f5'
+$ReleaseCertificateDigest = [IO.File]::ReadAllText([IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..', '..', 'app', 'release-signer.txt'))).Trim()
 
 # The fixture app (:testapp, 'Kestrel fixtures') in which the old release's agent earns the test's route notes and its
 # routine: the worktree's debug build of it, which is no release of Kestrel's and keeps its labels across Kestrel's
