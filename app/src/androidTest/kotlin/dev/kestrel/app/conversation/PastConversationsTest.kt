@@ -86,7 +86,7 @@ class PastConversationsTest {
         compose.onNodeWithTag(PAST_SEARCH_TAG).performTextInput("restaurant")
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(pastRowTag(fixture)).fetchSemanticsNodes().isEmpty() }
         awaitRow(restaurant)
-        compose.onNodeWithText(TypedTests.marked(RESTAURANT)).performClick()
+        openTranscript(RESTAURANT)
         compose.onNodeWithText(TypedTests.text(R.string.past_continue)).performClick()
 
         check(VoiceTests.waitUntil(10_000) { conversations.view.value.id == restaurant }) { "The conversation was not continued" }
@@ -108,7 +108,7 @@ class PastConversationsTest {
         assertTrue(runBlocking { graph.conversationStore.list() }.none { it.id == fixture })
 
         awaitRow(restaurant)
-        compose.onNodeWithText(TypedTests.marked(RESTAURANT)).performClick()
+        openTranscript(RESTAURANT)
         compose.onNodeWithText(TypedTests.text(R.string.past_continue)).assertIsDisplayed()
         compose.onNodeWithText(TypedTests.text(R.string.past_delete)).performClick()
         confirmDelete()
@@ -148,6 +148,12 @@ class PastConversationsTest {
     }
 
     private fun top(id: ConversationId): Float = compose.onNodeWithTag(pastRowTag(id)).fetchSemanticsNode().boundsInRoot.top
+
+    private fun openTranscript(words: String) {
+        compose.onNodeWithText(TypedTests.marked(words)).performClick()
+        // The bottom buttons move while the list's search keyboard closes.
+        ScreenKeyboard.settle(compose)
+    }
 
     private fun confirmDelete() {
         compose.onNodeWithText(TypedTests.text(R.string.past_delete_question)).assertIsDisplayed()
