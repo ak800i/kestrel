@@ -170,6 +170,18 @@ class ModelDownloaderTest {
     }
 
     @Test
+    fun followsNoRedirectOntoANetworkThatMayNotBeUsed() = runTest {
+        server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "/cdn").build())
+        server.enqueue(body(model))
+        val failure = runCatching {
+            downloader(manifest()).download(kokoro = false, gate = { DownloadFailure.MeteredNetwork().takeIf { server.requestCount > 0 } })
+        }.exceptionOrNull()
+
+        assertEquals(DownloadFailure.MeteredNetwork(), (failure as? DownloadException)?.failure)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun stopsAtTheManifestsSizeWhenTheServerSendsMore() = runTest {
         server.enqueue(body(model + ByteArray(1_000_000)))
         val progress = mutableListOf<DownloadProgress>()

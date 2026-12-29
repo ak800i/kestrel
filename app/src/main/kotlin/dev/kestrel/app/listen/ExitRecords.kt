@@ -5,9 +5,11 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import dev.kestrel.app.update.UpdateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -99,15 +101,21 @@ internal class PreviousExit(private val exits: ExitRecords, private val report: 
  * Reads `ActivityManager.getHistoricalProcessExitReasons()` on [Dispatchers.IO], with the time of Kestrel's last install or
  * update, which tells the owner's stop from an update on Android 13. It reads only the reason and the times, never the
  * record's description, which can hold the text of an exception (section 13.5). Only [PreviousExit] reads it (plan 7E).
- * [installing] is the version code of the APK that Kestrel's own update gave to Android's installer last (D57).
+ * [updates] holds the version code of the APK that Kestrel's own update gave to Android's installer (D57). It explains only
+ * the end before the first start of that version, so that start uses it up: a later stop is the owner's.
  */
-internal class AndroidExitRecords(private val context: Context, private val installing: suspend () -> Long?) : ExitRecords {
+internal class AndroidExitRecords(
+    private val context: Context,
+    private val updates: UpdateStore,
+    private val sdk: Int = Build.VERSION.SDK_INT,
+) : ExitRecords {
     override suspend fun newest(): ExitRecord? = withContext(Dispatchers.IO) {
         val kestrel = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
-        val ownUpdate = installing() == kestrel.longVersionCode
+        val ownUpdate = updates.setting.first().installing == kestrel.longVersionCode
+        if (ownUpdate) updates.change { it.copy(installing = null) }
         // All of them, because Android has no records of one process alone.
         val ends = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, 0, 0).map {
-            ProcessEnd(it.processName, ExitRecord(exitReasonOf(it.reason, it.timestamp, Build.VERSION.SDK_INT, kestrel.lastUpdateTime, ownUpdate), it.timestamp))
+            ProcessEnd(it.processName, ExitRecord(exitReasonOf(it.reason, it.timestamp, sdk, kestrel.lastUpdateTime, ownUpdate), it.timestamp))
         }
         newestOf(ends, context.packageName)
     }

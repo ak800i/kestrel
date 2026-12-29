@@ -1032,7 +1032,10 @@ class AppGraph(context: Context) {
      * How Kestrel's previous process ended, read once per process for listening's restore, the conversation's restore and
      * the check of the accessibility service (section 8.5; plan 7E).
      */
-    internal val previousExit: PreviousExit by lazy { PreviousExit(AndroidExitRecords(appContext) { settings.get(SettingKeys.UPDATES).installing }, reportFailure) }
+    internal val previousExit: PreviousExit by lazy { PreviousExit(AndroidExitRecords(appContext, storedUpdates), reportFailure) }
+
+    // One for both of its users, because its lock keeps their changes apart.
+    private val storedUpdates by lazy { StoredUpdates(settings) }
 
     /** At the start, tells the owner when his stop left Kestrel's accessibility service unbound (section 14.6). */
     internal val unboundServiceCheck: UnboundServiceCheck by lazy {
@@ -1055,7 +1058,7 @@ class AppGraph(context: Context) {
         Updates(
             scope = scope,
             phone = phone,
-            store = StoredUpdates(settings),
+            store = storedUpdates,
             releases = { etag -> gatewayReleases(network, versionName, phone.abis, System::currentTimeMillis).newest(etag) },
             downloader = { gatewayUpdateDownloader(network, versionName) },
             folder = File(appContext.filesDir, "updates"),

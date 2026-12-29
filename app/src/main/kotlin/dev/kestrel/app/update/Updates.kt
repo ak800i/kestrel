@@ -59,6 +59,9 @@ internal interface UpdatePhone {
     /** Whether the owner looks at Kestrel's settings, where the update's page is. */
     fun pageInFront(): Boolean
 
+    /** Whether a call rings or lasts, an app's own call too. */
+    fun inCall(): Boolean
+
     /** Opens Android's installer for [apk], where the owner taps Update himself; false when Kestrel cannot open it now. */
     fun openInstaller(apk: File): Boolean
 
@@ -135,7 +138,7 @@ data class UpdatesView(
  * release takes its place, when it fails a check and when it is installed.
  *
  * While [taskRuns] nothing is downloaded, and the installer opens neither then nor while [lessonRuns], a lesson of the
- * owner's voice (section 8.3), which stays on the settings under it.
+ * owner's voice (section 8.3), which stays on the settings under it, nor over a call.
  */
 internal class Updates(
     private val scope: CoroutineScope,
@@ -214,7 +217,8 @@ internal class Updates(
                 val wait = untilDue(store.setting.first())
                 when {
                     wait > 0 -> delay(wait.milliseconds.coerceAtMost(1.hours))
-                    check(byOwner = false) != CheckOutcome.DONE -> delay(1.hours)
+                    // A download keeps its release until it has ended, so the check waits as after one that did not work.
+                    busy || check(byOwner = false) != CheckOutcome.DONE -> delay(1.hours)
                 }
             }
         }
@@ -353,7 +357,7 @@ internal class Updates(
         }
         store.change { it.copy(installing = apk?.code) }
         // Installing ends Kestrel's process, and a task or a lesson with it.
-        val opened = !taskRuns.first() && !lessonRuns() && (spoken || phone.pageInFront()) && phone.openInstaller(target)
+        val opened = !taskRuns.first() && !lessonRuns() && !phone.inCall() && (spoken || phone.pageInFront()) && phone.openInstaller(target)
         if (opened) notices.clear() else notices.ready(release.version)
         return UpdateWork.Ready
     }

@@ -19,7 +19,7 @@ data class LastCheck(val at: Long, val outcome: CheckOutcome)
  * GitHub named, with its [etag]; the [last] check that the owner sees, when one last worked ([checkedAt]), and until when
  * GitHub answers no more ([limitedUntil]); the version that the owner [skipped] and the one that a notification named
  * ([noticed]); the version that ran last ([ran]), by which a new one tells of itself once; and the version code of the APK
- * that Kestrel gave to Android's installer ([installing]), by which it knows its own update after the restart.
+ * that Kestrel gave to Android's installer ([installing]), by which its first start after its own update knows it.
  */
 @Serializable
 internal data class UpdateSetting(

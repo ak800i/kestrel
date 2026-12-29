@@ -1,9 +1,13 @@
 package dev.kestrel.app.update
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
+import android.telecom.TelecomManager
 import dev.kestrel.app.BuildConfig
 import dev.kestrel.app.MainActivity
 import dev.kestrel.app.agent.SharedFileProvider
@@ -47,6 +51,13 @@ internal class AndroidUpdatePhone(
     override fun mayOpenInstaller(): Boolean = FileAccess(context).installer()
 
     override fun pageInFront(): Boolean = settingsInFront()
+
+    // A phone on silent or vibrate rings without the sound's mode of a call, which then only Telecom knows.
+    override fun inCall(): Boolean = context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL ||
+        (
+            context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
+                context.getSystemService(TelecomManager::class.java).isInCall
+            )
 
     // As install_apk gives an APK to Android's installer (D56): by a read grant on this one file, and only to the installer.
     override fun openInstaller(apk: File): Boolean {

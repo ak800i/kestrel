@@ -35,8 +35,8 @@ class ModelDownloader(
     fun wanted(kokoro: Boolean): List<Model> = files.manifest.models.filter { !it.optional || (kokoro && it.id == KOKORO_ID) }
 
     /**
-     * Downloads every file of the [wanted] models that is missing or damaged. [gate] says before each file whether the
-     * network may be used now, and [progress] hears the bytes fetched so far, also those of part files from earlier
+     * Downloads every file of the [wanted] models that is missing or damaged. [gate] says whether the
+     * network may be used now, as in [FileDownloader.fetch], and [progress] hears the bytes fetched so far, also those of part files from earlier
      * downloads. Throws [DownloadException]; a cancellation cancels the request that runs, also while it waits for
      * the server, and keeps the part files.
      */

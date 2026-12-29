@@ -21,8 +21,11 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.After
@@ -49,7 +52,10 @@ class UpdatesTest {
     private class FakePhone : UpdatePhone {
         var updatable = true
         var version = "1.6.0"
-        override val installed get() = InstalledKestrel(version, ApkFacts("dev.kestrel", 160, setOf("release"), setOf("arm64-v8a", "x86_64")), updatable)
+
+        /** How often Kestrel read which version is installed, as every check does first. */
+        var reads = 0
+        override val installed get() = InstalledKestrel(version.also { check(++reads < 1_000) { "The check never waits" } }, ApkFacts("dev.kestrel", 160, setOf("release"), setOf("arm64-v8a", "x86_64")), updatable)
         override val abis = listOf("arm64-v8a")
         var apk: ApkFacts? = ApkFacts("dev.kestrel", 170, setOf("release"), setOf("arm64-v8a"))
         var network = NetworkKind.UNMETERED
@@ -71,6 +77,10 @@ class UpdatesTest {
             onFront()
             return front
         }
+
+        var calling = false
+
+        override fun inCall(): Boolean = calling
 
         override fun openInstaller(apk: File): Boolean = opened.add(apk)
 
@@ -297,6 +307,23 @@ class UpdatesTest {
         assertEquals(1, asked.size)
     }
 
+    // The server never answers, so the download lasts.
+    @Test
+    fun aDailyCheckThatComesDueDuringADownloadWaitsForItsEnd() = runTest {
+        val updates = updates(backgroundScope, { currentTime }, this)
+        updates.checkNow()
+        updates.start()
+        runCurrent()
+        backgroundScope.launch { updates.keepChecking() }
+        advanceTimeBy(DAY + 2 * HOUR)
+        assertEquals(1, asked.size)
+
+        updates.cancel()
+        while (updates.now().work !is UpdateWork.Stopped) Thread.sleep(10)
+        advanceTimeBy(HOUR + 1)
+        assertEquals(2, asked.size)
+    }
+
     @Test
     fun aSkippedVersionGoesWithItsNotificationAndItsFileAndTheNextOneIsTold() = runTest {
         val updates = updates(backgroundScope, { currentTime }, this)
@@ -417,6 +444,41 @@ class UpdatesTest {
     }
 
     @Test
+    fun aDownloadThatLosesTheWifiKeepsItsPartAndAsks() = runBlocking {
+        val large = ByteArray(3_000_000) { (it % 251).toByte() }
+        answers = listOf(ReleaseAnswer.Newest(release("1.7.0", large), "one"))
+        val updates = updates().apply { checkNow() }
+        server.enqueue(MockResponse.Builder().body(Buffer().write(large)).throttleBody(1_000_000, 500, TimeUnit.MILLISECONDS).build())
+        updates.start()
+        withTimeout(20_000) { updates.view.first { (it.work as? UpdateWork.Downloading)?.doneBytes?.let { done -> done > 0 } == true } }
+        phone.network = NetworkKind.METERED
+
+        assertEquals(DownloadFailure.MeteredNetwork(), failed(updates.settled()))
+        val part = File(folder, "kestrel-1.7.0-arm64-v8a.apk").length()
+        assertTrue("$part", part in 1..<large.size)
+
+        phone.network = NetworkKind.UNMETERED
+        server.enqueue(body(large.copyOfRange(part.toInt(), large.size), 206))
+        updates.start()
+        withTimeout(20_000) { updates.view.first { it.work == UpdateWork.Ready } }
+        server.takeRequest()
+        assertEquals("bytes=$part-", server.takeRequest().headers["Range"])
+    }
+
+    // Android closes the connections of a Wi-Fi that goes, before any check can see the new network.
+    @Test
+    fun aConnectionThatBreaksOnTheWayToMobileDataAsksToo() = runBlocking {
+        val updates = updates().apply { checkNow() }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                phone.network = NetworkKind.METERED
+                return MockResponse.Builder().body(Buffer().write(apk)).onResponseBody(SocketEffect.CloseSocket()).build()
+            }
+        }
+        assertEquals(DownloadFailure.MeteredNetwork(), failed(updates.ended()))
+    }
+
+    @Test
     fun aFullPhoneIsSaidBeforeAnyByteComes() = runBlocking {
         val huge = release("1.7.0").let { it.copy(file = it.file?.copy(size = Long.MAX_VALUE / 4)) }
         answers = listOf(ReleaseAnswer.Newest(huge, null))
@@ -469,6 +531,20 @@ class UpdatesTest {
         updates.start(spoken = true)
         withTimeout(20_000) { while (phone.opened.isEmpty()) delay(20) }
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun noInstallerOpensOverACall() = runBlocking {
+        val updates = updates().apply { checkNow() }
+        server.enqueue(body(apk))
+        phone.calling = true
+        assertEquals(UpdateWork.Ready, updates.ended(spoken = true))
+        assertTrue(phone.opened.isEmpty())
+        assertEquals(listOf("ready 1.7.0"), notices.told)
+
+        phone.calling = false
+        updates.start()
+        withTimeout(20_000) { while (phone.opened.isEmpty()) delay(20) }
     }
 
     // The installer would open over the lesson, which stays on the settings and goes on recording, and an update ends both.

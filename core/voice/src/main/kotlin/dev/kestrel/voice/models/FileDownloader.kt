@@ -74,7 +74,8 @@ class FileDownloader(
 ) {
     /**
      * Brings [download]'s part file to its full size and checks its hash, or throws [DownloadException]. [gate] says whether
-     * the network may be used now, when bytes are missing, and [count] hears the bytes as they come, less those of a part
+     * the network may be used now: before each request, each redirect's too, while the bytes come, because the phone can
+     * change its network at any time, and when a connection broke, which such a change does. [count] hears the bytes as they come, less those of a part
      * that starts over. A cancellation cancels the request that runs, also while it waits for the server, and keeps the
      * part file.
      */
@@ -98,9 +99,8 @@ class FileDownloader(
             part.delete()
         }
         if (part.length() < download.size) {
-            gate()?.let { throw DownloadException(it) }
             val start = part.length()
-            open(download, start, calls).use { response ->
+            open(download, start, gate, calls).use { response ->
                 // A server that ignores the range sends the whole file again.
                 val append = start > 0 && response.code == 206
                 if (start > 0 && !append) count(-start)
@@ -111,7 +111,7 @@ class FileDownloader(
                 }
                 // The output stream has truncated a part that starts over, so the part's length is where this body begins.
                 try {
-                    output.use { copy(response.body.byteStream(), it, download.name, download.size - part.length(), count) }
+                    output.use { copy(response.body.byteStream(), it, download.name, download.size - part.length(), gate, count) }
                 } catch (e: DownloadException) {
                     if (e.failure is DownloadFailure.Damaged) part.delete()
                     throw e
@@ -125,10 +125,11 @@ class FileDownloader(
     }
 
     /** The response with the file's bytes from [start] on, after at most [MAX_REDIRECTS] redirects. */
-    private suspend fun open(download: FileDownload, start: Long, calls: Call.Factory): Response {
+    private suspend fun open(download: FileDownload, start: Long, gate: () -> DownloadFailure?, calls: Call.Factory): Response {
         var url = download.url.toHttpUrl()
         var status = 0
         repeat(MAX_REDIRECTS + 1) {
+            gate()?.let { throw DownloadException(it) }
             val builder = Request.Builder().url(url)
             if (start > 0) builder.header("Range", "bytes=$start-")
             val response = try {
@@ -136,7 +137,7 @@ class FileDownloader(
             } catch (e: IOException) {
                 // A call that the cancellation cancelled fails with an IOException, which is the cancellation.
                 currentCoroutineContext().ensureActive()
-                val failure = if (refused(e)) DownloadFailure.Refused(download.name) else DownloadFailure.Connection(download.name)
+                val failure = if (refused(e)) DownloadFailure.Refused(download.name) else gate() ?: DownloadFailure.Connection(download.name)
                 throw DownloadException(failure, e)
             }
             status = response.code
@@ -150,20 +151,26 @@ class FileDownloader(
     }
 
     /** Copies at most [limit] bytes; a longer body is not the manifest's file, and it would fill the storage. */
-    private suspend fun copy(input: InputStream, output: OutputStream, name: String, limit: Long, count: (Long) -> Unit) {
+    private suspend fun copy(input: InputStream, output: OutputStream, name: String, limit: Long, gate: () -> DownloadFailure?, count: (Long) -> Unit) {
         val buffer = ByteArray(BUFFER_BYTES)
         var left = limit
+        var unchecked = 0L
         while (true) {
             currentCoroutineContext().ensureActive()
+            if (unchecked >= GATE_BYTES) {
+                gate()?.let { throw DownloadException(it) }
+                unchecked = 0
+            }
             val read = try {
                 input.read(buffer)
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
-                throw DownloadException(DownloadFailure.Connection(name), e)
+                throw DownloadException(gate() ?: DownloadFailure.Connection(name), e)
             }
             if (read < 0) return
             if (read > left) throw DownloadException(DownloadFailure.Damaged(name))
             left -= read
+            unchecked += read
             try {
                 output.write(buffer, 0, read)
             } catch (e: IOException) {
@@ -190,6 +197,9 @@ class FileDownloader(
 
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+
+        /** How many bytes come between two looks at the network, each of which asks Android. */
+        const val GATE_BYTES = 256 * 1024
         const val MAX_REDIRECTS = 5
         val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
