@@ -23,16 +23,11 @@ class DeviceTestSourcesTest {
         assertTrue(CALL.containsMatchIn(withoutComments(DEVICE_AUTOMATION.readText())))
     }
 
-    // Block comments first, KDoc among them, then line comments, so that a comment's mention of the call is no call.
-    private fun withoutComments(source: String): String = source.replace(BLOCK_COMMENT, "").replace(LINE_COMMENT, "")
-
     private companion object {
         val ROOTS = listOf(File("src/androidTest"), File("../core/privacy/src/androidTest"), File("../devicetest/src"))
         val DEVICE_AUTOMATION = File("../devicetest/src/main/kotlin/dev/kestrel/devicetest/DeviceAutomation.kt")
 
         // Instrumentation.getUiAutomation, as Java calls it and as Kotlin reads it as the property uiAutomation.
         val CALL = Regex("""\bgetUiAutomation\b|\.uiAutomation\b""")
-        val BLOCK_COMMENT = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
-        val LINE_COMMENT = Regex("""//[^\n]*""")
     }
 }

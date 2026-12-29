@@ -1,8 +1,13 @@
 package dev.kestrel.app.agent
 
+import dev.kestrel.screen.act.Touch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -40,5 +45,32 @@ class AppGoalEnvironmentTest {
 
         assertTrue(thrown is IllegalStateException)
         assertEquals(1, stopped)
+    }
+
+    @Test
+    fun theOwnersTouchPausesTheGoalBeforeItsLogEntryWhichOutlivesTheRound() = runTest {
+        val finger = Touch(owner = true, deviceId = 5, source = 4098, toolType = 1, flags = 0, sinceNodeActionMillis = null)
+        val events = mutableListOf<String>()
+        val slow = CompletableDeferred<Unit>()
+        val touches = ownersTouches(flowOf(finger.copy(owner = false), finger), backgroundScope) {
+            slow.await()
+            events += "logged"
+        }
+
+        val round = launch {
+            touches.collect {
+                events += "paused"
+                // The pause ends the round, which cancels this collection.
+                currentCoroutineContext().cancel()
+                awaitCancellation()
+            }
+        }
+        runCurrent()
+        assertEquals("the pause waits for no write", listOf("paused"), events)
+        assertTrue(round.isCancelled)
+
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("paused", "logged"), events)
     }
 }

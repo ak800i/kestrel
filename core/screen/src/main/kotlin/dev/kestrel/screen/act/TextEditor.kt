@@ -302,7 +302,7 @@ class TextEditor internal constructor(
         if (field.node.isMultiLine) return NO_ACTION
         // A Compose node says one line also when its field has more, so without the input Kestrel cannot tell.
         if (composed(field.node)) return NOT_CONNECTED
-        return when (val stopped = writer.act(target, held, ownsInput = false) { field.node.performAction(IME_ENTER) }) {
+        return when (val stopped = writer.act(target, held, ownsInput = false) { own.perform(field.node, IME_ENTER) }) {
             null -> settled(ActionMethod.ACTION, sent)
             EditEnd.NotTaken -> ActionResult.Failed("The text field refused to submit.")
             else -> result(stopped, Editor.OWNER)
@@ -362,7 +362,7 @@ class TextEditor internal constructor(
         return when (kind) {
             ClipboardKind.COPY -> {
                 val sent = snapshots.now()
-                when (val stopped = writer.act(LiveField(field.node), held, ownsInput = false) { field.node.performAction(AccessibilityNodeInfo.ACTION_COPY) }) {
+                when (val stopped = writer.act(LiveField(field.node), held, ownsInput = false) { own.perform(field.node, AccessibilityNodeInfo.ACTION_COPY) }) {
                     null -> settled(ActionMethod.ACTION, sent)
                     EditEnd.NotTaken -> ActionResult.Failed("The text field refused the action.")
                     else -> result(stopped, Editor.OWNER)
@@ -427,9 +427,7 @@ class TextEditor internal constructor(
         val stale = if (focused) null else session?.generation
         // The refresh can take longer than a cancelled command keeps the screen, as in EditWriter.
         currentCoroutineContext().ensureActive()
-        if (!focused && !field.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) {
-            field.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        }
+        if (!focused) takeFocus(field)
         val generation = InputBinder().bind(stale) {
             val input = session?.takeIf { it.connection != null && of(field, it.editor) }
             val hasFocus = field.node.refresh() && field.node.isFocused
@@ -446,11 +444,16 @@ class TextEditor internal constructor(
     // Compose offers its semantics ID as extra data on every node (androidx.compose.ui.platform, ExtraDataIdKey).
     private fun composed(node: AccessibilityNodeInfo): Boolean = node.availableExtraData.any { it.startsWith(COMPOSE_EXTRA_DATA) }
 
+    // A field that refuses the focus action takes the focus with a click.
+    private fun takeFocus(field: Field) {
+        if (!own.perform(field.node, AccessibilityNodeInfo.ACTION_FOCUS)) own.perform(field.node, AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
     /** Focuses [field] when it does not have the focus, and waits up to 2 s until it has. */
     private suspend fun focus(field: Field): Boolean {
         if (field.node.isFocused) return true
         currentCoroutineContext().ensureActive()
-        if (!field.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) field.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        takeFocus(field)
         return withTimeoutOrNull(INPUT_START_MILLIS) {
             while (!(field.node.refresh() && field.node.isFocused)) delay(POLL_MILLIS)
             true
@@ -513,12 +516,12 @@ class TextEditor internal constructor(
         }
 
         private fun act(edit: FieldEdit): Boolean {
-            if (action != null) return own.node(OwnActions.kindOf(action)) { node.performAction(action) }
+            if (action != null) return own.perform(node, action)
             // The text commands never set a password whole, because they know only its dots; they only empty the field.
             if (edit.shown == Shown.DOTS && !setsPassword && edit.result.isNotEmpty()) return false
             // Compose reads the argument as a String, so it must be one (research r17).
             val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.result) }
-            val set = own.node(OwnActions.Kind.SET_TEXT) { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) }
+            val set = own.perform(node, AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
             if (set) setSelection(node, edit.selectionStart, edit.selectionEnd)
             return set
         }
@@ -529,7 +532,7 @@ class TextEditor internal constructor(
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, minOf(start, end))
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, maxOf(start, end))
         }
-        return node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, arguments)
+        return own.perform(node, AccessibilityNodeInfo.ACTION_SET_SELECTION, arguments)
     }
 
     /** The node's selection, with a negative one as the cursor at the end, in order and within [text]. */

@@ -96,15 +96,15 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $rule = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-touch-source -Rule SOMETIMES 2>&1) -join "`n"
-        $ruleExit = $LASTEXITCODE
+        $branch = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-touch-source -Branch C 2>&1) -join "`n"
+        $branchExit = $LASTEXITCODE
         $tool = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-data -Tool send_sms 2>&1) -join "`n"
         $toolExit = $LASTEXITCODE
         $confirming = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-answer -Tag t1 -Answer confirm -Confirming send 2>&1) -join "`n"
         $confirmingExit = $LASTEXITCODE
 
-        $ruleExit | Should -Not -Be 0
-        $rule | Should -BeLike "*Cannot validate argument on parameter 'Rule'*"
+        $branchExit | Should -Not -Be 0
+        $branch | Should -BeLike "*Cannot validate argument on parameter 'Branch'*"
         $toolExit | Should -Not -Be 0
         $tool | Should -BeLike "*Cannot validate argument on parameter 'Tool'*"
         $confirmingExit | Should -Not -Be 0

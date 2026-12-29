@@ -31,7 +31,6 @@ import dev.kestrel.safety.EmergencyGuard
 import dev.kestrel.safety.SelfChats
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.TouchBranch
-import dev.kestrel.screen.act.TouchRule
 import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
@@ -241,23 +240,15 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
             "chatCopilotMarks=${onOff(fields.chatCopilotMarks)}"
     }
 
-    // agent-touch-source [--es rule <NONE|FIELD|CREDITS> --es branch <A|B>]: stored, and given to the connected session.
+    // agent-touch-source [--es branch <A|B>]: stored, and given to the connected session.
     suspend fun touchSource(extras: Bundle): String {
-        val rule = extras.getString(EXTRA_RULE)
-        val branch = extras.getString(EXTRA_BRANCH)
-        if (rule != null || branch != null) {
-            val stored = graph.settings.get(SettingKeys.TOUCH_RULE)
-            val source = TouchSource(
-                rule?.let { name -> TouchRule.entries.firstOrNull { it.name == name.uppercase() } ?: throw HookError("add --es rule with NONE, FIELD or CREDITS") }
-                    ?: stored.rule,
-                branch?.let { name -> TouchBranch.entries.firstOrNull { it.name == name.uppercase() } ?: throw HookError("add --es branch with A or B") }
-                    ?: stored.branch,
-            )
-            graph.settings.set(SettingKeys.TOUCH_RULE, source)
+        extras.getString(EXTRA_BRANCH)?.let { name ->
+            val source = TouchSource(TouchBranch.entries.firstOrNull { it.name == name.uppercase() } ?: throw HookError("add --es branch with A or B"))
+            graph.settings.set(SettingKeys.TOUCH_SOURCE, source)
             graph.screen.value?.touchSource = source
         }
-        val source = graph.settings.get(SettingKeys.TOUCH_RULE)
-        return "rule=${source.rule} branch=${source.branch} sdk=${Build.VERSION.SDK_INT}"
+        val source = graph.settings.get(SettingKeys.TOUCH_SOURCE)
+        return "branch=${source.branch} sdk=${Build.VERSION.SDK_INT}"
     }
 
     // agent-settings [--es ownerEmails a,b] [--es viberSelfChatName t] [--es whatsappOwnName t] [--es selfChatAliases pkg=pkg]
@@ -513,7 +504,6 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         private const val EXTRA_FILE = "file"
         private const val EXTRA_FIELD = "field"
         private const val EXTRA_ON = "on"
-        private const val EXTRA_RULE = "rule"
         private const val EXTRA_BRANCH = "branch"
         private const val EXTRA_KEY = "key"
         private const val EXTRA_TEXT = "text"

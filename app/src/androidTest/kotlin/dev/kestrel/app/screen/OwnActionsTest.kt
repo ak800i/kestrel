@@ -2,6 +2,8 @@ package dev.kestrel.app.screen
 
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
@@ -13,10 +15,12 @@ import dev.kestrel.app.commands.TextFieldTests.field
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.screen.act.ActionMethod
 import dev.kestrel.screen.act.ActionResult
+import dev.kestrel.screen.act.ClipboardKind
 import dev.kestrel.screen.act.OwnActions
+import dev.kestrel.screen.act.PressDispatch
 import dev.kestrel.screen.act.Touch
 import dev.kestrel.screen.act.TouchBranch
-import dev.kestrel.screen.act.TouchRule
+import dev.kestrel.screen.act.TouchOrigin
 import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.screen.model.ScreenElement
 import kotlinx.coroutines.CoroutineStart
@@ -34,12 +38,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Kestrel's own actions and the owner's finger (design D19 of sub-project 5): the probe of what Kestrel's actions look
- * like to the touch watcher on this device, and the rule that keeps a click's echo from cancelling a task while the
- * finger still does.
+ * like to the touch watcher on this device, and the rule that keeps Android's note of Kestrel's click from pausing a task
+ * while the finger still does.
  */
 @RunWith(AndroidJUnit4::class)
 class OwnActionsTest {
@@ -104,28 +109,19 @@ class OwnActionsTest {
         }
         val sdk = Build.VERSION.SDK_INT
         for (probe in probes) Log.i(TAG, probe.line(sdk))
-        // On every API level, so that the probe fails on a device whose echoes the credit rule does not fit, such as a scroll
-        // that echoes or a click that echoes late, before plan 5C stores the rule from its lines (final review of plan 5B, M2).
-        // The credits are made for clicks and long clicks only, and live twice the longest echo's delay (D19).
-        for (case in listOf("set-text", "ime-focus", "scroll")) {
-            assertEquals("$case reached the watcher: ${probes.single { it.case == case }.line(sdk)}", 0, probes.single { it.case == case }.touches.size)
-        }
-        // Android 17 echoes a click before the app answers, so a refused click keeps its credit like an accepted one,
-        // and its one echo must come as soon as a click's does.
-        val refused = probes.single { it.case == "refused-click" }
-        assertTrue("refused-click reached the watcher more than once: ${refused.line(sdk)}", refused.touches.size <= 1)
-        refused.touches.firstOrNull()?.let { (touch, delayMillis) ->
-            assertTrue("refused-click's touch is not a click's echo in time: ${refused.line(sdk)}", touch.deviceId == 0 && delayMillis <= OwnActions.CREDIT_MILLIS / 2)
-        }
-        for (case in listOf("click", "long-click")) {
-            for ((_, delayMillis) in probes.single { it.case == case }.touches) {
-                assertTrue(String.format(Locale.ROOT, "%s echoed after %d ms", case, delayMillis), delayMillis <= OwnActions.CREDIT_MILLIS / 2)
-            }
-        }
+        fun of(case: String) = probes.single { it.case == case }
+        fun origins(case: String) = of(case).touches.map { (touch, _) -> touch.origin }.filter { it != TouchOrigin.SIGNAL }
+        // On every API level, so that the probe fails on a device on which Android tells the watcher of Kestrel's actions
+        // otherwise than OwnActions expects: one note for each click, refused or not, and none for another action.
+        for (case in listOf("click", "long-click", "refused-click")) assertEquals(of(case).line(sdk), listOf(TouchOrigin.CLICK_NOTE), origins(case))
+        for (case in listOf("set-text", "ime-focus", "scroll")) assertEquals(of(case).line(sdk), emptyList<TouchOrigin>(), origins(case))
+        assertEquals(of("gesture").line(sdk), listOf(TouchOrigin.GESTURE), origins("gesture"))
+        assertEquals(of("input-tap").line(sdk), listOf(TouchOrigin.INJECTED), origins("input-tap"))
+        assertEquals(of("finger").line(sdk), listOf(TouchOrigin.FINGER), origins("finger"))
     }
 
     @Test
-    fun aFingerOneSecondAfterAnEchoedClickIsTheOwners() = runBlocking {
+    fun aFingerOneSecondAfterKestrelsClickIsTheOwners() = runBlocking {
         TestFinger(screen.automation).use { finger ->
             screen.open("ViewsActivity", "Views fixture")
             val send = screen.awaitElement(predicate = id("send_button"))
@@ -184,7 +180,7 @@ class OwnActionsTest {
      */
     @Test
     fun onBranchBATextChangeOfTheFocusedFieldCountsOnlyWhileTheKeyboardShows() = runBlocking {
-        screen.withTouchSource(TouchSource(TouchRule.CREDITS, TouchBranch.B)) {
+        screen.withTouchSource(TouchSource(TouchBranch.B)) {
             TestFinger(screen.automation).use { finger ->
                 screen.open("EditActivity", "Edit fixture")
                 assertTrue(session.startTouchWatcher())
@@ -210,9 +206,90 @@ class OwnActionsTest {
         }
     }
 
+    // A field that refuses the focus action gets a click instead, which is Kestrel's as any other.
+    @Test
+    fun theClickThatFocusesAFieldBeforeTypingAndPastingIsNotTheOwnersTouch() = runBlocking {
+        for ((case, edit) in listOf<Pair<String, suspend (String) -> ActionResult>>(
+            "typing" to { key -> screen.typeWhole(key, "Strict text") },
+            "selecting" to { key -> session.text.clipboard(key, held = "", ClipboardKind.COPY) },
+        )) {
+            screen.open("ViewsActivity", "Views fixture", "--ez refuse_focus true")
+            val field = screen.awaitElement(predicate = id("strict_field"))
+            assertTrue(session.startTouchWatcher())
+            screen.awaitInputWindow(WATCHER)
+
+            val touches = probe(case) { edit(field.key) }.touches.map { it.first }
+
+            assertEquals("$case did not click the field: $touches", listOf(TouchOrigin.CLICK_NOTE), touches.map { it.origin })
+            assertFalse("$case was taken for the owner's touch: $touches", touches.single().owner)
+        }
+    }
+
+    /** Keeps Kestrel's main thread, on which the watcher gets every touch, busy for [BUSY_MILLIS] from now on, as a busy phone does. */
+    private fun keepBusy() {
+        val busy = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            busy.countDown()
+            SystemClock.sleep(BUSY_MILLIS)
+        }
+        assertTrue("Kestrel's main thread did not get busy", busy.await(5, TimeUnit.SECONDS))
+    }
+
+    /**
+     * Taps "Send" as the agent does, on a phone that gets busy right at the press, so that Kestrel's main thread handles
+     * Android's note of the click only after [BUSY_MILLIS], runs [meanwhile] before that, and gives what reached the watcher.
+     */
+    private suspend fun touchesOfABusyClick(meanwhile: suspend (target: ScreenElement) -> Unit = {}): List<Touch> {
+        screen.open("ViewsActivity", "Views fixture")
+        val send = screen.awaitElement(predicate = id("send_button"))
+        val target = screen.awaitElement { it.label == "Touch target" }
+        assertTrue(session.startTouchWatcher())
+        screen.awaitInputWindow(WATCHER)
+        val busy = object : PressDispatch {
+            override fun dispatching() = keepBusy()
+
+            override fun notDispatched() = Unit
+        }
+        return probe("busy-click") {
+            coroutineScope {
+                launch(Dispatchers.IO) { assertEquals(ActionResult.Done(ActionMethod.ACTION), session.actions.tap(send.key, dispatch = busy)) }
+                delay(BUSY_MILLIS / 3)
+                meanwhile(target)
+            }
+        }.touches.map { it.first }
+    }
+
+    private fun assertOnlyKestrelsLateClick(touches: List<Touch>) {
+        assertEquals("The click did not reach the watcher once: $touches", 1, touches.size)
+        assertTrue("The click's note was not late: $touches", checkNotNull(touches.single().sinceNodeActionMillis) > BUSY_MILLIS / 2)
+        assertFalse("Kestrel's own click was taken for the owner's touch: $touches", touches.single().owner)
+    }
+
+    @Test
+    fun kestrelsClickThatABusyPhoneTellsLateIsNotTheOwnersTouch() = runBlocking {
+        assertOnlyKestrelsLateClick(touchesOfABusyClick())
+    }
+
+    // As after a hand-over, a pause or a wait for the screen, when a round starts the watcher that still runs again.
+    @Test
+    fun kestrelsClickThatABusyPhoneTellsAfterTheWatcherIsStartedAgainIsNotTheOwnersTouch() = runBlocking {
+        assertOnlyKestrelsLateClick(touchesOfABusyClick { assertTrue(session.startTouchWatcher()) })
+    }
+
+    @Test
+    fun aFingerBeforeABusyPhoneHasToldKestrelsClickIsTheOwners() = runBlocking {
+        TestFinger(screen.automation).use { finger ->
+            val touches = touchesOfABusyClick { target -> finger.tap(target.bounds.centerX, target.bounds.centerY) }
+
+            assertEquals("The click and the finger did not reach the watcher: $touches", 2, touches.size)
+            assertEquals("The owner's touch is not the finger's: $touches", TouchOrigin.FINGER, touches.single { it.owner }.origin)
+        }
+    }
     private companion object {
         const val WATCHER = "Kestrel touch watcher"
         const val TAG = "KestrelProbe"
         const val PROBE_MILLIS = 1_000L
+
+        const val BUSY_MILLIS = 1_500L
     }
 }
