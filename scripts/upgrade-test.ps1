@@ -225,11 +225,12 @@ function Open-Page([string]$Page) {
     Invoke-Device @('shell', 'am', 'start', '-W', '--activity-clear-task', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
 }
 
-# Test mode as the home page shows it once it shows 'on' or 'off', or 'unknown' after 20 s.
+# The grouped settings page can put the Safety entry below the first screen.
 function Get-TestMode {
-    Open-Page 'HOME'
-    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeTestMode $screen) -ne 'unknown' }
-    Get-UpgradeTestMode $dump
+    Wait-UpgradeValue {
+        Open-Page 'HOME'
+        Get-UpgradeTestMode (Read-ScrolledPage)
+    } { param($mode) $mode -ne 'unknown' } 20
 }
 
 # Switches test mode on the Safety page from $From, and waits until the page's switch shows the other state, which it

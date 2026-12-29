@@ -140,6 +140,13 @@ Describe 'The upgrade test' {
         Get-UpgradeTestMode 'ERROR: could not get idle state.' | Should -BeExactly 'unknown'
     }
 
+    It 'finds Safety below the first screen and refuses conflicting readings while scrolling' {
+        $top = '<hierarchy><node text="Talking"/></hierarchy>'
+        $safety = '<hierarchy><node text="Standard, test mode off"/></hierarchy>'
+        Get-UpgradeTestMode @($top, $safety) | Should -BeExactly 'off'
+        Get-UpgradeTestMode @($top, $safety, $safety.Replace('off', 'on')) | Should -BeExactly 'unknown'
+    }
+
     It 'finds an editable field by its label, and not by a heading or a card with the same text' {
         $form = '<hierarchy><node text="Server address" class="android.widget.TextView" bounds="[0,300][500,340]" />' +
             '<node text="http://127.0.0.1:8000/v1" class="android.widget.EditText" focused="false" bounds="[40,360][1040,480]">' +
