@@ -97,7 +97,7 @@ class SystemPromptTest {
 
                 assertTrue(Tools.FILES.all { it in used })
                 // A plain fact: an order what to do about it made the model give up or take other steps (AndroidWorld, 29 December 2026).
-                assertEquals("- All-files access is off, so Kestrel has no file tools.", off)
+                assertEquals("- All-files access is off in Kestrel's settings, so Kestrel has no file tools.", off)
                 if (web == RESTRICTED) assertEquals(SystemPromptTest::class.java.getResource("/golden/system-prompt-files${if (marked) "-marked" else ""}.txt")!!.readText(), on + "\n")
             }
         }

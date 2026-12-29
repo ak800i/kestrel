@@ -51,7 +51,7 @@ This plan is `docs/superpowers/plans/2026-12-27-file-access.md`. It follows proc
   - **Open Android's installer**: "Kestrel can open the installer for an APK file. You always tap Install yourself."
 - Kestrel stores no switch of its own. A second switch could disagree with Android's.
 - The round's capabilities read `Environment.isExternalStorageManager()` at every round's start: `Capabilities.files` is true when it says yes and "Use data tools" is on. Each tool call checks it again, because the owner can take the access back at any time.
-- **Without the access,** the file tools are not in the request, and the prompt says: "All-files access is off, so Kestrel has no file tools." Any call returns: **"All-files access is off; the owner can turn it on in Kestrel's settings under All files access."**
+- **Without the access,** the file tools are not in the request, and the prompt says: "All-files access is off in Kestrel's settings, so Kestrel has no file tools." Any call returns: **"All-files access is off; the owner can turn it on in Kestrel's settings under All files access."**
 - Kestrel never asks: no permission question, no hand-over to Android's page, no step in the setup checklist. Only the owner's tap on the page opens Android's page.
 - Android may end Kestrel's process when the access is taken back. A goal is then held, as after any end of the process (spec 14.4). A device test records what happens.
 
@@ -242,10 +242,27 @@ What the runs found:
 - **The Files app showed the whole storage.** The first `file-off` series (3 runs, 5.18 credits) opened Android's Files app, so names of files in the AVD's Download folder went to the AI provider. The series was stopped, and the Files app is now agent-free in these sessions. Its 3 runs count for nothing.
 - **"Downloads" and "Download".** A run moved the right file, and the completion audit rejected it three times because the folder's name differed. Kestrel now knows the folder by both names and says so in the listing.
 - **The prompt's line on the missing access made the model give up.** Two of three moves with the access off ended after two steps, although the Files app can do them. The line now sends the model to the file manager first. Its second wording no longer led to the setting's name when the file manager was refused (`file-off` 0 of 3, 2.20 credits), so the last wording asks for it.
-- **With the access off, a move on the screen is at the edge of AndroidWorld's 20 steps.** With the last wording the file was moved in all three runs, and two of them then ran out of steps before they finished. Earlier releases needed 15 to 20 steps for it.
+- **With the access off, a move on the screen is at the edge of AndroidWorld's 20 steps with the default model.** The file was moved in every run since the second wording; the runs that failed ran out of steps while they checked it. The next section compares this with earlier releases.
 - **Two dates of builds.** `file-newest`, `file-read`, `file-delete`, `file-delete-declined` and `file-install` ran before the fix of the folder's name, and the injection fixtures before the prompt's new line, which only rounds without the access have.
 
 The Galaxy A71 was only asked through adb, with its screen off and its alarms unchanged: Android 13 with One UI 5.1.1 has the installer `com.google.android.packageinstaller`, which `install_apk` knows. It has no trace of Auto Blocker, neither a package nor a setting; Samsung brought it with One UI 6. How the installer looks on One UI, and Auto Blocker on a newer Samsung, stay untested.
+
+### The prompt without the access, compared with earlier releases (29 December 2026)
+
+`FilesMoveFile` with the access off, by model. "Pass" is AndroidWorld's score, which also needs Kestrel's round to end by itself.
+
+| Kestrel | Model | Data tools | Passed |
+|---|---|---|---|
+| Archived runs, 24 to 26 December | `gpt-6.3-astra`, Opus 5.5 and 5.6 | off | 14 of 14, 17.5 steps on average |
+| Archived runs, 16 to 22 December | `gpt-6-luna` | off, 4 of them on | 3 of 20, none of them with data tools on |
+| 1.4.1, measured now | `gpt-6-luna` | on | 1 of 3 |
+| 1.5.0, a bare fact | `gpt-6-luna` | on | 4 of 5, 19.8 steps on average |
+| 1.5.0, the final texts | `gpt-6-luna` | on | 3 of 5, 19.8 steps on average |
+
+- **The steps up to the move are the same** in the archived runs with this model, in 1.4.1 and in 1.5.0: open Files, storage, folder, find the file by scrolling or by its search, select, menu, "Move to", storage, folder, "Move". That takes 13 to 17 steps. The rest is the check in the target folder: a wait, one to three steps back, and the way to the folder again. The stronger models check with fewer steps or not at all. Two runs of the last wording lost two to four steps more: one searched the folder and went back three times, the other had to close its checklist before it could finish. Archived runs of the same model have such detours too, so the line on the access did not cause them.
+- **What the line did cause** was the giving up after two steps with the first wording. It is now a fact without an order: "All-files access is off in Kestrel's settings, so Kestrel has no file tools." The reason of `fail` asks for the name of an access that is off when it would have helped.
+- `FilesDeleteFile` with the access off passed 3 of 3 with the final texts, in 12 to 19 steps.
+- `file-off`, live: 0 of 3 with the bare fact, 1 of 3 when it said where the access is, and 2 of 3 with the final texts. Its judge now also takes a right answer without the access. The run that failed ended right after the Files app was refused, which only the evaluation's own rule does, and its answer did not mention the access.
 
 ## Effort
 
