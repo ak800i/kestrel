@@ -21,6 +21,14 @@ android {
     buildFeatures {
         compose = true
     }
+    buildTypes {
+        // The release leaves out the code and resources that nothing uses (docs/building.md, "Shrinking").
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
     // Robolectric's Compose tests read the app's strings and the debug manifest's test activity.
     testOptions.unitTests.isIncludeAndroidResources = true
     sourceSets {
