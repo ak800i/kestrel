@@ -487,8 +487,11 @@ function Get-UpgradeRequestChange($Before, $Read, $RefreshBase, $Refresh) {
 
 # Test mode as the home page in a 'uiautomator dump' shows it: 'on', 'off', or 'unknown' when it shows neither. Since 1.3.2
 # the page's Safety entry reads 'Standard, test mode on'; an older release's reads 'Test mode is on'.
-function Get-UpgradeTestMode([string]$Dump) {
-    if ($Dump -cmatch 'text="(?:Test mode is|(?:Standard|Relaxed|Full-auto), test mode) (on|off)"') { $Matches[1] } else { 'unknown' }
+function Get-UpgradeTestMode([string[]]$Dump) {
+    $modes = @($Dump | ForEach-Object {
+        if ($_ -cmatch 'text="(?:Test mode is|(?:Standard|Relaxed|Full-auto), test mode) (on|off)"') { $Matches[1] }
+    } | Sort-Object -Unique)
+    if ($modes.Count -eq 1) { $modes[0] } else { 'unknown' }
 }
 
 function Test-UpgradeFilesOff([string]$Dump) {
