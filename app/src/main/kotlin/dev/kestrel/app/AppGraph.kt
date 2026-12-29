@@ -128,9 +128,9 @@ import dev.kestrel.app.listen.UnboundServiceCheck
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.listen.VoiceSession
 import dev.kestrel.app.listen.VoiceSessions
+import dev.kestrel.app.listen.current
 import dev.kestrel.app.listen.loadStoredVoice
 import dev.kestrel.app.listen.measuredTooSlow
-import dev.kestrel.app.listen.name
 import dev.kestrel.app.listen.realTimeFactor
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
@@ -230,7 +230,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -1190,7 +1189,7 @@ class AppGraph(context: Context) {
                     // background while the engines load (sections 8.3 and 8.5).
                     val names = boostWordSource()
                     // Read at each start, so that a lesson counts from the next one.
-                    val learned = nameKnowledge.first().name
+                    val learned = nameKnowledge.current(reportFailure)
                     return VoiceSession.open(
                         appContext,
                         voice,

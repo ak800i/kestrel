@@ -14,7 +14,7 @@ data class KeywordHit(val keyword: Keyword, val seconds: Float)
  * How eagerly the keyword spotter takes a keyword (design spec, section 8.2): sherpa-onnx's [boost] of each keyword's
  * score and its [threshold] for a keyword's probability. A higher boost and a lower threshold hear more keywords, true and
  * false ones. The defaults are Kestrel's since plan 2A; the A71 session tries others through a debug hook (plan 2E), and
- * only a setting that the A71 measured may replace them.
+ * only a setting that the A71 measured may replace them. A lesson of the owner's may tune the name's lines ([SpokenName]).
  */
 data class KeywordTuning(val boost: Float = 2.0f, val threshold: Float = 0.15f) {
     init {

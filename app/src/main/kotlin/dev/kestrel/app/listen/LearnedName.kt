@@ -2,6 +2,9 @@ package dev.kestrel.app.listen
 
 import dev.kestrel.voice.KeywordTuning
 import dev.kestrel.voice.SpokenName
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
 /**
@@ -58,3 +61,13 @@ sealed interface NameKnowledge {
 
 /** What counts now: what Kestrel learned, or nothing beyond its defaults. */
 val NameKnowledge.name: LearnedName get() = (this as? NameKnowledge.Learned)?.name ?: LearnedName()
+
+/** What counts now, or the defaults after a read that failed, which [report] gets, so that Kestrel starts all the same. */
+internal suspend fun Flow<NameKnowledge>.current(report: (String, Throwable) -> Unit): LearnedName = try {
+    first().name
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    report("Reading how the owner says the name", e)
+    LearnedName()
+}

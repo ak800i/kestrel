@@ -4,11 +4,15 @@ import dev.kestrel.voice.KeywordTuning
 import dev.kestrel.voice.NameEar
 import dev.kestrel.voice.SpokenName
 import dev.kestrel.voice.Utterance
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import kotlin.math.roundToInt
 
 class NameLearnerTest {
@@ -135,6 +139,17 @@ class NameLearnerTest {
         assertEquals(LearnedName(), NameKnowledge.ModelChanged.name)
         assertEquals(NameKnowledge.Defaults, NameKnowledge.of(LearnedName(), MODELS))
         assertTrue(LearnedName().spoken == SpokenName())
+    }
+
+    // A store that cannot be read costs only what Kestrel learned, never its start.
+    @Test
+    fun withoutAReadableStoreKestrelUsesItsDefaults() = runTest {
+        val reports = mutableListOf<String>()
+
+        assertEquals(LearnedName(), flow<NameKnowledge> { throw IOException("unreadable") }.current { what, _ -> reports += what })
+        assertEquals(1, reports.size)
+        assertEquals(LearnedName(MODELS), flowOf(NameKnowledge.Learned(LearnedName(MODELS))).current { what, _ -> reports += what })
+        assertEquals(1, reports.size)
     }
 
     private companion object {
