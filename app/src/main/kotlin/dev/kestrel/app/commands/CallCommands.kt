@@ -246,7 +246,7 @@ internal class AndroidDialer(private val context: Context, private val screen: (
 
     // The dial pad of [phoneApp] on the screen now, with the live nodes behind it.
     private fun finder(session: ScreenSession, phoneApp: String): suspend () -> FoundPad = finder(session.snapshots) { live ->
-        DialPad.of(live.snapshot, phoneApp) { LivePart(it, live.node(it.key), session.text::empty) }
+        DialPad.of(live.snapshot, phoneApp) { LivePart(it, live.node(it.key), session::perform, session.text::empty) }
     }
 
     override suspend fun awaitDialPad(): FoundPad {
@@ -427,12 +427,13 @@ internal fun readFields(live: LiveSnapshot, fields: List<ScreenElement>): Map<St
 }
 
 /**
- * A [DialPart] through its accessibility [node], which [empty] empties; a node equals another one of the same view, while the
+ * A [DialPart] through its accessibility [node], which [perform] acts on and [empty] empties; a node equals another one of the same view, while the
  * key of [element] names only a position, which two look-alike fields can swap.
  */
 internal class LivePart(
     override val element: ScreenElement,
     private val node: AccessibilityNodeInfo?,
+    private val perform: (AccessibilityNodeInfo, Int) -> Boolean,
     private val empty: suspend (AccessibilityNodeInfo, String) -> ActionResult,
 ) : DialPart {
     override fun read(): String? = when {
@@ -443,9 +444,9 @@ internal class LivePart(
 
     override fun ready(): Boolean = node != null && node.refresh() && node.isVisibleToUser && node.isEnabled && node.isClickable
 
-    override fun click(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    override fun click(): Boolean = node != null && perform(node, AccessibilityNodeInfo.ACTION_CLICK)
 
-    override fun longClick(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true
+    override fun longClick(): Boolean = node != null && perform(node, AccessibilityNodeInfo.ACTION_LONG_CLICK)
 
     override suspend fun clear(held: String): Boolean = node != null && empty(node, held) is ActionResult.Done
 

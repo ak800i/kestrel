@@ -23,7 +23,6 @@ import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.safety.SelfChats
 import dev.kestrel.screen.act.TouchBranch
-import dev.kestrel.screen.act.TouchRule
 import dev.kestrel.screen.act.TouchSource
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -260,19 +259,19 @@ class AgentHooksTest {
 
     @Test
     fun theTouchSourceAndTheCacheFieldsAreStored() = runBlocking {
-        val source = graph.settings.get(SettingKeys.TOUCH_RULE)
+        val source = graph.settings.get(SettingKeys.TOUCH_SOURCE)
         val fields = graph.settings.get(SettingKeys.AGENT_CACHE_FIELDS)
         try {
-            val touch = answer(hook("AGENT_TOUCH_SOURCE", "rule" to "CREDITS", "branch" to "B"))
+            val touch = answer(hook("AGENT_TOUCH_SOURCE", "branch" to "B"))
 
-            assertTrue(touch, touch.startsWith("rule=CREDITS branch=B sdk="))
-            assertEquals(TouchSource(TouchRule.CREDITS, TouchBranch.B), graph.screen.value?.touchSource)
+            assertTrue(touch, touch.startsWith("branch=B sdk="))
+            assertEquals(TouchSource(TouchBranch.B), graph.screen.value?.touchSource)
             assertEquals(
                 "anthropicMarks=on responsesExplicit=on chatCopilotMarks=off",
                 answer(hook("AGENT_CACHE", "field" to "chatCopilotMarks", "on" to false)),
             )
         } finally {
-            graph.settings.set(SettingKeys.TOUCH_RULE, source)
+            graph.settings.set(SettingKeys.TOUCH_SOURCE, source)
             graph.screen.value?.touchSource = source
             graph.settings.set(SettingKeys.AGENT_CACHE_FIELDS, fields)
         }

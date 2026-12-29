@@ -34,11 +34,8 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.withContext
 
-/** The goal's touch watcher around the owner's questions and hand-overs (design D19 of sub-project 5). */
+/** The goal's touch watcher around the owner's hand-overs and pauses (design D19 of sub-project 5). */
 internal interface TouchWatch {
-    /** Clears the touch watcher's credits before a question (rule 3 of D19). */
-    fun forgetOwnActions()
-
     /** Starts the touch watcher again: an instant command during a hand-over or a pause stops it when it ends (D19). */
     suspend fun watch()
 }
@@ -156,11 +153,7 @@ internal class AndroidOwnerSupport(
         bar.release(BarOwner.Other)
     }
 
-    override fun forgetOwnActions() {
-        session()?.forgetOwnActions()
-    }
-
-    // Starting a running watcher only updates its layout and clears the credits.
+    // Starting a running watcher only updates its layout.
     override suspend fun watch() {
         session()?.startTouchWatcher()
     }

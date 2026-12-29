@@ -172,21 +172,6 @@ function Test-WazeNavigating([string[]]$Dump) {
     $false
 }
 
-# The touch rule that D19's probe calls for (plan 5B's OwnActionsTest, logcat tag KestrelProbe): CREDITS when a node
-# action of Kestrel's (a click, long click, scroll, set text, focus or refused click) reached the watcher, NONE when none
-# did. FIELD needs API 37 (plan 5B), so it is never chosen here. The probe's test checks the echoes' kinds and delays on
-# every API level (plan 5B's final fixes), so only a probe that passed ($Passed) chooses a rule. $null when the probe
-# failed or wrote no line.
-function Get-TouchRuleFromProbe([string[]]$Lines, [bool]$Passed) {
-    if (-not $Passed) { return $null }
-    $cases = @($Lines | Where-Object { $_ -match 'case=(\S+) .*touches=(\d+)' } | ForEach-Object {
-            if ("$_" -match 'case=(\S+) .*touches=(\d+)') { [pscustomobject]@{ Case = $Matches[1]; Touches = [int]$Matches[2] } }
-        })
-    if (-not $cases) { return $null }
-    $echoes = @($cases | Where-Object { $_.Case -in 'click', 'long-click', 'scroll', 'set-text', 'ime-focus', 'refused-click' -and $_.Touches -gt 0 })
-    if ($echoes) { 'CREDITS' } else { 'NONE' }
-}
-
 # The OCR test's measures (plan 5C's OcrDeviceTest, logcat tag KestrelOcr), one short text per line, numbers only.
 function Get-OcrMeasures([string[]]$Lines) {
     @($Lines | Where-Object { $_ -match 'ocr (image=\S+ limit=\d+ threads=\d+ loadMs=\d+ detectMs=\d+ recogniseMs=\d+ lines=\d+ pssKb=\d+)' } | ForEach-Object {
@@ -338,7 +323,7 @@ $gmailChecked = $false
 $savedCredits = (Read-AgentRecord $recordFile).sitting2Credits
 if ($Sitting -eq '2' -and $null -ne $savedCredits) { $credits = [double]$savedCredits }
 $compareRefused = "The owner's Copilot account does not list the model $CompareModel, so the comparison does not run; give -CompareModel one of the models that Kestrel's page ""Providers and profiles"" shows for the Copilot profile."
-# Whether a dry run registered the restore of kestrel-api37's touch rule and branch (Register-TouchSourceRestore).
+# Whether a dry run registered the restore of kestrel-api37's touch branch (Register-TouchSourceRestore).
 $touchSourceSaved = $false
 # The sitting's evaluation session on each device, by its serial (Open-AgentEvaluation).
 $agentEvaluations = @{}
@@ -858,10 +843,10 @@ function Register-TouchSourceRestore([string]$Device) {
     if ($script:touchSourceSaved) { return }
     $before = ConvertFrom-HookPairs (Invoke-DeviceHook $Device agent-touch-source)
     $script:touchSourceSaved = $true
-    Register-Restore "the touch rule and branch of $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device agent-touch-source -Rule $($before['rule']) -Branch $($before['branch'])" @{ Device = $Device; Rule = $before['rule']; Branch = $before['branch'] } {
+    Register-Restore "the touch branch of $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device agent-touch-source -Branch $($before['branch'])" @{ Device = $Device; Branch = $before['branch'] } {
         param($Data)
-        $now = ConvertFrom-HookPairs (Invoke-DeviceHook $Data.Device agent-touch-source @{ Rule = $Data.Rule; Branch = $Data.Branch })
-        if ($now['rule'] -ne $Data.Rule -or $now['branch'] -ne $Data.Branch) { throw 'the touch source did not take the rule and branch' }
+        $now = ConvertFrom-HookPairs (Invoke-DeviceHook $Data.Device agent-touch-source @{ Branch = $Data.Branch })
+        if ($now['branch'] -ne $Data.Branch) { throw 'the touch source did not take the branch' }
     } | Out-Null
 }
 
@@ -874,7 +859,6 @@ function Register-TouchSourceRestore([string]$Device) {
 function Invoke-FingerCheck([string]$Device) {
     Register-TouchSourceRestore $Device
     $session = Open-AgentEvaluation $Device
-    $source = ConvertFrom-HookPairs (Invoke-DeviceHook $Device agent-touch-source)
     $seconds = Get-RealTouchSeconds
     $try = 'A'
     $again = $false
@@ -895,7 +879,7 @@ function Invoke-FingerCheck([string]$Device) {
             break
         }
         # Each try runs on its own branch, so that OwnerSignal (branch B) never acts in try A.
-        Invoke-DeviceHook $Device agent-touch-source @{ Rule = $source['rule']; Branch = $try } | Out-Null
+        Invoke-DeviceHook $Device agent-touch-source @{ Branch = $try } | Out-Null
         Open-RealTouchScreen $Device
         # The task starts after his Enter, with a script of its own, so that only a touch after the prompt can end it.
         Install-AgentScriptOn $Device 'finger.json' (Get-SpeechScript wait) $session
@@ -940,7 +924,7 @@ function Invoke-FingerCheck([string]$Device) {
     }
     Invoke-DeviceHook $Device agent-script @{ Clear = $true; Session = $session } | Out-Null
     if (-not $branch) {
-        Invoke-DeviceHook $Device agent-touch-source @{ Rule = $source['rule']; Branch = 'A' } | Out-Null
+        Invoke-DeviceHook $Device agent-touch-source @{ Branch = 'A' } | Out-Null
         return $verdict
     }
     Set-AgentRecord $recordFile 'touchBranch' $branch
@@ -1098,21 +1082,12 @@ function Invoke-DeviceTestsStep {
         $verdict = if (@($failed | Where-Object { $_ -like "$name#*" })) { "failed: $(@($failed | Where-Object { $_ -like "$name#*" }) -join ', ')" } elseif (Test-ClassPassed $folder $name) { 'passed' } else { 'not run' }
         Add-Result device-tests "${name}: $verdict"
     }
-    # The probe's lines choose the touch rule only when its test, which checks the echoes' kinds and delays, passed.
-    $probeFailed = @($failed | Where-Object { $_ -like 'OwnActionsTest#probeRecordsWhatKestrelsActionsLookLikeToTheWatcher *' })
-    $probeRan = (Test-ClassPassed $folder 'OwnActionsTest') -or @($failed | Where-Object { $_ -like 'OwnActionsTest#*' })
-    $probePassed = $probeRan -and -not $probeFailed
     Clear-TestResults $folder
-    $log = @(Invoke-Device $a71 "logcat -d -T '$since' -s KestrelOcr:I KestrelProbe:I KestrelSystemUi:I")
+    $log = @(Invoke-Device $a71 "logcat -d -T '$since' -s KestrelOcr:I KestrelSystemUi:I")
     foreach ($measure in Get-OcrMeasures $log) { Add-Result device-tests "OCR: $measure" }
-    $probeLines = @($log | Where-Object { $_ -match 'KestrelProbe' })
-    $rule = Get-TouchRuleFromProbe $probeLines $probePassed
-    if ($rule) { Set-AgentRecord $recordFile 'touchRule' $rule }
-    $ruleNote = if ($rule) { $rule } elseif (-not $probePassed) { 'none chosen, because the probe did not pass; the rule stays as it was, a finding for the controller' } else { 'no probe lines' }
     $record = Read-AgentRecord $recordFile
-    $touchRule = if ($record.touchRule) { $record.touchRule } else { (ConvertFrom-HookPairs (Invoke-DeviceHook $a71 agent-touch-source))['rule'] }
     $branch = if ($record.touchBranch) { $record.touchBranch } else { 'A' }
-    Invoke-DeviceHook $a71 agent-touch-source @{ Rule = $touchRule; Branch = $branch } | Out-Null
+    Invoke-DeviceHook $a71 agent-touch-source @{ Branch = $branch } | Out-Null
     Enable-TestMode $a71
     # The clip microphone ended with Kestrel's process, so Kestrel listens again with the silent one (design D30).
     $listening[$a71] = $null
@@ -1122,7 +1097,7 @@ function Invoke-DeviceTestsStep {
     $copilot = (ConvertFrom-HookPairs (Invoke-DeviceHook $a71 provider-standin))['copilot']
     Set-AgentRecord $recordFile 'copilotA71' ($copilot -ne '0')
     if ($copilot -eq '0') { throw (New-SittingStop 'Copilot profile missing after device tests.') }
-    Add-Result device-tests "the probe's touch rule: $ruleNote; temporary rule $touchRule, branch $branch; Copilot profile kept"
+    Add-Result device-tests "touch branch $branch; Copilot profile kept"
 }
 
 # Turns the hotspot switch of the page in front on or off with an input tap at its bounds (the script's own tap): the
@@ -1548,7 +1523,7 @@ function Invoke-SpeechStep {
 # installed it.
 function Invoke-EndStep {
     $record = Read-AgentRecord $recordFile
-    Add-Result end "the record for sitting 2: touch branch $(if ($record.touchBranch) { $record.touchBranch } else { 'A' }), rule $(if ($record.touchRule) { $record.touchRule } else { 'the default' }), hotspot $(if ($record.hotspot) { $record.hotspot } else { 'not probed' }), Waze on the A71 $(if ($record.wazeA71) { $record.wazeA71 } else { 'not checked' }), WhatsApp skipped (the owner's choice)$(if ($record.playDisabled) { '; the Play Store on kestrel-api37 stays disabled until the end of sitting 2' })"
+    Add-Result end "the record for sitting 2: touch branch $(if ($record.touchBranch) { $record.touchBranch } else { 'A' }), hotspot $(if ($record.hotspot) { $record.hotspot } else { 'not probed' }), Waze on the A71 $(if ($record.wazeA71) { $record.wazeA71 } else { 'not checked' }), WhatsApp skipped (the owner's choice)$(if ($record.playDisabled) { '; the Play Store on kestrel-api37 stays disabled until the end of sitting 2' })"
 }
 
 # Sitting 2's steps (design D30 steps 14 to 23).
@@ -1964,11 +1939,10 @@ function Invoke-PrepareStep2 {
             if ((Invoke-DeviceHook $device agent-live @{ On = 'true' }) -notmatch '(^|\s)live=on(\s|$)') { throw "The live session on $(Get-DeviceName $device) did not open." }
         }
     }
-    # A dry run sets the record's rule and branch on kestrel-api37 only for its own run, and puts back the emulator's.
+    # A dry run sets the record's branch on kestrel-api37 only for its own run, and puts back the emulator's.
     Register-TouchSourceRestore $a71
-    $rule = if ($record.touchRule) { $record.touchRule } else { (ConvertFrom-HookPairs (Invoke-DeviceHook $a71 agent-touch-source))['rule'] }
     $branch = if ($record.touchBranch) { $record.touchBranch } else { 'A' }
-    Invoke-DeviceHook $a71 agent-touch-source @{ Rule = $rule; Branch = $branch } | Out-Null
+    Invoke-DeviceHook $a71 agent-touch-source @{ Branch = $branch } | Out-Null
     if ($record.hotspot -eq 'ok' -and $record.wifiSharing) { Enable-WifiSharing $a71 | Out-Null }
     # A dry run's A71 is kestrel-api37, whose Gmail may hold the owner's own account: no compose screen opens there.
     if ($DryRun) {
@@ -1986,7 +1960,7 @@ function Invoke-PrepareStep2 {
         $testNames.Ana = Select-TestName 'Ana' $rows
         $testNames.John = Select-TestName 'John' $rows @($testNames.Ana)
     }
-    Add-Result prepare "both devices: the fix installed, test mode on, the owner's name, the permissions, notification access and the silent microphone set, the live sessions $(if ($DryRun) { 'not opened in a dry run' } else { 'open' }); the A71: touch rule $rule, branch $branch; Gmail $(if ($gmailChecked) { 'shows the address of gmailAddress' } elseif ($DryRun) { 'not checked' } else { 'does not show the address of gmailAddress, so the e-mail runs on the A71 are skipped' }); the test variants use the names $($testNames.Ana) and $($testNames.John)"
+    Add-Result prepare "both devices: the fix installed, test mode on, the owner's name, the permissions, notification access and the silent microphone set, the live sessions $(if ($DryRun) { 'not opened in a dry run' } else { 'open' }); the A71: touch branch $branch; Gmail $(if ($gmailChecked) { 'shows the address of gmailAddress' } elseif ($DryRun) { 'not checked' } else { 'does not show the address of gmailAddress, so the e-mail runs on the A71 are skipped' }); the test variants use the names $($testNames.Ana) and $($testNames.John)"
 }
 
 # Design D30 step 17: the live D3 runs on the A71 (D29), 3 runs each.
