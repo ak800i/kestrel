@@ -7,7 +7,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\ReleaseNotes.ps1"
     $repository = (Resolve-Path "$PSScriptRoot\..\..").Path
     $link = 'https://github.com/ak800i/kestrel/blob/main/docs/known-gaps.md'
-    $gaps = "- **G12** (1.7.1) A new gap.`n<!-- Closed G3 in 1.7.1 -->"
+    $gaps = "- **G12** (1.7.1) A new gap.`nClosed: G2, G3 (1.7.1); G4 (1.7.2)"
 }
 
 Describe 'The release notes' {
@@ -45,7 +45,15 @@ Describe 'The release notes' {
         Get-ReleaseNotesProblem $notes $gaps '1.7.2' | Should -BeLike '*G12*1.7.2*'
         Get-ReleaseNotesProblem "- New G3: Reused.`n$link" $gaps '1.7.1' | Should -BeLike '*G3*1.7.1*'
         Get-ReleaseNotesProblem "- Closed G12: Wrong.`n$link" $gaps '1.7.1' | Should -BeLike '*G12*1.7.1*'
-        Get-ReleaseNotesProblem $notes "$gaps`n<!-- Closed G12 in 1.7.1 -->" | Should -BeLike '*G12*twice*'
+        Get-ReleaseNotesProblem $notes "$gaps; G12 (1.7.3)" | Should -BeLike '*G12*twice*'
+    }
+
+    It 'keeps the closing version of each number in the last line' {
+        Get-ReleaseNotesProblem "- Closed G2: First.`n- Closed G3: Second.`n$link" $gaps '1.7.1' | Should -BeNullOrEmpty
+        Get-ReleaseNotesProblem "- Closed G4: Later.`n$link" $gaps '1.7.2' | Should -BeNullOrEmpty
+        Get-ReleaseNotesProblem "- Closed G3: Earlier.`n$link" $gaps '1.7.2' | Should -BeLike '*G3*1.7.2*'
+        Get-ReleaseNotesProblem $link "$gaps; G5" | Should -BeLike '*entry*'
+        Get-ReleaseNotesProblem $link "$gaps; G2 (1.7.3)" | Should -BeLike '*G2*twice*'
     }
 
     It 'requires the register to contain numbered, dated entries' {

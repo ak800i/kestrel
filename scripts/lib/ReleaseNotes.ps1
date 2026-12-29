@@ -8,22 +8,29 @@ function Get-ReleaseNotesPath([string]$Tag, [string]$Root) {
     Join-Path (Join-Path (Join-Path $Root 'docs') 'release-notes') "$($Matches[1]).md"
 }
 
-# Closed numbers stay in comments so earlier notes still validate after their entries have gone.
+# Only the checkout at release time can verify the version of a new gap. Later, only its closing version remains.
 function Get-ReleaseNotesProblem([string]$Text, [string]$Gaps, [string]$Version) {
     $address = 'https://github.com/ak800i/kestrel/blob/main/docs/known-gaps.md'
     $linked = $false
     $known = @{}
     foreach ($entry in $Gaps -split '\r?\n') {
         if ($entry -cmatch '^- \*\*(G[1-9]\d*)\*\* \((\d+\.\d+\.\d+)\) \S') {
-            $change = 'New'
-        } elseif ($entry -cmatch '^<!-- Closed (G[1-9]\d*) in (\d+\.\d+\.\d+) -->$') {
-            $change = 'Closed'
-        } elseif ($entry -match '^- |^<!-- Closed ') {
+            $id = $Matches[1]
+            if ($known.ContainsKey($id)) { return "$id appears twice in known-gaps.md." }
+            $known[$id] = "New $($Matches[2])"
+        } elseif ($entry -cmatch '^Closed: (.+)$') {
+            foreach ($group in $Matches[1] -split '; ') {
+                if ($group -cnotmatch '^(G[1-9]\d*(?:, G[1-9]\d*)*) \((\d+\.\d+\.\d+)\)$') {
+                    return "Invalid closed entry in known-gaps.md: $group"
+                }
+                foreach ($id in $Matches[1] -split ', ') {
+                    if ($known.ContainsKey($id)) { return "$id appears twice in known-gaps.md." }
+                    $known[$id] = "Closed $($Matches[2])"
+                }
+            }
+        } elseif ($entry -match '^- |^Closed:') {
             return "Invalid entry in known-gaps.md: $entry"
-        } else { continue }
-        $id = $Matches[1]
-        if ($known.ContainsKey($id)) { return "$id appears twice in known-gaps.md." }
-        $known[$id] = "$change $($Matches[2])"
+        }
     }
     if (!$known.Count) { return 'The file known-gaps.md has no entries.' }
     $seen = @{}

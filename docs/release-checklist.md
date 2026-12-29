@@ -181,9 +181,9 @@ Passes with the noted mode, `live=off`, `accessibility back: True` (`Restore-Acc
 
 Review [known gaps](known-gaps.md) against section 19.1, each open plan check and the results above. Account for every collapsed, skipped or untestable task, missing device and deferred check. Record why and what the owner can do instead. Keep personal data out.
 
-- Give each new gap the next unused number across the whole file, including comments. Write `- **G74** (1.8.0) What doesn't work. What to do instead.` Keep its number and first version when editing or moving it.
-- When a gap closes, replace its entry with a single comment such as `<!-- Closed G11 in 1.7.1 -->`. This reserves the number and keeps earlier references valid without showing closed issues.
-- In `docs\release-notes\<version>.md`, say what's new. Mention only changes to gaps, one line each: `- New G74: …` or `- Closed G11: …`. No `## Known gaps` list or carryover sentence. Leave published notes alone.
+- Give each new gap the next unused number across the whole file, including the last line. Write `- **G74** (1.8.0) What doesn't work. What to do instead.` Keep its number and first version when editing or moving it.
+- When a gap closes, remove the entry and reserve its number on the last line. Group numbers by release, for example `Closed: G11, G73 (1.7.1); G23 (1.8.0)`. Update the table, folded counts and release date.
+- In `docs\release-notes\<version>.md`, say what's new. Mention only changes to gaps, one line each: `- New G74: …` or `- Closed G23: …`. No `## Known gaps` list or carryover sentence. Leave published notes through 1.7.1 alone.
 - Even when nothing changed, put this full address on its own line, separated by a blank line. GitHub links it and Kestrel's update page shows the address:
 
 ~~~text

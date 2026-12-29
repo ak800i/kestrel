@@ -5,7 +5,7 @@ Each line is a hard limit or a pointer to the one place that holds its details.
 ## Where things are
 
 - Design: [the spec](docs/superpowers/specs/2026-11-12-kestrel-design.md); read only the sections that your task names. Plans: [docs/superpowers/plans/](docs/superpowers/plans/).
-- When a gap opens or closes, update [known gaps](docs/known-gaps.md). For a release, link there and name only that version's changes ([step 13](docs/release-checklist.md#13-release-notes)).
+- Update [docs\known-gaps.md](docs/known-gaps.md) in the same change that finds or closes a gap. Release notes link there and name only that version's changes ([step 13](docs/release-checklist.md#13-release-notes)).
 - State of the work: `.superpowers/sdd/STATUS.md`; process rules: `.superpowers/sdd/ledger/process.md`; one ledger per plan in `.superpowers/sdd/ledger/` (local, not in git).
 - Device tests, emulators, hooks, locks and worktrees: [docs/testing.md](docs/testing.md). Evaluation: [docs/evaluation.md](docs/evaluation.md). A71: [docs/a71-sessions.md](docs/a71-sessions.md). Builds: [docs/building.md](docs/building.md). Review rules: [CODING_STANDARDS.md](CODING_STANDARDS.md).
 

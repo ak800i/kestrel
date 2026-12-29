@@ -1,6 +1,20 @@
 # Known gaps
 
-For Kestrel 1.7.0, including the 1.7.1 preview where noted. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+
+| Group | Open | What to know in daily use |
+| --- | ---: | --- |
+| [Voice and talking](#voice-and-talking) | 7 | Try Speak if Kestrel misses its name (G1). Background speech can trigger commands (G3). |
+| [Conversations](#conversations) | 4 | Tap Stop rather than correcting a send in progress (G8). |
+| [Tasks and apps](#tasks-and-apps) | 12 | Use Standard (G13). Check important results yourself (G17). |
+| [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
+| [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
+| [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
+| [Updates and setup](#updates-and-setup) | 6 | Watch for Android's questions during installation (G42). |
+| [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
+| [Not yet tried](#not-yet-tried) | 11 | Check where replies play before relying on a headset (G54). |
+| [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
+| **Total** | **71** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -16,8 +30,7 @@ For Kestrel 1.7.0, including the 1.7.1 preview where noted. Each number stays wi
 
 - **G8** (1.1.0) A correction can come one step too late, even for a confirmed send. Use Stop or touch the screen instead. Check what already happened.
 - **G9** (1.6.1) The conversation shows the safety mode but doesn't explain it. See **Settings → Safety**.
-- **G10** (1.6.1) Long tasks open partway through the steps, even in the 1.7.1 preview (about 120 steps or more). Scroll up for earlier steps.
-- **G11** (1.6.1) Steps appear below the answer. The 1.7.1 preview puts them in order.
+- **G10** (1.6.1) For tasks with more than about 120 steps, the list opens in the middle. Scroll up for earlier steps.
 - **G12** (1.2.0) The activity log can be hard to follow. Check the task's steps for details. Very long conversations can lose detail after 32 MB.
 
 ## Tasks and apps
@@ -78,7 +91,9 @@ For Kestrel 1.7.0, including the 1.7.1 preview where noted. Each number stays wi
 - **G51** (1.0.0) Android 13 can refuse to open settings from the background. Tap the notification. After a manual update, you may also need to start listening again.
 - **G52** (1.0.0) Restarting soon after stopping Kestrel can lose Android's record of the stop. Check the listening notification after restart.
 
-## Not yet tried
+<a name="not-yet-tried"></a>
+<details>
+<summary>Not yet tried (11)</summary>
 
 - **G53** (1.0.0) No phone test of a real ringing call on the A71 (no SIM), hotspot sharing or navigation to the Waze test location. The dial pad was inspected without placing a call.
 - **G54** (1.0.0) The earbud microphone still needs a real test. It can lower music quality. Headsets, cars and speakers need reply checks (1.3.2), including locking and disconnecting (1.6.0).
@@ -92,7 +107,11 @@ For Kestrel 1.7.0, including the 1.7.1 preview where noted. Each number stays wi
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
 - **G63** (1.7.0) Checking GitHub worked, but installing a newer release through Kestrel hasn't been tried. Neither have mobile data, Android 13, voice updates or Samsung's installer on a phone.
 
-## Decided limits
+</details>
+
+<a name="decided-limits"></a>
+<details>
+<summary>Decided limits (9)</summary>
 
 - **G64** (1.0.0) Test mode can't verify Telegram's share picker, Gmail to yourself, WhatsApp or Viber self-chats. Only Telegram's open Saved Messages chat qualifies. WhatsApp tasks haven't been tried.
 - **G65** (1.0.0) Instant commands act directly. The agent leaves calls, payments, passwords and Android permissions to you for safety. It can't wake a locked phone by voice or enter your PIN.
@@ -103,4 +122,7 @@ For Kestrel 1.7.0, including the 1.7.1 preview where noted. Each number stays wi
 - **G70** (1.5.0) File tools skip hidden and private areas, protected apps' media, Kestrel's folder and memory cards. Deletion always asks, has no trash and works only on files or empty folders.
 - **G71** (1.5.0) Android requires your own tap to install or update. Kestrel is a private app, not registered for wider distribution under Android's new verification rules.
 - **G72** (1.1.0) Some [evaluation](evaluation.md) checks stay off: Do Not Disturb may change during a run, and A71 brightness makes paired settings hard to compare. The A71 now checks Samsung features only, not misleading instructions, files or learning.
-- **G73** (1.2.0) Android blocks screenshots of conversations and Customizations for privacy. The 1.7.1 preview adds a switch. Turning it on also allows recording and casting.
+
+</details>
+
+Closed: G11, G73 (1.7.1)
