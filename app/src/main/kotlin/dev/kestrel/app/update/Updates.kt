@@ -308,9 +308,9 @@ internal class Updates(
         if (busy) return
         job = scope.launch {
             val end = try {
-                update(mobileData, spoken) ?: return@launch
+                update(mobileData, spoken) ?: work.value
             } catch (e: CancellationException) {
-                work.value = UpdateWork.Stopped(UpdateProblem.Cancelled)
+                finish(UpdateWork.Stopped(UpdateProblem.Cancelled))
                 throw e
             } catch (e: DownloadException) {
                 UpdateWork.Stopped(UpdateProblem.Download(e.failure))
@@ -318,9 +318,15 @@ internal class Updates(
                 report("Kestrel's update", e)
                 UpdateWork.Stopped(UpdateProblem.Download(DownloadFailure.Unexpected))
             }
-            work.value = end
             if (end is UpdateWork.Stopped && !phone.pageInFront()) notices.stopped(end.problem)
+            finish(end)
         }
+    }
+
+    // The page shows the end only when the next start counts: a tap in between would do nothing.
+    private fun finish(end: UpdateWork): Unit = synchronized(this) {
+        job = null
+        work.value = end
     }
 
     /** Stops the download; what came stays for the next one. */

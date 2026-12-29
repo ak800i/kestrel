@@ -55,6 +55,9 @@ class UpdatesTest {
         var network = NetworkKind.UNMETERED
         var allowed = true
         var front = true
+
+        /** Runs whenever Kestrel asks whether its page is in front. */
+        var onFront: () -> Unit = {}
         val opened = mutableListOf<File>()
         var pages = 0
 
@@ -64,7 +67,10 @@ class UpdatesTest {
 
         override fun mayOpenInstaller(): Boolean = allowed
 
-        override fun pageInFront(): Boolean = front
+        override fun pageInFront(): Boolean {
+            onFront()
+            return front
+        }
 
         override fun openInstaller(apk: File): Boolean = opened.add(apk)
 
@@ -395,6 +401,8 @@ class UpdatesTest {
     @Test
     fun aNetworkThatCountsItsDataNeedsTheOwnersYes() = runBlocking {
         phone.network = NetworkKind.METERED
+        // A slow end of the update: his yes counts from the moment in which the page asks, as a tap at once shows.
+        phone.onFront = { Thread.sleep(300) }
         val updates = updates().apply { checkNow() }
 
         assertEquals(DownloadFailure.MeteredNetwork(), failed(updates.ended()))
