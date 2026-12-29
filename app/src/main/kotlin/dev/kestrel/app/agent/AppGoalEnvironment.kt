@@ -36,12 +36,15 @@ import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.EmergencyGuard
 import dev.kestrel.safety.EmergencyNumbers
 import dev.kestrel.screen.ScreenSession
+import dev.kestrel.screen.act.Touch
 import dev.kestrel.screen.act.TouchOrigin
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
@@ -77,6 +80,7 @@ internal class AppGoalEnvironment(
     private val roundFiles: RoundFiles,
     private val knownNames: suspend () -> Set<String>,
     private val debuggable: Boolean,
+    private val scope: CoroutineScope,
     private val report: (String, Throwable) -> Unit,
     private val newId: (Int) -> String = ::taskId,
 ) : GoalEnvironment {
@@ -170,12 +174,13 @@ internal class AppGoalEnvironment(
         if (!startWatcherOrStop(screen::startTouchWatcher, screen::stopTouchWatcher)) {
             return RoundCustomizations.Preparation.Refused(RoundSetup.Refused(AgentTexts.NO_WATCHER, EndReason.NO_SCREEN))
         }
-        val touches = screen.touches.onEach { round?.classified(it) }.filter { it.owner }
-            .onEach { touch ->
-                round?.touched(signal = touch.origin == TouchOrigin.SIGNAL)
-                if (touch.origin != TouchOrigin.FINGER) log.write(TaskLog.Kind.ACTION, "owner's touch without a finger: ${touch.origin}")
-            }
-            .map { }
+        val seen = screen.touches.onEach { touch ->
+            round?.classified(touch)
+            if (touch.owner) round?.touched(signal = touch.origin == TouchOrigin.SIGNAL)
+        }
+        val touches = ownersTouches(seen, scope) { touch ->
+            if (touch.origin != TouchOrigin.FINGER) log.write(TaskLog.Kind.ACTION, "owner's touch without a finger: ${touch.origin}")
+        }
         val release: suspend () -> Unit = { releaseRound(web, screen::stopTouchWatcher, data::forgetTask) }
         // Last, so that nothing can end the preparation before the release that closes it exists.
         web?.open()
@@ -284,4 +289,19 @@ internal suspend fun startWatcherOrStop(start: suspend () -> Boolean, stop: susp
 } catch (e: Throwable) {
     withContext(NonCancellable) { stop() }
     throw e
+}
+
+/**
+ * The owner's touches among [touches], each given on at once, because it pauses the goal. Only then [log] writes about it,
+ * in [scope]: a slow write never holds up the pause, and the end of the round, which the touch brings, never loses it.
+ */
+internal fun ownersTouches(touches: Flow<Touch>, scope: CoroutineScope, log: suspend (Touch) -> Unit): Flow<Unit> = flow {
+    touches.collect { touch ->
+        if (!touch.owner) return@collect
+        try {
+            emit(Unit)
+        } finally {
+            scope.launch { log(touch) }
+        }
+    }
 }

@@ -269,8 +269,8 @@
 #                                           reported during the task and the signals among them without a finger (branch
 #                                           B's, a cancelled gesture), then touchTimes= each touch that the watcher
 #                                           classified during the task, what made it (the owner's: o a finger, i input
-#                                           that something injected, such as adb, a another accessibility service's click,
-#                                           s a signal; Kestrel's: c its click, k its gesture) and times in ms: since
+#                                           that something injected, such as adb, a or g another accessibility service's
+#                                           click or gesture, s a signal; Kestrel's: c its click, k its gesture) and times in ms: since
 #                                           Kestrel's last node action returned / from the touch's event to the watcher
 #                                           [@ from its click's return]. The marker and the digits count in the spoken
 #                                           reply and in what the task said with say; with -Marker also markerSaid=1

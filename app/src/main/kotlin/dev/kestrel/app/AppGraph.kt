@@ -744,6 +744,7 @@ class AppGraph(context: Context) {
             roundFiles = roundFiles,
             knownNames = { contacts.contacts().orEmpty().flatMap { it.names }.toSet() },
             debuggable = debuggable,
+            scope = scope,
             report = reportFailure,
         )
     }

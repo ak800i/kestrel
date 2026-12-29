@@ -1,5 +1,6 @@
 package dev.kestrel.screen.act
 
+import android.os.Bundle
 import android.view.KeyCharacterMap
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -21,7 +22,10 @@ enum class TouchOrigin {
     /** An input device that a person touches. */
     FINGER,
 
-    /** Android's virtual input device: the gestures of an accessibility service, such as Kestrel's, and what adb injects. */
+    /** Android's virtual input device without a tool: a gesture of an accessibility service, such as Kestrel's. */
+    GESTURE,
+
+    /** Android's virtual input device with a tool: what adb or a program such as scrcpy injects, perhaps for a person. */
     INJECTED,
 
     /**
@@ -60,6 +64,7 @@ data class Touch(
 
         internal fun originOf(deviceId: Int, toolType: Int): TouchOrigin = when {
             deviceId == OwnActions.SIGNAL_DEVICE -> TouchOrigin.SIGNAL
+            deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD && toolType == MotionEvent.TOOL_TYPE_UNKNOWN -> TouchOrigin.GESTURE
             deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD -> TouchOrigin.INJECTED
             deviceId == NO_DEVICE && toolType == MotionEvent.TOOL_TYPE_UNKNOWN -> TouchOrigin.CLICK_NOTE
             else -> TouchOrigin.FINGER
@@ -77,7 +82,8 @@ data class Touch(
  * event's time says nothing about when the click was, and a busy main thread makes the note of Kestrel's click late. So
  * the note is matched by what it is and never by its time: each click of Kestrel's takes one note, whenever it comes
  * within [NOTE_MILLIS]. A note without a click of Kestrel's is a click that the owner made through another accessibility
- * service. A finger's touch is always the owner's and takes no note.
+ * service. A finger's touch is always the owner's and takes no note. So every action on a node goes through [perform],
+ * the one place that calls `performAction` (`NodeActionSourcesTest`).
  *
  * [busy] tells `OwnerSignal` that Kestrel is acting or settling. Any thread may call it.
  */
@@ -91,9 +97,10 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
     @Volatile
     internal var report: (Touch) -> Unit = {}
 
-    // A click of Kestrel's whose note has not come yet.
+    // A click of Kestrel's whose note has not come yet, until [until] once its call has returned.
     private class Click {
         var returnedAt: Long? = null
+        var until = Long.MAX_VALUE
     }
 
     private val lock = Any()
@@ -114,23 +121,34 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
         if (!on) lastNodeAction = null
     }
 
+    /** Performs [action] on [target] as Kestrel's own, and gives Android's answer. [kind] names it when the action's ID does not. */
+    fun perform(target: AccessibilityNodeInfo, action: Int, arguments: Bundle? = null, kind: Kind = kindOf(action)): Boolean =
+        node(kind) { target.performAction(action, arguments) }
+
     /**
      * Runs [perform], a node action of [kind], as Kestrel's own, and returns its answer. A click that the app refuses
-     * makes a note too; a call that throws reached no app and makes none.
+     * makes a note too, but one that Android could not give to an app may make none, so a refused click waits for its note
+     * only [REFUSED_NOTE_MILLIS]; a call that throws makes none.
      */
     internal fun node(kind: Kind, perform: () -> Boolean): Boolean {
         val click = synchronized(lock) {
             acting++
+            forgetLate(clock())
             if (watching && kind in NOTED) Click().also { clicks += it } else null
         }
         var returned = false
+        var accepted = false
         try {
-            return perform().also { returned = true }
+            accepted = perform()
+            returned = true
+            return accepted
         } finally {
             synchronized(lock) {
                 val now = clock()
                 if (click != null) {
-                    if (returned) click.returnedAt = now else clicks.remove(click)
+                    click.returnedAt = now
+                    click.until = now + if (accepted) NOTE_MILLIS else REFUSED_NOTE_MILLIS
+                    if (!returned) clicks.remove(click)
                 }
                 if (watching) lastNodeAction = now
                 stopped(now)
@@ -160,7 +178,7 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
         val at = minOf(eventTime, now)
         val origin = Touch.originOf(deviceId, toolType)
         val click = if (origin == TouchOrigin.CLICK_NOTE) clickOfNote(now) else null
-        val ownGesture = origin == TouchOrigin.INJECTED && gestureRunning
+        val ownGesture = origin == TouchOrigin.GESTURE && gestureRunning
         Touch(
             owner = click == null && !ownGesture,
             deviceId = deviceId,
@@ -173,11 +191,14 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
         )
     }
 
-    // The click of Kestrel's that a note at [now] belongs to, the oldest first, or null when it is another service's.
+    // The click of Kestrel's that a note at [now] belongs to, or null when it is another service's. The newest one, so that
+    // an older click whose note never came keeps its own end instead of passing its place on to each later click.
     private fun clickOfNote(now: Long): Click? {
-        clicks.removeAll { click -> click.returnedAt?.let { now - it > NOTE_MILLIS } == true }
-        return clicks.removeFirstOrNull()
+        forgetLate(now)
+        return clicks.removeLastOrNull()
     }
+
+    private fun forgetLate(now: Long) = clicks.removeAll { it.until < now }
 
     /**
      * One of Kestrel's gestures ended as cancelled: on Android 13 to 15 only a touch on the screen does that, so it counts
@@ -197,6 +218,9 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
          * calling the app hung.
          */
         const val NOTE_MILLIS = 10_000L
+
+        /** The same for a click that the app or Android refused, longer than a busy main thread was seen to hold a note. */
+        const val REFUSED_NOTE_MILLIS = 2_000L
 
         /** How long after an action of Kestrel's the screen's events are still its own, for `OwnerSignal`. */
         const val OWN_WINDOW_TAIL_MILLIS = 300L

@@ -34,10 +34,11 @@ class RoundEvidencesTest {
         round.classified(Touch(true, 0, 4098, 0, 0, sinceNodeActionMillis = 800, lagMillis = 2))
         round.classified(Touch(true, 5, 4098, 1, 0, sinceNodeActionMillis = 900, lagMillis = 1))
         round.classified(Touch(false, -1, 4098, 0, 0, sinceNodeActionMillis = 910, lagMillis = 4))
+        round.classified(Touch(true, -1, 4098, 0, 0, sinceNodeActionMillis = 950, lagMillis = 5))
         round.classified(Touch(true, -1, 4098, 1, 0, sinceNodeActionMillis = 990, lagMillis = 0))
         round.classified(OwnActions.signal())
 
-        val times = "c-/3@-,c20/0@20,a800/2,o900/1,k910/4,i990/0,s-/-"
+        val times = "c-/3@-,c20/0@20,a800/2,o900/1,k910/4,g950/5,i990/0,s-/-"
         assertEquals(RoundEvidences.Evidence(2, 1, TaskEvidence(listOf("Done."), markerInData = true), times), evidences.of(1))
         for (command in 2..RoundEvidences.MAX + 1) evidences.start(command, TaskWitness.NONE)
         assertNull(evidences.of(1))

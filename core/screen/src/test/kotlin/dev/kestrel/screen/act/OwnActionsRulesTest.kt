@@ -21,13 +21,17 @@ class OwnActionsRulesTest {
         own.classify(deviceId, inputSource = 4098, toolType = MotionEvent.TOOL_TYPE_FINGER, flags = 0, gestureRunning = gestureRunning, eventTime = at)
 
     @Test
-    fun theVirtualDevicesTouchIsKestrelsOnlyDuringItsGesture() {
+    fun theGesturesTouchIsKestrelsOnlyWhileItRunsAndAnInjectedToolNever() {
         val own = own()
-        fun injected(gestureRunning: Boolean) = own.classify(KeyCharacterMap.VIRTUAL_KEYBOARD, 4098, 1, 0, gestureRunning, eventTime = now)
+        fun virtual(toolType: Int, gestureRunning: Boolean) = own.classify(KeyCharacterMap.VIRTUAL_KEYBOARD, 4098, toolType, 0, gestureRunning, eventTime = now)
 
-        assertFalse(injected(gestureRunning = true).owner)
-        assertTrue(injected(gestureRunning = false).owner)
-        assertEquals(TouchOrigin.INJECTED, injected(gestureRunning = false).origin)
+        assertFalse(virtual(MotionEvent.TOOL_TYPE_UNKNOWN, gestureRunning = true).owner)
+        assertTrue(virtual(MotionEvent.TOOL_TYPE_UNKNOWN, gestureRunning = false).owner)
+        // The owner's click through scrcpy names its tool, as adb's input tap does; an accessibility gesture names none.
+        for (tool in listOf(MotionEvent.TOOL_TYPE_FINGER, MotionEvent.TOOL_TYPE_MOUSE)) {
+            assertTrue("tool $tool", virtual(tool, gestureRunning = true).owner)
+            assertEquals(TouchOrigin.INJECTED, virtual(tool, gestureRunning = true).origin)
+        }
         assertTrue("a finger during the gesture is the owner's", finger(own, gestureRunning = true).owner)
     }
 
@@ -109,6 +113,32 @@ class OwnActionsRulesTest {
         now += OwnActions.NOTE_MILLIS + 1
 
         assertTrue(note(own).owner)
+    }
+
+    @Test
+    fun aRefusedClickWaitsForItsNoteOnlyAShortTime() {
+        val own = own()
+        own.node(OwnActions.Kind.CLICK) { false }
+        now += OwnActions.REFUSED_NOTE_MILLIS
+        assertFalse(note(own).owner)
+
+        own.node(OwnActions.Kind.CLICK) { false }
+        now += OwnActions.REFUSED_NOTE_MILLIS + 1
+        assertTrue("Android made no note of a click that reached no app", note(own).owner)
+    }
+
+    @Test
+    fun laterClicksDoNotKeepAMissingNotesPlace() {
+        val own = own()
+        own.node(OwnActions.Kind.CLICK) { true }
+        for (later in 1..2) {
+            now += OwnActions.NOTE_MILLIS / 2
+            own.node(OwnActions.Kind.CLICK) { true }
+            assertFalse(note(own).owner)
+        }
+        now += 1
+
+        assertTrue("the first click's place ended with its own time", note(own).owner)
     }
 
     @Test

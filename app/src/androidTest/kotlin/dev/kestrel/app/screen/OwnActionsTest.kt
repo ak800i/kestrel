@@ -15,6 +15,7 @@ import dev.kestrel.app.commands.TextFieldTests.field
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.screen.act.ActionMethod
 import dev.kestrel.screen.act.ActionResult
+import dev.kestrel.screen.act.ClipboardKind
 import dev.kestrel.screen.act.OwnActions
 import dev.kestrel.screen.act.PressDispatch
 import dev.kestrel.screen.act.Touch
@@ -114,7 +115,8 @@ class OwnActionsTest {
         // otherwise than OwnActions expects: one note for each click, refused or not, and none for another action.
         for (case in listOf("click", "long-click", "refused-click")) assertEquals(of(case).line(sdk), listOf(TouchOrigin.CLICK_NOTE), origins(case))
         for (case in listOf("set-text", "ime-focus", "scroll")) assertEquals(of(case).line(sdk), emptyList<TouchOrigin>(), origins(case))
-        for (case in listOf("gesture", "input-tap")) assertEquals(of(case).line(sdk), listOf(TouchOrigin.INJECTED), origins(case))
+        assertEquals(of("gesture").line(sdk), listOf(TouchOrigin.GESTURE), origins("gesture"))
+        assertEquals(of("input-tap").line(sdk), listOf(TouchOrigin.INJECTED), origins("input-tap"))
         assertEquals(of("finger").line(sdk), listOf(TouchOrigin.FINGER), origins("finger"))
     }
 
@@ -201,6 +203,25 @@ class OwnActionsTest {
                 screen.awaitLine("Notes: \"ab\" 2-2")
                 assertEquals("The typing with the keyboard up was not one signal: ${owner.line(Build.VERSION.SDK_INT)}", 1, owner.signals())
             }
+        }
+    }
+
+    // A field that refuses the focus action gets a click instead, which is Kestrel's as any other.
+    @Test
+    fun theClickThatFocusesAFieldBeforeTypingAndPastingIsNotTheOwnersTouch() = runBlocking {
+        for ((case, edit) in listOf<Pair<String, suspend (String) -> ActionResult>>(
+            "typing" to { key -> screen.typeWhole(key, "Strict text") },
+            "selecting" to { key -> session.text.clipboard(key, held = "", ClipboardKind.COPY) },
+        )) {
+            screen.open("ViewsActivity", "Views fixture", "--ez refuse_focus true")
+            val field = screen.awaitElement(predicate = id("strict_field"))
+            assertTrue(session.startTouchWatcher())
+            screen.awaitInputWindow(WATCHER)
+
+            val touches = probe(case) { edit(field.key) }.touches.map { it.first }
+
+            assertEquals("$case did not click the field: $touches", listOf(TouchOrigin.CLICK_NOTE), touches.map { it.origin })
+            assertFalse("$case was taken for the owner's touch: $touches", touches.single().owner)
         }
     }
 

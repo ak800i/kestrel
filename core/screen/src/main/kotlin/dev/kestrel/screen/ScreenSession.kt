@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.kestrel.screen.act.GestureRunner
 import dev.kestrel.screen.act.OwnActions
@@ -437,6 +438,9 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
         set(value) {
             ownActions.source = value
         }
+
+    /** Performs [action] on [node] as Kestrel's own, for a caller that holds the node itself, and gives Android's answer. */
+    fun perform(node: AccessibilityNodeInfo, action: Int): Boolean = ownActions.perform(node, action)
 
     /** Every touch that the watcher classified, Kestrel's own and the owner's, for D19's probe and the activity log. */
     val touches: SharedFlow<Touch> get() = watcher.all

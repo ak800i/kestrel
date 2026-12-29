@@ -75,6 +75,7 @@ class ViewsActivity : Activity() {
         page.addView(
             RejectingEditText(this).apply {
                 id = R.id.strict_field
+                refusesFocus = intent.getBooleanExtra("refuse_focus", false)
                 hint = "Strict field"
             },
         )
@@ -167,8 +168,16 @@ class TouchOnlyView(context: Context) : View(context) {
     }
 }
 
-/** Refuses the set-text action, as some messaging apps do, so that Kestrel has to type through its input method. */
+/**
+ * Refuses the set-text action, as some messaging apps do, so that Kestrel has to type through its input method, and with
+ * [refusesFocus] the focus action too, so that Kestrel has to click the field.
+ */
 class RejectingEditText(context: Context) : EditText(context) {
-    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =
-        action != AccessibilityNodeInfo.ACTION_SET_TEXT && super.performAccessibilityAction(action, arguments)
+    var refusesFocus = false
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean = when (action) {
+        AccessibilityNodeInfo.ACTION_SET_TEXT -> false
+        AccessibilityNodeInfo.ACTION_FOCUS -> !refusesFocus && super.performAccessibilityAction(action, arguments)
+        else -> super.performAccessibilityAction(action, arguments)
+    }
 }
