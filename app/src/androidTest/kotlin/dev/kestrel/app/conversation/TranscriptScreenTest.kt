@@ -138,6 +138,9 @@ class TranscriptScreenTest {
         ScreenKeyboard.close(compose, screen)
         val question = hasText("Which time?") and hasAnyAncestor(hasTestTag(CARD_BELOW_TAG) or hasTestTag(TRANSCRIPT_TAG))
         compose.waitUntil(10_000) { compose.onAllNodes(question).fetchSemanticsNodes().size == 1 }
+        // The field kept its focus when he closed the keyboard, so his tap on it is what brings the keyboard back.
+        compose.onNodeWithTag(FIELD_TAG).performClick()
+        ScreenKeyboard.awaitShown(compose)
         compose.onNodeWithTag(FIELD_TAG).performTextInput("Half past seven")
         TypedTests.tapSend(compose)
 
