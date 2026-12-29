@@ -40,6 +40,7 @@ internal object TranscriptWords {
     const val MESSAGE = "The message as the model got it"
     const val FIRST_ONLY = "Only the first call of a reply runs; the request's time and cost are on call 1."
     const val DETAILS = "Details"
+    const val STEPS = "Steps"
     const val LOADING = "Loading…"
     const val UNREADABLE = "The details of this step can't be read."
     const val GONE = "This step is no longer kept."
@@ -147,6 +148,18 @@ internal object TranscriptWords {
      */
     fun worked(steps: Int, millis: Long?): String =
         if (steps == 0) DETAILS else steps(steps) + (millis?.let { ", ${wholeTime(it)}" } ?: " so far")
+
+    /**
+     * As [worked], for the last stretch of a task whose other steps stand above a question or a word: its own [steps], and
+     * the time of the whole task, "5 more steps, 2 min 4 s in all"; its "2 more steps so far" while the task is open.
+     */
+    fun more(steps: Int, millis: Long?): String = (if (steps == 1) "1 more step" else "$steps more steps") + (millis?.let { ", ${wholeTime(it)} in all" } ?: " so far")
+
+    /** As [worked], where the stretch's own steps cannot be counted or are none: [steps] are the whole task's. */
+    fun inAll(steps: Int, millis: Long?): String = millis?.let { "${steps(steps)} in all, ${wholeTime(it)}" } ?: worked(steps, null)
+
+    /** What Kestrel still did after it had answered, by its [work] in brief. */
+    fun afterAnswer(work: String): String = "After the answer: ${work.replaceFirstChar(Char::lowercase)}"
 
     /** What Kestrel did for a paused task: "So far: I opened Viber." */
     fun soFar(report: String): String = "So far: $report"

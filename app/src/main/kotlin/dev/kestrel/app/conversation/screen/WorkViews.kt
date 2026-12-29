@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -20,15 +22,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kestrel.app.R
@@ -64,20 +72,51 @@ internal fun WorkItem(item: TranscriptItem, actions: TranscriptActions, onLink: 
     }
 }
 
-/** What Kestrel did for a task, in brief and quietly below its result; a tap opens the steps right under it. */
+/**
+ * What Kestrel did there, in brief and quietly, on one line with how the task stands where the stretch has its state, a
+ * heading, which is said by its icon and its words, never by the colour alone; a tap opens the steps right under it.
+ */
 @Composable
 internal fun WorkRow(work: TranscriptItem.Work, onToggle: (String) -> Unit, modifier: Modifier) {
-    Row(
-        modifier.clickable(role = Role.Button) { onToggle(work.key) }.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = work.description },
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(work.text, Modifier.weight(1f, fill = false), style = ConversationLook.quiet, color = ConversationLook.muted)
-        Glyph(if (work.expanded) Glyphs.UP else Glyphs.DOWN, tint = ConversationLook.muted)
+    val opens = if (work.text == null) modifier else modifier.clickable(role = Role.Button) { onToggle(work.key) }
+    val described = opens.heightIn(min = 48.dp).semantics(mergeDescendants = true) {
+        contentDescription = work.description
+        if (work.state != null) heading()
+    }
+    Row(described, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        val color = work.state?.let { stateColor(it) } ?: ConversationLook.muted
+        when (work.state) {
+            null -> Unit
+            TaskState.WORKING -> CircularProgressIndicator(Modifier.padding(2.dp).size(16.dp), color, strokeWidth = 2.dp)
+            else -> Glyph(stateGlyph(work.state), tint = color)
+        }
+        val words = buildAnnotatedString {
+            work.state?.let { withStyle(SpanStyle(color, fontWeight = FontWeight.Medium)) { append(it.words) } }
+            work.text?.let { append(if (work.state == null) it else " · $it") }
+        }
+        Text(words, Modifier.weight(1f, fill = false), style = ConversationLook.quiet, color = ConversationLook.muted)
+        if (work.text != null) Glyph(if (work.expanded) Glyphs.UP else Glyphs.DOWN, tint = ConversationLook.muted)
     }
 }
 
-/** Closes a task's open steps from their end, so that the owner never scrolls back over them to do it. */
+@Composable
+private fun stateColor(state: TaskState): Color = when (state) {
+    TaskState.WORKING, TaskState.WAITING_FOR_YOU, TaskState.PAUSED, TaskState.DONE -> MaterialTheme.colorScheme.primary
+    TaskState.NOT_CHECKED -> MaterialTheme.colorScheme.tertiary
+    TaskState.COULD_NOT -> MaterialTheme.colorScheme.error
+    TaskState.STOPPED, TaskState.ANSWERED -> ConversationLook.muted
+}
+
+private fun stateGlyph(state: TaskState): ImageVector = when (state) {
+    TaskState.WORKING, TaskState.DONE -> Glyphs.CHECK
+    TaskState.WAITING_FOR_YOU, TaskState.ANSWERED -> Glyphs.BUBBLE
+    TaskState.PAUSED -> Glyphs.PAUSE
+    TaskState.NOT_CHECKED -> Glyphs.DOUBT
+    TaskState.COULD_NOT -> Glyphs.CROSS
+    TaskState.STOPPED -> Glyphs.STOP
+}
+
+/** Closes a stretch's open steps from their end, so that the owner never scrolls back over them to do it. */
 @Composable
 internal fun WorkEndRow(modifier: Modifier, onClose: () -> Unit) = Box(modifier) {
     TextButton(onClick = onClose) {

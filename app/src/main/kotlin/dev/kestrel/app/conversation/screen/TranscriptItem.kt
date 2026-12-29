@@ -69,17 +69,15 @@ internal sealed interface TranscriptItem {
         override fun toString(): String = "KestrelQuestion(key=$key, text=${text.length} chars)"
     }
 
-    /** How a task stands, right above its result (spec 22.2.1). */
-    data class Task(override val key: String, val state: TaskState) : TranscriptItem
-
     /**
-     * What Kestrel did for a task in brief ([text], such as "14 steps, 2 min 4 s"), below its result, which opens into the
-     * steps right under it, so that the result stays where it is. [description] is TalkBack's and Voice Access's.
+     * One stretch of a task's work, where it happened (spec 22.2.1): in brief ([text], such as "14 steps, 2 min 4 s"), and it
+     * opens into its steps right under it. The task's last stretch before its answer also says how the task stands
+     * ([state]); without a [text] it says only that, and opens nothing. [description] is TalkBack's and Voice Access's.
      */
-    data class Work(override val key: String, val text: String, val expanded: Boolean, val description: String) : TranscriptItem
+    data class Work(override val key: String, val state: TaskState?, val text: String?, val expanded: Boolean, val description: String) : TranscriptItem
 
-    /** The end of the open steps of [work], whose tap closes them and goes back to the state and the result of [task]. */
-    data class WorkEnd(override val key: String, val work: String, val task: String) : TranscriptItem
+    /** The end of the open steps of [work], whose tap closes them. */
+    data class WorkEnd(override val key: String, val work: String) : TranscriptItem
 
     /** A task's final answer, drawn as Markdown (spec 22.2.5). [newest] for the conversation's last answer, which TalkBack reads out. */
     data class Answer(override val key: String, val words: MarkdownText, val newest: Boolean = false) : TranscriptItem {
