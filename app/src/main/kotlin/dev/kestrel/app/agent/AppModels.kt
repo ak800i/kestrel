@@ -6,11 +6,13 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.AppsPort
+import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.ProviderSearch
 import dev.kestrel.agent.transcript.RunChoice
+import dev.kestrel.app.clockForm
 import dev.kestrel.app.providers.ProviderGraph
 import dev.kestrel.providers.client.PlanLimits
 import dev.kestrel.providers.client.ProfileClient
@@ -207,9 +209,11 @@ internal class AndroidApps(private val context: Context) : AppsPort {
     }
 }
 
-/** Kestrel's working time, which a sleeping phone does not stop, and the local time of the task message. */
-internal object AndroidAgentClock : AgentClock {
+/** Kestrel's working time, which a sleeping phone does not stop, and the local time of the task message in the phone's form. */
+internal class AndroidAgentClock(private val context: Context) : AgentClock {
     override fun elapsedMillis(): Long = SystemClock.elapsedRealtime()
 
     override fun now(): ZonedDateTime = ZonedDateTime.now()
+
+    override val form: ClockForm get() = context.clockForm
 }

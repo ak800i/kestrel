@@ -5,6 +5,7 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.GuidanceReference
+import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
@@ -108,7 +109,7 @@ class TranscriptItemsTest {
         markdown: MarkdownTexts = MarkdownTexts(),
     ) = TranscriptSource(
         events, atStart, atEnd, events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }, records, firstEventCommand,
-        continuedAtWall, endedAtWall, expanded, details, failed, card, live, ZoneId.of("Europe/Belgrade"), screenshots, markdown,
+        continuedAtWall, endedAtWall, expanded, details, failed, card, live, ZoneId.of("Europe/Belgrade"), ClockForm.TWELVE, screenshots, markdown,
     )
 
     private fun items(source: TranscriptSource) = TranscriptItems.of(source).items
@@ -459,7 +460,7 @@ class TranscriptItemsTest {
         assertTrue(blocks.getValue("$row/decision").copy!!.contains("Send it to Mila?"))
         assertEquals(listOf("$row/observation/0", "$row/observation/1", "$row/observation/2"), page.items.filterIsInstance<TranscriptItem.Chunk>().map { it.key }.filter { "/observation/" in it })
         val timing = blocks.getValue("$row/timing").copy!!
-        assertTrue(timing.contains("Asked GPT-6 Luna (lightweight)"))
+        assertTrue(timing, Regex("""Asked GPT-6 Luna \(lightweight\) at \d{1,2}:\d{2}:\d{2} [AP]M""").containsMatchIn(timing))
         assertTrue(timing.contains(TranscriptWords.shrunk(listOf(0, 1, 2))))
         assertTrue(timing.contains(TranscriptWords.leftOut(2)))
         assertEquals("This request carried the first screen and steps 1–2 as their one-line summaries.", TranscriptWords.shrunk(listOf(0, 1, 2)))

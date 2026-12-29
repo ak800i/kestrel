@@ -99,9 +99,14 @@ interface TaskLog {
     enum class Kind { START, PROMPT, REPLY, SAFETY, ACTION, END, ERROR }
 }
 
-/** Kestrel's working time (design D7) and the local time of the task message (design D3). */
+/**
+ * Kestrel's working time (design D7), the local time of the task message (design D3), and the [form] in which the phone shows
+ * a time, which what Kestrel says follows.
+ */
 interface AgentClock {
     fun elapsedMillis(): Long
 
     fun now(): ZonedDateTime
+
+    val form: ClockForm get() = ClockForm.TWENTY_FOUR
 }

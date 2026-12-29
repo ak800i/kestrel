@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.R
+import dev.kestrel.app.clockForm
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.MarkdownView
 import dev.kestrel.app.customization.screen.CustomizationTexts
@@ -65,7 +67,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** The transcript's list, by which the device tests find and scroll it. */
@@ -170,11 +171,12 @@ private fun OpenTranscriptList(
 ): Boolean {
     val window by open.pager.window.collectAsState()
     val held by open.cache.held.collectAsState()
+    val form = LocalContext.current.clockForm
     var expanded by rememberSaveable(open.id.value, stateSaver = ExpandedKeys.Saver) { mutableStateOf(ExpandedKeys()) }
-    val built by produceState<TranscriptPage?>(null, window, held, expanded, records, continuedAtWall, endedAtWall, card, live, zone) {
+    val built by produceState<TranscriptPage?>(null, window, held, expanded, records, continuedAtWall, endedAtWall, card, live, zone, form) {
         val source = TranscriptSource(
             window.events, window.atStart, window.atEnd, window.runs, records, window.firstEventCommand, continuedAtWall, endedAtWall,
-            expanded.keys.toSet(), held.details, held.failed, card, live, zone, { run, call -> host.screenshot(run, call) != null }, open.markdown,
+            expanded.keys.toSet(), held.details, held.failed, card, live, zone, form, { run, call -> host.screenshot(run, call) != null }, open.markdown,
         )
         value = withContext(Dispatchers.Default) { TranscriptItems.of(source) }
     }
@@ -307,10 +309,9 @@ private fun edge(item: TranscriptItem?, key: String): Long? = (item as? Transcri
 // A value that a composition reads and its SideEffect sets after each composition, which no recomposition follows.
 private class HeldFlag(var value: Boolean)
 
-/** "18:04": a command's time and a conversation's end. */
-internal fun timeOf(wall: Long, zone: ZoneId): String = TIME.format(Instant.ofEpochMilli(wall).atZone(zone))
-
-private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+// "18:04" or "6:04 PM": a command's time and a conversation's end.
+@Composable
+private fun timeOf(wall: Long, zone: ZoneId): String = LocalContext.current.clockForm.time(Instant.ofEpochMilli(wall).atZone(zone))
 
 private const val TICK_MILLIS = 1_000L
 

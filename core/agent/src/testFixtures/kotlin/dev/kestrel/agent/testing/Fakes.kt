@@ -48,6 +48,7 @@ import dev.kestrel.agent.port.CalendarInfo
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
+import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
@@ -545,6 +546,8 @@ class FakeClock(var step: Long = 0) : AgentClock {
     override fun elapsedMillis(): Long = elapsed.also { elapsed += step }
 
     override fun now(): ZonedDateTime = time
+
+    override var form = ClockForm.TWENTY_FOUR
 
     override fun toString(): String = "FakeClock(elapsed=$elapsed)"
 }

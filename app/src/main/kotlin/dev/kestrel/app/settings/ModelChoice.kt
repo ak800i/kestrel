@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -38,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.kestrel.app.R
+import dev.kestrel.app.clockForm
 import dev.kestrel.app.conversation.screen.GuardWindow
+import dev.kestrel.app.dateAndTime
 import dev.kestrel.providers.catalog.InputKind
 import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.catalog.ModelStatus
@@ -46,8 +49,6 @@ import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.client.ModelRefresh
 import dev.kestrel.providers.cost.PriceChoice
 import dev.kestrel.providers.profiles.ModelRole
-import java.text.DateFormat
-import java.util.Date
 import java.util.Locale
 
 /** A row of the model picker: the model and the price that Kestrel counts for it ([ProviderData.price], spec 10.6). */
@@ -107,7 +108,7 @@ internal fun RefreshModels(control: RefreshControl) {
             if (running) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(24.dp))
         }
         val status = when (val state = control.state) {
-            RefreshState.Idle -> control.refreshedAt?.let { stringResource(R.string.providers_models_read, time(it)) }
+            RefreshState.Idle -> control.refreshedAt?.let { stringResource(R.string.providers_models_read, LocalContext.current.clockForm.dateAndTime(it)) }
                 ?: stringResource(R.string.providers_models_never_read)
             RefreshState.Running -> null
             is RefreshState.Done -> doneText(state.refresh, control.chosen)
@@ -133,8 +134,6 @@ private fun doneText(refresh: ModelRefresh, chosen: (ModelRole) -> String): Stri
 
 /** A refresh names up to this many new models; above it, it counts them. */
 private const val NAMED_NEW_MODELS = 3
-
-private fun time(millis: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
 
 @Composable
 internal fun roleTitle(role: ModelRole): String =
