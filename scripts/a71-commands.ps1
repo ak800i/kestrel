@@ -1166,15 +1166,18 @@ function Invoke-SwipeStep {
     Invoke-Home
 }
 
-# Whether Android saved the brightness that a command set: the setting differs from $Before, and the screen has no temporary
-# brightness, which One UI never saves. $Close closes the panel or the page first.
-function Test-BrightnessSaved([string]$Before, [scriptblock]$Close) {
+# Whether Kestrel's command in $State ended as done and Android saved the $Percent that it set: the setting differs from
+# $Before, and the screen has no temporary brightness, which One UI never saves. On the A71, whose slider is linear, the
+# setting must also be that percent of 255, within 10, so that a change of the room's light never counts as the command's.
+# $Close closes the page first.
+function Test-BrightnessSaved($State, [string]$Before, [int]$Percent, [scriptblock]$Close) {
     & $Close
     Start-Sleep -Seconds 1
     $now = Read-DeviceValue 'settings get system screen_brightness'
     $temporary = Get-TemporaryBrightness @(Invoke-Checked 'dumpsys display')
     $adjustment = Read-DeviceValue 'settings get system screen_auto_brightness_adj'
-    New-Verdict ($now -ne $Before -and $null -eq $temporary) "setting $Before to $now, temporary $(if ($null -eq $temporary) { 'none' } else { $temporary }), automatic adjustment $adjustment"
+    $near = $isEmulator -or [math]::Abs([int]$now - $Percent * 2.55) -le 10
+    New-Verdict ($State['outcome'] -eq 'done' -and $now -ne $Before -and $near -and $null -eq $temporary) "setting $Before to $now, temporary $(if ($null -eq $temporary) { 'none' } else { $temporary }), automatic adjustment $adjustment"
 }
 
 function Invoke-BrightnessStep {
@@ -1202,12 +1205,14 @@ function Invoke-BrightnessStep {
         $mode = "automatic brightness $(if ($automatic) { 'on' } else { 'off' })"
         foreach ($percent in 30, 70, 100, 50) {
             Test-Command brightness "set the brightness to $percent percent" '' -Name "Quick Settings, $mode, $percent percent" -Before $read -Verify {
-                Test-BrightnessSaved $args[1] {}
+                Test-BrightnessSaved $args[0] $args[1] $percent {}
             }
         }
-        foreach ($say in 'Brightness max', 'set Brightness to 40 percent') {
+        foreach ($page in @{ Say = 'Brightness max'; Percent = 100 }, @{ Say = 'set Brightness to 40 percent'; Percent = 40 }) {
             Open-Settings 'android.settings.DISPLAY_SETTINGS'
-            Test-Command brightness $say '' -Name "the display settings, $mode, $say" -Before $read -Verify { Test-BrightnessSaved $args[1] { Invoke-Home } }
+            Test-Command brightness $page.Say '' -Name "the display settings, $mode, $($page.Say)" -Before $read -Verify {
+                Test-BrightnessSaved $args[0] $args[1] $page.Percent { Invoke-Home }
+            }
         }
     }
     Complete-Restore $light
