@@ -235,6 +235,7 @@ class UpdatesTest {
     @Test
     fun aBuildThatNoReleaseUpdatesAsksAndOffersNothing() = runTest {
         phone.updatable = false
+        val previous = File(temporary.newFolder("updates"), "kestrel-1.6.1-arm64-v8a.apk").apply { writeBytes(apk) }
         store.change { it.copy(release = release("1.7.0"), ran = "1.5.0") }
         val updates = updates(backgroundScope, inTest = this)
 
@@ -247,6 +248,7 @@ class UpdatesTest {
         updates.start()
         runCurrent()
 
+        assertTrue("An ineligible build started replacing a previous download", previous.exists())
         assertEquals(UpdatesView(), updates.now())
         assertTrue(asked.isEmpty())
         assertEquals(0, server.requestCount)

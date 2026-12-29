@@ -177,7 +177,7 @@ internal class Updates(
         }
     }
 
-    private fun offer(kestrel: InstalledKestrel, setting: UpdateSetting): Release? = setting.release?.takeIf { kestrel.compare(it) > 0 }
+    private fun offer(kestrel: InstalledKestrel, setting: UpdateSetting): Release? = setting.release?.takeIf { kestrel.updatable && kestrel.compare(it) > 0 }
 
     private suspend fun installed(): InstalledKestrel = withContext(io) { phone.installed }
 
