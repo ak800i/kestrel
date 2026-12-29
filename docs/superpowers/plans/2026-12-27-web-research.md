@@ -39,7 +39,7 @@ The owner has no steps of his own to take.
 
 - The page "Network access" is in the settings' home list. Its texts:
   - **Restricted**: "Kestrel reaches only your AI provider and the hosts of its own downloads."
-  - **Full**: "Kestrel may also read web pages for a task. Each site sees your phone's internet address and the address that Kestrel asks for." When the default profile has a search, it goes on: "Searches go through GitHub Copilot and use a few of its credits."
+  - **Full**: "Kestrel may also read web pages for a task. Each site sees your phone's internet address and the address that Kestrel asks for." When the default profile has a search, it goes on: "Searches go through GitHub Copilot and use a small amount of its credits."
 - `AgentSettings.network` holds the choice, and `Capabilities` gains `web`. It is true only when the choice is Full **and** "Use data tools" is on, because with data tools off Kestrel works only through the screen.
 - A change counts from the next round, as for the Advanced page's switches.
 - **With web access off,** the two tools are not in the request, which saves tokens. One line of the prompt says: "Web access is off: web_search and web_fetch are not available. Open a page on the screen with open_url. When only web access would do, tell the owner that he can turn it on in Kestrel's settings under Network access." A call anyway gets: "Web access is off; the owner can turn it on in Kestrel's settings under Network access. Use open_url to open the page on the screen." This has its own rule, `TOOL_OFF`, so that the evaluation can tell it from an invented tool.

@@ -10,6 +10,15 @@ BeforeAll {
 }
 
 Describe 'The upgrade test' {
+    It 'reads only the checked choice on the Network access page after the update' {
+        $row = '<node class="android.view.View" checked="{0}"><node text="{1}"/><node class="android.widget.RadioButton" checked="false"/></node>'
+        $page = '<hierarchy>' + ($row -f '{0}', 'Restricted') + ($row -f '{1}', 'Full') + '</hierarchy>'
+        Get-UpgradeNetworkAccess ($page -f 'true', 'false') | Should -BeExactly 'Restricted'
+        Get-UpgradeNetworkAccess ($page -f 'false', 'true') | Should -BeExactly 'Full'
+        Get-UpgradeNetworkAccess ($page -f 'true', 'true') | Should -BeExactly 'unknown'
+        Get-UpgradeNetworkAccess '<hierarchy><node text="Restricted"/></hierarchy>' | Should -BeExactly 'unknown'
+    }
+
     It 'accepts only its own disposable AVD' {
         Test-UpgradeTestAvdAnswer @('kestrel-release-test', 'OK') | Should -BeTrue
         Test-UpgradeTestAvdAnswer @('kestrel-api37', 'OK') | Should -BeFalse
@@ -330,6 +339,8 @@ Describe 'The memory of the update from 1.1.x' {
         @($routine.Arguments.slots).Count | Should -Be 0
         @($routine.Arguments.phrasings).Count | Should -BeGreaterOrEqual 3
         foreach ($phrasing in $routine.Arguments.phrasings) { $phrasing | Should -Match 'kestrel fixtures' }
+        $sent = ConvertTo-Json -InputObject $routine.Arguments -Depth 2 | ConvertFrom-Json
+        foreach ($phrase in $sent.phrasings) { $phrase | Should -BeOfType ([string]) }
         (Get-UpgradeModelReply (New-ChatRequest @('A title') @()) (New-UpgradeModelCourse)).Kind | Should -BeExactly 'other'
     }
 
@@ -418,7 +429,7 @@ Describe 'The memory of the update from 1.1.x' {
         @(Split-UpgradeInputText '').Count | Should -Be 0
     }
 
-    It 'makes the memory of 1.1.x for 1.2.0 and later, the customizations of 1.2.x and 1.3.x for a later release, and nothing else' {
+    It 'makes memory or customizations only for a supported upgrade' {
         Get-UpgradeScenario -From '1.1.0' -To '1.2.0' | Should -BeExactly 'memory'
         Get-UpgradeScenario -From '1.1.3' -To '1.3.0' | Should -BeExactly 'memory'
         Get-UpgradeScenario -From '1.2.0' -To '1.2.1' | Should -BeExactly 'customizations'
@@ -429,7 +440,8 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScenario -From '1.2.0' -To '1.2.0' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.3.1' -To '1.3.2' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.3.2' -To '1.3.1' | Should -BeNullOrEmpty
-        Get-UpgradeScenario -From '1.4.0' -To '1.5.0' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.4.0' -To '1.4.1' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.5.0' -To '1.5.1' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeNullOrEmpty
     }
 
