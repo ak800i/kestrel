@@ -19,6 +19,8 @@ import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The settings app's data in the tests, which each test changes; what the pages write is read back from it. */
 internal class FakeSettingsData : SettingsData {
@@ -46,7 +48,10 @@ internal class FakeSettingsData : SettingsData {
         if (!agentFreeLate) agentFree.value = storedAgentFree
     }
 
-    override suspend fun launcherApps(): List<LauncherApp> = apps
+    /** Holds the reading of the launcher apps while a test keeps it locked. */
+    val appsRead = Mutex()
+
+    override suspend fun launcherApps(): List<LauncherApp> = appsRead.withLock { apps }
 
     override suspend fun setAgentFreeReviewed() {
         agentFreeReviewed.value = true
