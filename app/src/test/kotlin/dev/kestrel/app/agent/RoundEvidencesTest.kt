@@ -29,12 +29,15 @@ class RoundEvidencesTest {
         val round = evidences.start(1, witness)
         round.touched(signal = false)
         round.touched(signal = true)
-        round.classified(Touch(false, 0, 4098, 1, 0, sinceNodeActionMillis = null, credited = true, lagMillis = 3, afterReturnMillis = null))
-        round.classified(Touch(false, 0, 4098, 1, 0, sinceNodeActionMillis = 20, credited = true, lagMillis = 0, afterReturnMillis = 20))
-        round.classified(Touch(true, 0, 4098, 1, 0, sinceNodeActionMillis = 900, credited = false, lagMillis = 1))
+        round.classified(Touch(false, 0, 4098, 0, 0, sinceNodeActionMillis = null, lagMillis = 3, afterReturnMillis = null))
+        round.classified(Touch(false, 0, 4098, 0, 0, sinceNodeActionMillis = 20, lagMillis = 0, afterReturnMillis = 20))
+        round.classified(Touch(true, 0, 4098, 0, 0, sinceNodeActionMillis = 800, lagMillis = 2))
+        round.classified(Touch(true, 5, 4098, 1, 0, sinceNodeActionMillis = 900, lagMillis = 1))
+        round.classified(Touch(false, -1, 4098, 0, 0, sinceNodeActionMillis = 910, lagMillis = 4))
+        round.classified(Touch(true, -1, 4098, 1, 0, sinceNodeActionMillis = 990, lagMillis = 0))
         round.classified(OwnActions.signal())
 
-        val times = "c-/3@-,c20/0@20,o900/1,s-/-"
+        val times = "c-/3@-,c20/0@20,a800/2,o900/1,k910/4,i990/0,s-/-"
         assertEquals(RoundEvidences.Evidence(2, 1, TaskEvidence(listOf("Done."), markerInData = true), times), evidences.of(1))
         for (command in 2..RoundEvidences.MAX + 1) evidences.start(command, TaskWitness.NONE)
         assertNull(evidences.of(1))

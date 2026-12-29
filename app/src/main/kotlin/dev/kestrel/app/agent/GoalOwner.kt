@@ -13,10 +13,9 @@ import dev.kestrel.safety.HandOver
 
 /**
  * The owner as one round of a goal talks to him (design D19 of sub-project 5; design 5.5 of sub-project 7): the
- * conversation's [owner], with the goal's touch watcher around it. Every question clears the watcher's credits first, so
- * that the owner's answer by touch is never taken for Kestrel's own action; a hand-over, a permission request and a pause
- * start the watcher again when they end, because an instant command in between stops it (D19). Every `say` text also goes
- * to the round's [witness], which the debug hooks read (plan 6B-basefix).
+ * conversation's [owner], with the goal's touch watcher around it: a hand-over, a permission request and a pause start the
+ * watcher again when they end, because an instant command in between stops it (D19). Every `say` text also goes to the
+ * round's [witness], which the debug hooks read (plan 6B-basefix).
  */
 internal class GoalOwner(
     private val owner: OwnerPort,
@@ -28,15 +27,10 @@ internal class GoalOwner(
         owner.say(text)
     }
 
-    override suspend fun ask(question: String, kind: AnswerKind, choices: List<String>, highest: Int): Answer {
-        watcher.forgetOwnActions()
-        return owner.ask(question, kind, choices, highest)
-    }
+    override suspend fun ask(question: String, kind: AnswerKind, choices: List<String>, highest: Int): Answer =
+        owner.ask(question, kind, choices, highest)
 
-    override suspend fun confirm(confirmation: Confirmation): ConfirmEnd {
-        watcher.forgetOwnActions()
-        return owner.confirm(confirmation)
-    }
+    override suspend fun confirm(confirmation: Confirmation): ConfirmEnd = owner.confirm(confirmation)
 
     override suspend fun handOver(handOver: HandOver): HandOverEnd = owner.handOver(handOver).also { watcher.watch() }
 

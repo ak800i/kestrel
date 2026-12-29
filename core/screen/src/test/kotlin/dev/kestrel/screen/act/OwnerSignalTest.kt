@@ -77,7 +77,7 @@ class OwnerSignalTest {
     fun theOwnersTouchDuringOrRightAfterKestrelsIntentStillCounts() {
         var now = 1_000L
         val own = branchB { now }
-        // During the intent's settle wait, the watcher's touch is the owner's: an intent creates no credit.
+        // During the intent's settle wait, the watcher's touch is the owner's: an intent makes no note.
         own.begin()
         assertTrue(own.classify(deviceId = 3, inputSource = 4098, toolType = 1, flags = 0, gestureRunning = false, eventTime = now).owner)
         now += 200
@@ -109,7 +109,7 @@ class OwnerSignalTest {
     }
 
     private fun branchB(clock: () -> Long) = OwnActions(clock, sdk = 33).also {
-        it.source = TouchSource(TouchRule.CREDITS, TouchBranch.B)
+        it.source = TouchSource(TouchBranch.B)
         it.watching(true)
     }
 }

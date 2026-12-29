@@ -18,7 +18,7 @@ BeforeAll {
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../a71-agent.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Get-SessionSteps', 'Get-AgentConfig', 'Read-AgentRecord', 'Set-AgentRecord', 'Get-VersionName',
-        'Test-PackageListed', 'Test-NetworkValidated', 'Test-HotspotOn', 'Get-TouchRuleFromProbe', 'Get-OcrMeasures', 'Get-BoundsCentre',
+        'Test-PackageListed', 'Test-NetworkValidated', 'Test-HotspotOn', 'Get-OcrMeasures', 'Get-BoundsCentre',
         'ConvertFrom-TaskLine', 'Get-CreditTotal', 'Select-TestName', 'Get-CacheShares', 'Get-CacheFields', 'Format-Number', 'Get-RunSummary',
         'Get-SittingRuns')
     # The step helpers of the fix round before the sittings, and the helpers that they call, which the tests mock.
@@ -131,17 +131,9 @@ Describe 'The helpers of the sittings of sub-project 5' {
         Test-HotspotOn @('Tether state:', '    wlan1 - AvailableState - lastError = 0') | Should -BeFalse
     }
 
-    It 'chooses the touch rule from the probe''s lines, and reads the OCR measures' {
-        $quiet = @('I KestrelProbe: case=click sdk=33 touches=0 device=none source=none tool=none flags=none delayMs=none', 'I KestrelProbe: case=gesture sdk=33 touches=1 device=-1 source=4098 tool=1 flags=0x0 delayMs=12')
-        $echo = @('I KestrelProbe: case=click sdk=37 touches=1 device=0 source=4098 tool=1 flags=0x800 delayMs=40')
+    It 'reads the OCR measures and the bounds'' centre' {
         $ocr = @('I KestrelOcr: ocr image=full limit=960 threads=2 loadMs=410 detectMs=520 recogniseMs=830 lines=12 pssKb=198000', 'I KestrelOcr: something else')
 
-        Get-TouchRuleFromProbe $quiet $true | Should -Be 'NONE'
-        Get-TouchRuleFromProbe $echo $true | Should -Be 'CREDITS'
-        Get-TouchRuleFromProbe @('nothing') $true | Should -BeNullOrEmpty
-        # A probe that failed checked no echo's kind or delay, so its lines choose no rule.
-        Get-TouchRuleFromProbe $echo $false | Should -BeNullOrEmpty
-        Get-TouchRuleFromProbe $quiet $false | Should -BeNullOrEmpty
         @(Get-OcrMeasures $ocr) | Should -Be @('image=full limit=960 threads=2 loadMs=410 detectMs=520 recogniseMs=830 lines=12 pssKb=198000')
         Get-BoundsCentre '100,200,300,400' | Should -BeExactly '200 300'
         Get-BoundsCentre 'none' | Should -BeNullOrEmpty
@@ -1210,13 +1202,13 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         [bool]($tree.Extent.Text -match 'Invoke-DeviceHook .* agent-settings') | Should -BeFalse
     }
 
-    It 'restores the real phone touch branch and rule after the probe' {
+    It 'restores the real phone touch branch after the sitting' {
         $script:touchSourceSaved = $false
-        Mock Invoke-DeviceHook { 'rule=CREDITS branch=B' }
+        Mock Invoke-DeviceHook { 'branch=B sdk=33' }
         Register-TouchSourceRestore $A71
         $registered | Should -HaveCount 1
         & $registered[0].Action $registered[0].Data
-        Should -Invoke Invoke-DeviceHook -Exactly -Times 1 -ParameterFilter { $Device -eq $A71 -and $With.Rule -eq 'CREDITS' -and $With.Branch -eq 'B' }
+        Should -Invoke Invoke-DeviceHook -Exactly -Times 1 -ParameterFilter { $Device -eq $A71 -and $With.Count -eq 1 -and $With.Branch -eq 'B' }
     }
 
     It 'rejects changed <_> hashes after a sitting' -ForEach 'store','memory','usage' {
@@ -1565,7 +1557,7 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         $recordFile = Join-Path $TestDrive 'finger-record.json'
         Mock Register-TouchSourceRestore { }
         Mock Open-AgentEvaluation { 'abcdef0123456789' }
-        Mock Invoke-DeviceHook { 'rule=CREDITS branch=A' } -ParameterFilter { $Command -eq 'agent-touch-source' }
+        Mock Invoke-DeviceHook { 'branch=A sdk=33' } -ParameterFilter { $Command -eq 'agent-touch-source' }
         Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
         Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
         Mock Invoke-Device { 'Physical size: 1080x2400' }
@@ -1595,7 +1587,7 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Invoke-DeviceHook { 'clockPolicy=installed active=none' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'clock-policy' }
         Mock Register-TouchSourceRestore { }
         Mock Open-AgentEvaluation { 'abcdef0123456789' }
-        Mock Invoke-DeviceHook { 'rule=CREDITS branch=A' } -ParameterFilter { $Command -eq 'agent-touch-source' }
+        Mock Invoke-DeviceHook { 'branch=A sdk=33' } -ParameterFilter { $Command -eq 'agent-touch-source' }
         Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
         Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
         Mock Request-OwnerItem { 'go' }

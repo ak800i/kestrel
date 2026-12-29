@@ -265,10 +265,11 @@ object SettingKeys {
     val AGENT_FREE_REVIEWED = SettingKey("agent-free-reviewed", Boolean.serializer(), false)
 
     /**
-     * The touch watcher's rule and branch on this device (design D19 of sub-project 5), which the debug hook
-     * agent-touch-source stores from the probe's and the owner's sitting's results; each new screen session takes it.
+     * The touch watcher's branch on this device (design D19 of sub-project 5), which the debug hook agent-touch-source
+     * stores from the owner's sitting's result; each new screen session takes it. Its stored name is from when it also held
+     * a rule per device.
      */
-    val TOUCH_RULE = SettingKey("touch-rule", TouchSource.serializer(), TouchSource.defaultFor(Build.VERSION.SDK_INT))
+    val TOUCH_SOURCE = SettingKey("touch-rule", TouchSource.serializer(), TouchSource())
 
     /**
      * Whether a live sitting is open (design D28 of sub-project 5): a debug build's task with the hook's extra `live` runs
@@ -1394,9 +1395,8 @@ class AppGraph(context: Context) {
     }
 
     internal fun attachScreen(session: ScreenSession) {
-        // Design D19 of sub-project 5: the stored touch rule of this device; until it is read, the session's default for
-        // its API level counts.
-        scope.launch { session.touchSource = settings.get(SettingKeys.TOUCH_RULE) }
+        // Design D19 of sub-project 5: the stored branch of this device; until it is read, the session's default counts.
+        scope.launch { session.touchSource = settings.get(SettingKeys.TOUCH_SOURCE) }
         screens.value = session
     }
 

@@ -36,7 +36,7 @@ import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.EmergencyGuard
 import dev.kestrel.safety.EmergencyNumbers
 import dev.kestrel.screen.ScreenSession
-import dev.kestrel.screen.act.OwnActions
+import dev.kestrel.screen.act.TouchOrigin
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
@@ -172,10 +172,8 @@ internal class AppGoalEnvironment(
         }
         val touches = screen.touches.onEach { round?.classified(it) }.filter { it.owner }
             .onEach { touch ->
-                round?.touched(signal = touch.deviceId == OwnActions.SIGNAL_DEVICE)
-                touch.sinceNodeActionMillis?.takeIf { it <= OwnActions.LATE_ECHO_MILLIS }?.let {
-                    log.write(TaskLog.Kind.ACTION, "possible late echo after $it ms")
-                }
+                round?.touched(signal = touch.origin == TouchOrigin.SIGNAL)
+                if (touch.origin != TouchOrigin.FINGER) log.write(TaskLog.Kind.ACTION, "owner's touch without a finger: ${touch.origin}")
             }
             .map { }
         val release: suspend () -> Unit = { releaseRound(web, screen::stopTouchWatcher, data::forgetTask) }

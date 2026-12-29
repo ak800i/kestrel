@@ -342,15 +342,12 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
      * also listens for the owner's voice, or that gives up after its wait, cancels this call, which removes the card.
      */
     suspend fun <S> ask(question: CardQuestion, stamp: () -> S): CardEnd<S> = withContext(Dispatchers.Main) {
-        // An action that Kestrel made before the question can never hide the owner's touch (design D19 of sub-project 5).
-        ownActions.clear()
         card.ask(question, stamp)
     }
 
     /**
      * Starts reporting the owner's touches in [ownerTouches], for example while a task runs, and returns whether the
-     * watcher's window is on the screen; a task does not run without it (design D19 of sub-project 5). Starting it
-     * forgets Kestrel's earlier actions.
+     * watcher's window is on the screen; a task does not run without it (design D19 of sub-project 5).
      */
     suspend fun startTouchWatcher(): Boolean = withContext(Dispatchers.Main) { watcher.start() }
 
@@ -431,9 +428,9 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     // sub-project 5B
 
     /**
-     * How the touch watcher tells an echo of Kestrel's own actions from the owner's finger on this device (design D19 of
-     * sub-project 5): the rule, and branch B, on which a click or a text change that Kestrel did not cause also counts as
-     * the owner's touch. Any thread may set it; the debug hook `agent-touch-source` stores it per device.
+     * How Kestrel finds the owner's touch on this device (design D19 of sub-project 5): on branch B, a click or a text
+     * change that Kestrel did not cause also counts as the owner's touch. Any thread may set it; the debug hook
+     * `agent-touch-source` stores it per device.
      */
     var touchSource: TouchSource
         get() = ownActions.source
@@ -443,9 +440,6 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
     /** Every touch that the watcher classified, Kestrel's own and the owner's, for D19's probe and the activity log. */
     val touches: SharedFlow<Touch> get() = watcher.all
-
-    /** Forgets Kestrel's earlier actions, so that none of them hides the owner's touch that answers a question (D19). */
-    fun forgetOwnActions() = ownActions.clear()
 
     /**
      * Whether the question card is on the screen (design D8 and D32 item 20 of sub-project 5): `AppScreenPort` waits

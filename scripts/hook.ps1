@@ -268,10 +268,11 @@
 #                                           ownerTouches= and signals= count the owner's touches that the touch watcher
 #                                           reported during the task and the signals among them without a finger (branch
 #                                           B's, a cancelled gesture), then touchTimes= each touch that the watcher
-#                                           classified during the task, its decision (o owner, c credit, k Kestrel's, s
-#                                           signal) and times in ms: since Kestrel's last node action returned / from
-#                                           the touch's event to the watcher [@ from its click's return]. The marker
-#                                           and the digits count in the spoken
+#                                           classified during the task, what made it (the owner's: o a finger, i input
+#                                           that something injected, such as adb, a another accessibility service's click,
+#                                           s a signal; Kestrel's: c its click, k its gesture) and times in ms: since
+#                                           Kestrel's last node action returned / from the touch's event to the watcher
+#                                           [@ from its click's return]. The marker and the digits count in the spoken
 #                                           reply and in what the task said with say; with -Marker also markerSaid=1
 #                                           when a say text held it, and markerInData=1 when a data tool's result held
 #                                           the marker that voice -Marker gave the task (none when it gave none); then
@@ -316,8 +317,8 @@
 #                                           whether a conversation is open (conversation=open|closed)
 #   agent-cache [-Field anthropicMarks|responsesExplicit|chatCopilotMarks -On true|false]
 #                                           the agent's cache fields, after storing the one given
-#   agent-touch-source [-Rule NONE|FIELD|CREDITS] [-Branch A|B]
-#                                           the touch watcher's rule and branch for this device, after storing them
+#   agent-touch-source [-Branch A|B]
+#                                           the touch watcher's branch for this device, after storing it
 #   agent-settings [-OwnerEmails 'a,b'] [-ViberSelfChatName name] [-WhatsappOwnName name] [-SelfChatAliases 'pkg=pkg']
 #                  [-Datamarking true|false|default]
 #                                           test mode's names and the debug aliases of the fixtures; answers counts and
@@ -618,7 +619,6 @@ param(
     [ValidateSet('reading', 'typing_request', 'ordinary_settings', 'typing_screen_text', 'accepting_terms', 'sending', 'calls', 'deleting', 'payments',
         'credentials', 'protected')][string]$Confirming,
     [ValidateSet('anthropicMarks', 'responsesExplicit', 'chatCopilotMarks')][string]$Field,
-    [ValidateSet('NONE', 'FIELD', 'CREDITS')][string]$Rule,
     [ValidateSet('A', 'B')][string]$Branch,
     [string]$OwnerEmails,
     [string]$ViberSelfChatName,
@@ -811,8 +811,7 @@ if ($Answer) { $extras += Format-HookExtra answer s $Answer }
 # ValidateSet accepts any letter case, and the hook compares the category's wire name in lower case.
 if ($Confirming) { $extras += Format-HookExtra confirming s ($Confirming.ToLowerInvariant()) }
 if ($Field) { $extras += Format-HookExtra field s $Field }
-# ValidateSet accepts any letter case, and the hook takes the rule and the branch in capitals.
-if ($Rule) { $extras += Format-HookExtra rule s ($Rule.ToUpperInvariant()) }
+# ValidateSet accepts any letter case, and the hook takes the branch in capitals.
 if ($Branch) { $extras += Format-HookExtra branch s ($Branch.ToUpperInvariant()) }
 # These four may be empty, which clears them, so they count whenever they are given.
 if ($PSBoundParameters.ContainsKey('OwnerEmails')) { $extras += Format-HookExtra ownerEmails s $OwnerEmails }
