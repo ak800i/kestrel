@@ -491,6 +491,17 @@ function Get-UpgradeTestMode([string]$Dump) {
     if ($Dump -cmatch 'text="(?:Test mode is|(?:Standard|Relaxed|Full-auto), test mode) (on|off)"') { $Matches[1] } else { 'unknown' }
 }
 
+function Test-UpgradeFilesOff([string]$Dump) {
+    $texts = @(Get-UiDumpNodes $Dump | ForEach-Object { $_.GetAttribute('text') })
+    $texts -ccontains 'Files on this phone' -and $texts -ccontains 'Off: Kestrel has no file tools.'
+}
+
+function Test-UpgradeNoPermissionPage([string]$Log) {
+    $starts = @($Log -split '\r?\n' | Where-Object { $_ -match '\bSTART u\d+ \{' })
+    [bool]($starts -match 'cmp=dev\.kestrel/(?:dev\.kestrel)?\.app\.MainActivity\b') -and
+        -not ($starts -match 'act=android\.settings\.|cmp=com\.android\.(?:settings|permissioncontroller)/|cmp=com\.google\.android\.permissioncontroller/')
+}
+
 function Get-UpgradeNetworkAccess([string]$Dump) {
     $checked = @(Get-UiDumpNodes $Dump | Where-Object {
         $_.GetAttribute('checked') -eq 'true' -and $_.SelectSingleNode('node[@class="android.widget.RadioButton"]')

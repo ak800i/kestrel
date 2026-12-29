@@ -743,6 +743,15 @@ try {
     if ($unsynced) { throw "$unsynced after the install." }
     $after = Read-TestData
     "after: $(Format-TestData $after)"
+    if ([version]$versions[1].VersionName -ge [version]'1.5.0') {
+        Open-Page 'FILES'
+        $files = Read-ScreenUntil { param($screen) Test-UpgradeFilesOff $screen }
+        if (-not (Test-UpgradeFilesOff $files)) { throw 'All files access did not show Off after the update.' }
+        'all files access after: Off'
+        $starts = Invoke-Device @('logcat', '-d', '-b', 'system', '-s', 'ActivityTaskManager:I')
+        if (-not (Test-UpgradeNoPermissionPage $starts)) { throw 'Android opened a permission page or its log did not show Kestrel starting.' }
+        'permission pages opened: 0'
+    }
     if ([version]$versions[0].VersionName -lt [version]'1.4.0' -and [version]$versions[1].VersionName -ge [version]'1.4.0') {
         Open-Page 'NETWORK_ACCESS'
         $page = Read-ScreenUntil { param($screen) (Get-UpgradeNetworkAccess $screen) -ne 'unknown' }

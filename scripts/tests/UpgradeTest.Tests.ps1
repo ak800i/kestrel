@@ -10,6 +10,23 @@ BeforeAll {
 }
 
 Describe 'The upgrade test' {
+    It 'requires the file access status itself to be off, not just the installer' {
+        $page = '<hierarchy><node text="Files on this phone"/><node text="Off: Kestrel has no file tools."/><node text="Off: While this is on, Kestrel can open the installer."/></hierarchy>'
+        Test-UpgradeFilesOff $page | Should -BeTrue
+        Test-UpgradeFilesOff ($page.Replace('Off: Kestrel has no file tools.', 'On: Kestrel can list files.')) | Should -BeFalse
+        Test-UpgradeFilesOff '' | Should -BeFalse
+    }
+
+    It 'requires evidence of the app start and detects even a permission page that closed again' {
+        $start = 'ActivityTaskManager: START u0 {flg=0x10000000 cmp=dev.kestrel/.app.MainActivity} from uid 2000'
+        Test-UpgradeNoPermissionPage $start | Should -BeTrue
+        Test-UpgradeNoPermissionPage '' | Should -BeFalse
+        foreach ($action in 'MANAGE_APP_ALL_FILES_ACCESS_PERMISSION', 'MANAGE_UNKNOWN_APP_SOURCES') {
+            $page = "ActivityTaskManager: START u0 {act=android.settings.$action dat=package:dev.kestrel cmp=com.android.settings/.Settings}"
+            Test-UpgradeNoPermissionPage "$start`n$page`n$start" | Should -BeFalse
+        }
+    }
+
     It 'reads only the checked choice on the Network access page after the update' {
         $row = '<node class="android.view.View" checked="{0}"><node text="{1}"/><node class="android.widget.RadioButton" checked="false"/></node>'
         $page = '<hierarchy>' + ($row -f '{0}', 'Restricted') + ($row -f '{1}', 'Full') + '</hierarchy>'

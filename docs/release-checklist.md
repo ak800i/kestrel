@@ -195,6 +195,8 @@ Passes when `git diff --exit-code` prints nothing and ends with 0: the writer ch
 
 ## 14. The pre-release, and the update from the previous release
 
+For 1.5.0 and later the test checks Kestrel's All files access page without touching either button. It must print `all files access after: Off` and `permission pages opened: 0`. Android's activity log must show Kestrel starting after the update and no settings or permission page, even one that closed again.
+
 When the update first adds web access (from before 1.4.0 to 1.4.0 or later), the test also opens Network access without changing it. It must print `network access after: Restricted`. The test reads the selected option, not just the labels of the two choices.
 
 The updates from 1.4.0 and 1.4.1 use the same customizations and pass criteria as 1.3.x. Versions through 1.4.0 saved no switch state. The test therefore asks to toggle the fixture's check box. It checks that the saved routine is still listed, opens the fixture and reports that it ran without asking the model. `RoutineSwitchTest` checks that the same old steps cannot replay a request to turn the switch on.
