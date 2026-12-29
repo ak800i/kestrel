@@ -39,9 +39,9 @@ internal interface OffVoice {
      * that fails is reported, and the words stay on the bar. Words that a [stop] came after are never spoken, and a [stop]
      * while they play ends them; so does the caller's cancellation, as when the owner answers the question that they ask.
      * Returns false only when Kestrel turned on ([endSpeech]) after the mark and before the words started, so that the
-     * voice session speaks them.
+     * voice session speaks them. [may] is read right before each sentence, beside this voice's own rule.
      */
-    suspend fun speak(text: String, mark: OwnVoiceMark): Boolean
+    suspend fun speak(text: String, mark: OwnVoiceMark, may: () -> Boolean = { true }): Boolean
 
     /**
      * Speaks [text] with its [mark], as [speak] does, only when the voice has loaded and speaks nothing now, and drops it
@@ -152,16 +152,16 @@ internal class AppOffVoice(
 
     override val stops: Long get() = synchronized(stopLock) { stopCount }
 
-    override suspend fun speak(text: String, mark: OwnVoiceMark): Boolean =
+    override suspend fun speak(text: String, mark: OwnVoiceMark, may: () -> Boolean): Boolean =
         mutex.withLock {
-            using { loadedVoice()?.let { say(it, text, mark) } ?: true }
+            using { loadedVoice()?.let { say(it, text, mark) { mayTalk() && may() } } ?: true }
         }
 
     override suspend fun speakNow(text: String, mark: OwnVoiceMark) {
         if (!mutex.tryLock()) return
         val ready = try {
             val voice = loaded?.takeIf { it.options.sameVoice(options()) }?.voice
-            if (voice != null) using { say(voice, text, mark) }
+            if (voice != null) using { say(voice, text, mark, mayTalk) }
             voice != null
         } finally {
             mutex.unlock()
@@ -192,7 +192,7 @@ internal class AppOffVoice(
         null
     }
 
-    private suspend fun say(voice: LoadedVoice, text: String, mark: OwnVoiceMark): Boolean {
+    private suspend fun say(voice: LoadedVoice, text: String, mark: OwnVoiceMark, may: () -> Boolean): Boolean {
         when (startOf(mark)) {
             Start.STOPPED -> return true
             Start.SWITCHED -> return false
@@ -200,7 +200,7 @@ internal class AppOffVoice(
         }
         var took = true
         try {
-            foreground { took = play(voice, text, mark) }
+            foreground { took = play(voice, text, mark, may) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -209,14 +209,14 @@ internal class AppOffVoice(
         return took
     }
 
-    private suspend fun play(loadedVoice: LoadedVoice, text: String, mark: OwnVoiceMark): Boolean {
+    private suspend fun play(loadedVoice: LoadedVoice, text: String, mark: OwnVoiceMark, may: () -> Boolean): Boolean {
         val voice = playback(loadedVoice)
-        if (!mayTalk()) return true
+        if (!may()) return true
         val reply = synchronized(stopLock) {
             when (startOf(mark)) {
                 Start.GO -> {
                     playing = voice
-                    voice.speak(text, mayTalk)
+                    voice.speak(text, may)
                 }
                 Start.STOPPED -> return true
                 Start.SWITCHED -> return false

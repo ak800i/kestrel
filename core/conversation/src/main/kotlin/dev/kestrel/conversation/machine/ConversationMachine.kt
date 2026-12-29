@@ -218,17 +218,17 @@ class ConversationMachine(private val ids: () -> ConversationId) {
         }
         val recorded = endGoal(state, goal, round.report.end, round.answer, round.suggestions)
         val sentence = round.reply
-        val outcome = TaskOutcome.of(round.report.end)
+        val end = round.report.end
         return when {
             // A command that waited for the stop runs in a new conversation, under the new test mode.
-            state.closeAfterWork -> recorded.then { if (sentence != null) finalReply(it, goal.command, sentence, outcome) else MachineStep(it) }
+            state.closeAfterWork -> recorded.then { if (sentence != null) finalReply(it, goal.command, sentence, end) else MachineStep(it) }
                 .then { close(it) }
                 .then { runWaiting(it, now) }
             // "Stop. Kestrel, …": the old goal's report is shown, and the waiting commands run (design 6.4).
             state.waiting.isNotEmpty() -> recorded.then { MachineStep(it, listOfNotNull(sentence?.let { s -> ConversationEffect.Output(ChannelOutput.Shown(s)) })) }
                 .then { runWaiting(it, now) }
             sentence == null -> recorded
-            else -> recorded.then { finalReply(it, goal.command, sentence, outcome) }
+            else -> recorded.then { finalReply(it, goal.command, sentence, end) }
         }
     }
 
@@ -399,10 +399,17 @@ class ConversationMachine(private val ids: () -> ConversationId) {
     }
 
     // Design 6.4: a goal's final reply waits until the owner is there (the phone known to be unlocked, with no call), also
-    // when the conversation closes after the goal; meanwhile it holds the quiet clock.
-    private fun finalReply(state: ConversationState, command: Int, text: String, outcome: TaskOutcome): MachineStep = when {
-        state.phone.present -> reply(state, command, text, outcome)
-        else -> MachineStep(state.copy(heldReports = state.heldReports + ChannelOutput.Report(command, text, outcome), replying = command))
+    // when the conversation closes after the goal; meanwhile it holds the quiet clock. On the lock screen he hears at once how
+    // the task ended (spec 8.4), unless he stopped it himself.
+    private fun finalReply(state: ConversationState, command: Int, text: String, end: EndReason): MachineStep {
+        val outcome = TaskOutcome.of(end)
+        val phone = state.phone
+        if (phone.present) return reply(state, command, text, outcome)
+        val hears = phone.locked && !phone.ringing && !phone.inCall && end != EndReason.CANCELLED
+        return MachineStep(
+            state.copy(heldReports = state.heldReports + ChannelOutput.Report(command, text, outcome), replying = command),
+            listOfNotNull(ConversationEffect.Output(ChannelOutput.EndedWhileLocked(outcome)).takeIf { hears }),
+        )
     }
 
     private fun reply(state: ConversationState, command: Int, text: String, outcome: TaskOutcome? = null): MachineStep =

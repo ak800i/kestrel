@@ -126,7 +126,8 @@ class ConversationOwner(
      * are this moment's, and the result shows it in its turn, routed as the mode is then, so that turning Kestrel on or
      * off, which is never a stop, sends the waiting words to the voice that fits (plan 7F). It says or shows the words
      * on the owner's latest channel, and speaks them too when a typed reply is spoken; while Kestrel is off, a spoken
-     * conversation's words are only shown, so that no follow-up window opens (design 10.6 and 11).
+     * conversation's words are only shown, so that no follow-up window opens (design 10.6 and 11). A task's end on the lock
+     * screen goes only to the voice, where the owner's report would be spoken too.
      */
     fun take(output: ChannelOutput): TakenOutput {
         val slots = channels.mapValues { (_, channel) -> channel.take() }
@@ -136,6 +137,10 @@ class ConversationOwner(
     private suspend fun routed(output: ChannelOutput, slots: Map<InputChannel, OutputSlot>) {
         val route = routing()
         when {
+            output is ChannelOutput.EndedWhileLocked -> {
+                val typed = route.channel == InputChannel.TEXT
+                if (if (typed) route.speakTyped else kestrelOn.value) slots[InputChannel.VOICE]?.show(output.copy(typedCopy = typed))
+            }
             route.channel == InputChannel.TEXT -> {
                 slots[InputChannel.TEXT]?.show(output)
                 if (route.speakTyped) slots[InputChannel.VOICE]?.show(spokenCopy(output))
@@ -405,6 +410,7 @@ class ConversationOwner(
         is ChannelOutput.Said -> output.text
         is ChannelOutput.Shown -> output.text
         is ChannelOutput.Report -> output.text
+        is ChannelOutput.EndedWhileLocked -> ConversationTexts.whileLocked(output.outcome)
     }
 
     override fun toString(): String = "ConversationOwner(asking=$asking, handOver=$handOverKind)"

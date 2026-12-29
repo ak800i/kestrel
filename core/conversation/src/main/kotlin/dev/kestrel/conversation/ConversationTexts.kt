@@ -6,6 +6,7 @@ import dev.kestrel.conversation.context.RecordText
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.GoalHold
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -121,6 +122,20 @@ object ConversationTexts {
     const val SKILL_NOT_DRAFTED = "I couldn't draft the skill."
     const val SKILL_REJECTED = "OK, I won't offer to save it as a skill again."
     const val SKILL_GONE = "That suggestion is no longer there."
+
+    /**
+     * How a task ended, for an owner whose phone is locked (spec 8.4): only the outcome, as its notification says it, and never
+     * the task, its answer or a name.
+     */
+    fun whileLocked(outcome: TaskOutcome): String {
+        val ended = when (outcome) {
+            TaskOutcome.DONE -> "The task is done."
+            TaskOutcome.NOT_VERIFIED -> "I think the task is done, but I couldn't check it."
+            TaskOutcome.STOPPED -> "The task has stopped."
+            TaskOutcome.COULD_NOT -> "I couldn't do the task."
+        }
+        return "$ended Unlock the phone to hear more."
+    }
 
     /** "Friday, 20 November". */
     fun day(wall: Long, zone: ZoneId): String = DAY.format(Instant.ofEpochMilli(wall).atZone(zone))

@@ -490,6 +490,23 @@ class ConversationMachineTest : MachineTesting() {
         assertTrue(back.state.heldReports.isEmpty())
     }
 
+    // Spec 8.4: on the lock screen the owner hears how the task ended, never its answer, which waits for the unlock.
+    @Test
+    fun aTaskThatEndsOnTheLockScreenSaysOnlyItsOutcomeAndKeepsItsAnswer() {
+        val locked = step(acting(), ConversationEvent.Signal(PhoneSignal.LOCKED)).state
+        for ((end, outcome) in listOf(EndReason.FINISHED to TaskOutcome.DONE, EndReason.UNVERIFIED to TaskOutcome.NOT_VERIFIED, EndReason.STUCK to TaskOutcome.COULD_NOT)) {
+            val step = ended(locked, TaskReport(end), "Mila wrote: see you at eight.")
+            assertEquals(listOf(ChannelOutput.EndedWhileLocked(outcome)), step.outputs())
+            assertEquals(listOf(ChannelOutput.Report(1, "Mila wrote: see you at eight.", outcome)), step.state.heldReports)
+        }
+
+        assertTrue("his own stop", ended(locked, TaskReport(EndReason.CANCELLED), "Cancelled.").outputs().isEmpty())
+        val ringing = step(locked, ConversationEvent.Signal(PhoneSignal.RINGING)).state
+        assertTrue("a call", ended(ringing).outputs().isEmpty())
+        val unknown = ended(acting(from = starting))
+        assertTrue("a phone that has not said whether it is locked", unknown.outputs().isEmpty())
+    }
+
     // A memory request's record names its own conversation, so that its end never needs an open one.
     @Test
     fun aMemoryRequestEndsAlsoWithoutAnOpenConversation() {

@@ -860,7 +860,7 @@ class AppGraph(context: Context) {
 
     /** The conversation's voice (design 11 of sub-project 7), over the Orchestrator, with its own voice while Kestrel is off. */
     private val voiceChannel: VoiceChannel by lazy {
-        VoiceChannel(listening.voicePath, ownerSupport, cardDesk, ownerSupport, ownerSupport, permissionDialog, offVoice, ::mayTalk)
+        VoiceChannel(listening.voicePath, ownerSupport, cardDesk, ownerSupport, ownerSupport, permissionDialog, offVoice, ::mayTalk, { TalkBack.onlyTheOwnerHears(phoneSound.read()) })
     }
 
     /**

@@ -2,6 +2,7 @@ package dev.kestrel.conversation.channel
 
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.TaskOutcome
@@ -119,6 +120,12 @@ sealed interface ChannelOutput {
     data class Report(val command: Int, val text: String, val outcome: TaskOutcome? = null) : ChannelOutput {
         override fun toString(): String = "Report(command=$command, ${text.length} chars, outcome=$outcome)"
     }
+
+    /**
+     * How a task ended while the phone is locked (spec 8.4): the voice says it, only in a headset, in words that name nothing of
+     * the task ([ConversationTexts.whileLocked]). The task's own [Report] waits for the unlock. [typedCopy] is [Said]'s.
+     */
+    data class EndedWhileLocked(val outcome: TaskOutcome, val typedCopy: Boolean = false) : ChannelOutput
 }
 
 /**

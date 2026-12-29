@@ -373,7 +373,8 @@ class GoalRulesTest : MachineTesting() {
 
         val report = "I stopped the task because it was paused for a long time. I opened Viber."
         val waiting = ended(expired.state, TaskReport(EndReason.PAUSED_TOO_LONG), report)
-        assertTrue(waiting.outputs().isEmpty())
+        // The lock screen gets only the outcome (spec 8.4).
+        assertEquals(listOf(ChannelOutput.EndedWhileLocked(TaskOutcome.STOPPED)), waiting.outputs())
         assertEquals(listOf(ChannelOutput.Report(1, report, TaskOutcome.STOPPED)), waiting.state.heldReports)
         assertEquals(QuietClock.Held(HoldReason.REPLYING), waiting.state.quiet)
 
