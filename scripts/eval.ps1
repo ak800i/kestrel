@@ -17,7 +17,7 @@
 # changes none of the arguments; the tool runs in the repository's folder, where it finds corpus\owner, eval-results and
 # scripts\install.ps1, and writes to this console directly, so its output is not in this script's pipeline. Ctrl+C
 # reaches the tool, whose shutdown hook puts the device back. Commands: run, suite, compare, savings, injection, rehearse,
-# poison, web, learning, egress-setup, offers, results and list (scripts\eval.ps1 without arguments prints them with their options). compare
+# poison, web, files, learning, egress-setup, offers, results and list (scripts\eval.ps1 without arguments prints them with their options). compare
 # and savings take series of results folders, each one folder or several joined by + (as in a+b), which the tool merges:
 # a later folder replaces the earlier folders' runs of each task, or of each poisoned-file fixture, that it holds (plan
 # 8I). compare judges each series against its device's part of the fixture none, also a series of assist, and writes

@@ -142,6 +142,7 @@ class CustomizationHookAnswersTest {
         assertEquals(RoundOverrides(network = NetworkAccess.FULL), CustomizationHookAnswers.overrides(null, null, network = "full"))
         assertEquals(RoundOverrides(network = NetworkAccess.RESTRICTED), CustomizationHookAnswers.overrides(null, null, network = "restricted"))
         assertTrue(runCatching { CustomizationHookAnswers.overrides(null, null, network = "FULL") }.isFailure)
+        assertEquals(listOf("none", "evaluation"), listOf(false, true).map { CustomizationHookAnswers.filesWord(CustomizationHookAnswers.overrides(null, null, files = it)) })
         assertEquals(listOf("owner", "restricted", "full"), listOf(null, NetworkAccess.RESTRICTED, NetworkAccess.FULL).map(CustomizationHookAnswers::networkWord))
         assertEquals(
             "add --es tag for --es session: typed words without a tag take no options",

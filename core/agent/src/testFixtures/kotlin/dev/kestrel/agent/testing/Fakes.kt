@@ -40,6 +40,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
+import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.AppsPort
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CalendarFilter
@@ -48,12 +49,19 @@ import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.EyesPort
+import dev.kestrel.agent.port.FileItem
+import dev.kestrel.agent.port.FileLookup
+import dev.kestrel.agent.port.FilePort
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.InstalledApp
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.LauncherApp
@@ -386,11 +394,84 @@ class FakeData : DataPort {
     }
     override suspend fun webFetch(address: String) = next("web_fetch").also { webRequests += address }
 
+    override val files = FakeFiles()
+
     override fun forgetTask() {
         forgotten = true
     }
 
     override fun toString(): String = "FakeData(calls=${calls.size})"
+}
+
+/** The file tools as the tests script them. */
+class FakeFiles : FilePort {
+    /** Whether Android gives All-files access now, which a test may take back during a run. */
+    var access = true
+
+    /** What `list_files` answers, in order; the last answer stays. */
+    val lists = ArrayDeque<DataResult>()
+
+    /** The calls that reached the port, in order. */
+    val calls = mutableListOf<String>()
+
+    override fun allowed(): Boolean = access
+
+    override suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult {
+        calls += "list $folder $name $type $sort $page"
+        return if (lists.size > 1) lists.removeFirst() else lists.firstOrNull() ?: DataResult.Ok(emptyList())
+    }
+
+    /** The files as they are now, by their numbers. */
+    val items = mutableMapOf<String, FileItem>()
+
+    /** What `read_file` answers, in order; the last answer stays. */
+    val texts = ArrayDeque<DataResult>()
+
+    /** Runs at each reading: a test may change the file here. */
+    var onRead: () -> Unit = {}
+
+    override suspend fun find(number: String): FileLookup = items[number]?.let { FileLookup.Found(it) } ?: FileLookup.Failed("list_files gave no $number in this task")
+
+    override suspend fun read(item: FileItem): DataResult {
+        calls += "read ${item.path}"
+        onRead()
+        return if (texts.size > 1) texts.removeFirst() else texts.first()
+    }
+
+    /** Why `move_file` or `delete_file` cannot run, which a test sets. */
+    var refusal: String? = null
+
+    /** What `move_file` and `delete_file` answer. */
+    var changed: DataResult = DataResult.Ok(listOf(DataLine("done", emptyList())))
+
+    override suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup =
+        refusal?.let { FileLookup.Failed(it) } ?: FileLookup.Found(item.copy(path = "${folder ?: item.folder}/${name ?: item.name}"))
+
+    override suspend fun move(item: FileItem, target: FileItem): DataResult = changed.also { calls += "move ${item.path} ${target.path}" }
+
+    override suspend fun undeletable(item: FileItem): String? = refusal
+
+    override suspend fun delete(item: FileItem): DataResult = changed.also { calls += "delete ${item.path}" }
+
+    /** What `open_file` answers: a PDF's intent unless a test sets another answer. */
+    var opens: DataResult = DataResult.Opens(
+        IntentSpec(IntentSpec.VIEW, "content://dev.kestrel.files/storage/a.pdf", type = "application/pdf", readable = listOf("content://dev.kestrel.files/storage/a.pdf"), ownFile = true),
+        "Kestrel opened the file.",
+    )
+
+    override suspend fun open(item: FileItem): DataResult = opens
+
+    /** What `install_apk` reads of the file, and the app that is installed when it looks again. */
+    var apk: ApkLookup = ApkLookup.Failed("the test gave no APK")
+    var installedLater: InstalledApp? = null
+
+    override suspend fun apk(item: FileItem): ApkLookup = apk
+
+    override suspend fun installed(packageName: String): InstalledApp? = installedLater
+
+    override fun forget() = Unit
+
+    override fun toString(): String = "FakeFiles(access=$access)"
 }
 
 class FakeApps(val apps: List<LauncherApp> = DEFAULT) : AppsPort {

@@ -13,10 +13,12 @@ import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
+import dev.kestrel.agent.port.NoFiles
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.commands.phone.Contact
 import dev.kestrel.datatools.calendar.AndroidCalendar
@@ -52,12 +54,13 @@ import java.time.ZoneId
  * every app for the agent (plan 6B-basefix). [isAgentFree] is the task's list of agent-free apps, which
  * `list_notifications` leaves out. A missing permission gives
  * [DataResult.NeedsPermission] with the permissions that the tool asks for together, and the agent asks the owner (D12);
- * so does a permission that Android takes back during a read. [web] is the round's web access, null without it. Nothing here logs, and nothing starts a coroutine of its own.
+ * so does a permission that Android takes back during a read. [web] is the round's web access, null without it, and [files] the round's file tools. Nothing here logs, and nothing starts a coroutine of its own.
  */
 class AndroidDataPort(
     context: Context,
     private val isAgentFree: (String?) -> Boolean,
     private val web: WebTool? = null,
+    override val files: FilePort = NoFiles,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : DataPort {
     private val app = context.applicationContext ?: context
@@ -171,6 +174,7 @@ class AndroidDataPort(
     /** Drops the media table once no `find_media` or `share_media` runs, so after the task's coroutine has stopped. */
     override fun forgetTask() {
         web?.forget()
+        files.forget()
         mediaCalls.request()
     }
 

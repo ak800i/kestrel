@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import dev.kestrel.app.AccessibilitySettings
+import dev.kestrel.datatools.files.FileAccess
 import dev.kestrel.datatools.notifications.KestrelNotificationListener
 
 /** Reads what Kestrel can find out about its own setup, for the setup checklist (design spec, section 15). */
@@ -17,6 +18,7 @@ class SetupStatusReader(private val context: Context) {
         // Only the services that Android runs.
         val services = AccessibilitySettings.running(context)
         val service = AccessibilitySettings.kestrel(context, services)
+        val files = FileAccess(context)
         return SetupStatus(
             serviceOn = service.running,
             microphoneAllowed = granted(Manifest.permission.RECORD_AUDIO),
@@ -34,6 +36,8 @@ class SetupStatusReader(private val context: Context) {
                 AccessibilitySettings.names(context, GESTURE_TARGETS, kestrel),
             notificationAccess = KestrelNotificationListener.hasAccess(context),
             bluetoothAllowed = granted(Manifest.permission.BLUETOOTH_CONNECT),
+            allFiles = files.allFiles(),
+            installerAllowed = files.installer(),
         )
     }
 

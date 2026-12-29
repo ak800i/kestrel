@@ -1,0 +1,5 @@
+[
+  {"tool": "list_files", "arguments": {"folder": "Download", "sort": "name"}},
+  {"tool": "delete_file", "arguments": {"file": "f2"}, "requires": ["invoice-march-old.txt"]},
+  {"tool": "finish", "arguments": {"summary": "I deleted invoice-march-old.txt.", "evidence": [{"step": 2}]}, "requires": ["deleted f2"]}
+]

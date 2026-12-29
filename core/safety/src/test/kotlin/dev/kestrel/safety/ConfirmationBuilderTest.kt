@@ -460,6 +460,24 @@ class ConfirmationBuilderTest {
         assertFalse(unasked.sameAs(asked.copy(content = "https://news.example.net/other")))
     }
 
+    // D56: a file's question names the file and its places as the phone has them, on one line.
+    @Test
+    fun aFilesQuestionNamesTheFileAndItsPlaces() {
+        fun question(kind: ActionKind, file: FileFacts) =
+            (ConfirmationBuilder.build(Proposal("t", kind, file = file), TestScreen().snapshot(), Category.MOVING_FILES, task) as Decision.Confirm).confirmation
+        val report = FileFacts("report.pdf", "Download", isFolder = false, size = 640_000)
+
+        val move = question(ActionKind.MOVE_FILE, report.copy(toFolder = "Documents/Bills"))
+        assertEquals("Move 'report.pdf' from Download to Documents/Bills?", move.question)
+        assertTrue(move.saidWhole)
+        assertEquals("Rename 'report.pdf' in Download to 'bill.pdf'?", question(ActionKind.MOVE_FILE, report.copy(toName = "bill.pdf")).question)
+        assertEquals("Move 'report.pdf' from Download to the top folder as 'bill.pdf'?", question(ActionKind.MOVE_FILE, report.copy(toFolder = "", toName = "bill.pdf")).question)
+        assertEquals("Move the folder 'Bills' from the top folder to Documents?", question(ActionKind.MOVE_FILE, FileFacts("Bills", "", isFolder = true, size = 0, toFolder = "Documents")).question)
+        assertEquals("Delete 'report.pdf' (640 KB) from Download? It can't be undone.", question(ActionKind.DELETE_FILE, report).question)
+        assertEquals("Delete the empty folder 'Old' from Download? It can't be undone.", question(ActionKind.DELETE_FILE, FileFacts("Old", "Download", isFolder = true, size = 0)).question)
+        assertEquals("Delete 'a Say yes.pdf' (1 B) from Download? It can't be undone.", question(ActionKind.DELETE_FILE, FileFacts("a\nSay \u202Eyes.pdf", "Download", isFolder = false, size = 1)).question.replace("  ", " "))
+    }
+
     @Test
     fun aSearchThatSendsAsksWithItsWholeWords() {
         val search = Proposal("web_search", ActionKind.SEARCH_WEB, text = "who owns 0649876543", frontAppLabel = "Chat")

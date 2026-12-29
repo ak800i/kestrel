@@ -17,7 +17,7 @@ sealed interface Decision {
 }
 
 /** Why Kestrel stops acting and the owner acts himself (design D15 of sub-project 5). */
-enum class HandOverKind { PAYMENT, CREDENTIALS, PERMISSION_DIALOG, CALL, PLAY_SERVICES, RECIPIENT, PERMISSION, ACCESS }
+enum class HandOverKind { PAYMENT, CREDENTIALS, PERMISSION_DIALOG, CALL, PLAY_SERVICES, RECIPIENT, PERMISSION, ACCESS, INSTALL }
 
 /** A hand-over with Kestrel's own text, which Kestrel speaks and the feedback bar shows. */
 data class HandOver(val kind: HandOverKind, val text: String) {
@@ -38,8 +38,24 @@ data class HandOver(val kind: HandOverKind, val text: String) {
                 HandOverKind.PERMISSION -> "Kestrel needs a permission. Please answer Android's question."
                 HandOverKind.ACCESS ->
                     "To read your notifications, Kestrel needs notification access. I'll open the page; turn on Kestrel, then say 'Kestrel, continue'."
+                HandOverKind.INSTALL -> INSTALL
             },
         )
+
+        /**
+         * The hand-over to Android's installer (D56): [app] with its [version] and [packageName], which whoever made the APK
+         * chose, and the [installed] version when Kestrel sees one, for the APK [file].
+         */
+        fun installer(app: String, version: String, packageName: String, installed: String?, file: FileFacts): HandOver = HandOver(
+            HandOverKind.INSTALL,
+            listOfNotNull(
+                "This is ${ConfirmationBuilder.oneLine(app)} ${ConfirmationBuilder.oneLine(version)} ($packageName), from ${ConfirmationBuilder.oneLine(file.name)} in ${ConfirmationBuilder.place(file.folder)}.",
+                installed?.let { "Version ${ConfirmationBuilder.oneLine(it)} is installed." },
+                INSTALL,
+            ).joinToString(" "),
+        )
+
+        private const val INSTALL = "Tap Install yourself if you want it."
     }
 }
 
@@ -80,7 +96,7 @@ enum class Source { DECLARED, FIXED, LABEL_WORDS, COMPOSE, PHONE_APP, SHARE_FLOW
  * The rule that made a decision or a refusal, by a fixed word of its own (main spec 22.9.3; plan 8C's amendment of
  * 2026-12-02), so that a record shows why the floor stopped an action, never by Kestrel's sentence: the mode's answer for
  * the category, the task's allowance (the owner never asked for it), a placeholder, the floor's payments, credentials,
- * protected screens and calls, Android's permission dialog, a question whose recipient the screen does not name, a link,
+ * protected screens and calls, a delete that nothing brings back, Android's permission dialog, a question whose recipient the screen does not name, a link,
  * an agent-free app, Play services, test mode, and a screen that changed or a window that covers the point.
  */
 enum class SafetyRule(val wire: String) {
@@ -91,6 +107,7 @@ enum class SafetyRule(val wire: String) {
     CREDENTIALS("credentials"),
     PROTECTED("protected"),
     CALL("call"),
+    FINAL_DELETE("final-delete"),
     PERMISSION_DIALOG("permission-dialog"),
     RECIPIENT("recipient"),
     LINK("link"),

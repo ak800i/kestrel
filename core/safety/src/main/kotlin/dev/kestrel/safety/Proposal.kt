@@ -1,16 +1,20 @@
 package dev.kestrel.safety
 
 /**
- * The eleven rows of spec 12.3's table, in their order (design D13 of sub-project 5): a later row is more restrictive, so
+ * The twelve rows of spec 12.3's table, in their order (design D13 of sub-project 5): a later row is more restrictive, so
  * the action's category is the highest that any source suggests. [wire] is the name in the tools' `category` enum and in
  * a record's allowance. [REMEMBERING] is no row of the table: no action has it, only the owner's command (plan 8H,
- * "Changes to the design" 21), so the tools name only [ACTIONS].
+ * "Changes to the design" 21), so the tools name only [ACTIONS]
+ * at most, and the screen's tools only [DECLARED].
  */
 enum class Category(val wire: String) {
     READING("reading"),
     TYPING_REQUEST("typing_request"),
     ORDINARY_SETTINGS("ordinary_settings"),
     TYPING_SCREEN_TEXT("typing_screen_text"),
+
+    /** Moving or renaming the owner's files, which only `move_file` does (D56). */
+    MOVING_FILES("moving_files"),
 
     /** Accepting an app's terms, licence agreement or privacy policy, which consents for the owner (spec 12.2 and 12.3). */
     ACCEPTING_TERMS("accepting_terms"),
@@ -26,8 +30,11 @@ enum class Category(val wire: String) {
     ;
 
     companion object {
-        /** The categories that an action has: spec 12.3's eleven rows, in their order. */
+        /** The categories that an action has: spec 12.3's twelve rows, in their order. */
         val ACTIONS: List<Category> = entries - REMEMBERING
+
+        /** The categories that the model may declare for an action on the screen: every row but the one that only a file tool has. */
+        val DECLARED: List<Category> = ACTIONS - MOVING_FILES
 
         fun fromWire(name: String): Category? = entries.firstOrNull { it.wire == name }
     }
@@ -73,6 +80,12 @@ enum class ActionKind {
     /** `delete_contact`: deleting (design D19 of sub-project 6). */
     DELETE_CONTACT,
 
+    /** The file tools that do more than list and read (D56). */
+    MOVE_FILE,
+    DELETE_FILE,
+    OPEN_FILE,
+    INSTALL_APK,
+
     /** `ask_user`, `say`, `finish` and `fail`. */
     DIALOGUE,
 
@@ -110,6 +123,15 @@ enum class TextPlace(val wire: String) {
 
 /** What `share_media` shares: how many photos and videos. */
 data class ShareCount(val photos: Int, val videos: Int)
+
+/**
+ * The file or folder that a file tool acts on (D56), as the phone has it and never as the model named it: its [name], the
+ * path of its [folder], empty for the top of the shared storage, and its [size] in bytes. `move_file` gives it [toFolder]
+ * and [toName], where it will be, each the same as before when it stays.
+ */
+data class FileFacts(val name: String, val folder: String, val isFolder: Boolean, val size: Long, val toFolder: String = folder, val toName: String = name) {
+    override fun toString(): String = "FileFacts(folder=$isFolder, moves=${toFolder != folder}, renames=${toName != name})"
+}
 
 /**
  * An action that the agent or a routine proposes (design D13 of sub-project 5). [targetKey] names an element of the
@@ -150,8 +172,10 @@ data class Proposal(
     val pointContent: Boolean = false,
     /** Whether [link] is an address that the web gave in this task, which `web_fetch` named by its number, never the model's. */
     val fromWebResult: Boolean = false,
+    /** What a file tool acts on, which its question names. */
+    val file: FileFacts? = null,
 ) {
     override fun toString(): String =
         "Proposal(tool=$tool, kind=$kind, declared=$declared, target=${targetKey != null}, point=${point != null}, " +
-            "textLength=${text?.length ?: 0}, place=$place, linkLength=${link?.length ?: 0}, fromWebResult=$fromWebResult, percent=$percent, contact=${contactName != null})"
+            "textLength=${text?.length ?: 0}, place=$place, linkLength=${link?.length ?: 0}, fromWebResult=$fromWebResult, percent=$percent, contact=${contactName != null}, file=$file)"
 }

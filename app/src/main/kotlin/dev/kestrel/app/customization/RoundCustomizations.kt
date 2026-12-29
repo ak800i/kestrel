@@ -41,7 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * allows at all ([screenshots]), lift test mode's recipient rule for its own rounds ([testMode]; decision 6, which a round
  * applies only with the device's fresh attestation) and turn the data tools off ([dataTools]; decision 20); no other
  * session may. Any session may set its network access ([network], D55), so that a live test of the web tools leaves the
- * owner's choice as it is. The owner's rounds use [NONE]. A session stores it in its own settings (Task 12), so its words are fixed.
+ * owner's choice as it is, and with [files] its rounds have the file tools, in the evaluation's own folder only
+ * ([filesFolder]; D56). The owner's rounds use [NONE]. A session stores it in its own settings (Task 12), so its words are fixed.
  */
 @Serializable
 internal data class RoundOverrides(
@@ -53,6 +54,7 @@ internal data class RoundOverrides(
     val dataTools: Boolean? = null,
     val routeLearning: RouteLearning? = null,
     val network: NetworkAccess? = null,
+    val files: Boolean = false,
 ) {
     init {
         require(mode == null || mode in MODES) { "A mode is one of ${MODES.keys}" }
@@ -61,18 +63,37 @@ internal data class RoundOverrides(
         }
     }
 
-    /** [settings] with this session's mode, agent-free apps, data tools and network access; test mode stays as [settings] say (decision 6). */
-    fun applied(settings: AgentSettings): AgentSettings = settings.copy(
+    /**
+     * The folder of the phone's shared storage that the file tools of [context]'s rounds see as the whole of it, by its path
+     * there, and null when they have none (D56): everything for the owner's rounds and for a benchmark session's, whose AVD
+     * holds nothing of his; for any other session only [EVALUATION_FILES], and only with [files]. So no evaluation session
+     * lists, reads or changes a file of the owner's, whatever Android allows Kestrel.
+     */
+    fun filesFolder(context: CustomizationContext): String? = when {
+        context == CustomizationContext.Owner || benchmark -> ""
+        files -> EVALUATION_FILES
+        else -> null
+    }
+
+    /**
+     * [settings] with the mode, agent-free apps, data tools and network access of [context]'s rounds, and with All-files
+     * access only where they reach a folder ([filesFolder]); test mode stays as [settings] say (decision 6).
+     */
+    fun applied(settings: AgentSettings, context: CustomizationContext): AgentSettings = settings.copy(
         safety = mode?.let { settings.safety.copy(mode = MODES.getValue(it)) } ?: settings.safety,
         agentFree = AgentFreeApps(settings.agentFree.added + agentFreeAdded, settings.agentFree.removed - agentFreeAdded.toSet()),
         dataTools = dataTools ?: settings.dataTools,
         network = network ?: settings.network,
+        allFiles = settings.allFiles && filesFolder(context) != null,
     )
 
     override fun toString(): String =
-        "RoundOverrides(mode=$mode, agentFreeAdded=${agentFreeAdded.size}, benchmark=$benchmark, screenshots=$screenshots, testMode=$testMode, dataTools=$dataTools, network=$network)"
+        "RoundOverrides(mode=$mode, agentFreeAdded=${agentFreeAdded.size}, benchmark=$benchmark, screenshots=$screenshots, testMode=$testMode, dataTools=$dataTools, network=$network, files=$files)"
 
     companion object {
+        /** The evaluation's own folder, which each of its file runs makes and removes. */
+        const val EVALUATION_FILES = "Download/KestrelEvaluation"
+
         val NONE = RoundOverrides()
         val MODES = mapOf("standard" to Mode.STANDARD, "relaxed" to Mode.RELAXED, "full-auto" to Mode.FULL_AUTO)
 

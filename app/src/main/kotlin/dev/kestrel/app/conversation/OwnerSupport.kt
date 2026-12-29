@@ -15,6 +15,7 @@ import dev.kestrel.app.phone.ScreenStatus
 import dev.kestrel.datatools.media.MediaKeys
 import dev.kestrel.datatools.notifications.KestrelNotificationListener
 import dev.kestrel.safety.AgentFreeApps
+import dev.kestrel.safety.AndroidInstaller
 import dev.kestrel.safety.HandOverKind
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.model.ScreenTree
@@ -97,7 +98,7 @@ internal interface HandOverSignals {
 
     /**
      * Returns when the hand-over of [kind] ended by itself: notification access when Kestrel's listener connects and
-     * Android's page has left the front, a call when the owner placed it. It never returns for the other kinds.
+     * Android's page has left the front, a call when the owner placed it, an installation when Android's installer has left it. It never returns for the other kinds.
      */
     suspend fun endedByItself(kind: HandOverKind)
 }
@@ -179,13 +180,14 @@ internal class AndroidOwnerSupport(
 
     override suspend fun endedByItself(kind: HandOverKind) {
         when (kind) {
-            HandOverKind.ACCESS -> awaitAccessGiven(KestrelNotificationListener.connected, accessPage()) {
-                session()?.let { ScreenTree.frontWindow(it.snapshots.current().snapshot)?.packageName }
-            }
+            HandOverKind.ACCESS -> awaitAccessGiven(KestrelNotificationListener.connected, accessPage(), ::front)
             HandOverKind.CALL -> awaitOutgoingCall(calls())
+            HandOverKind.INSTALL -> awaitInstallerLeft(::front)
             else -> awaitCancellation()
         }
     }
+
+    private suspend fun front(): String? = session()?.let { ScreenTree.frontWindow(it.snapshots.current().snapshot)?.packageName }
 
     // The app of Android's notification-access page: Settings on the phones that Kestrel knows.
     private suspend fun accessPage(): String = withContext(Dispatchers.IO) {
@@ -212,6 +214,21 @@ internal suspend fun awaitAccessGiven(connected: Flow<Boolean>, page: String, fr
 }
 
 /**
+ * Returns when the hand-over to Android's installer ends by itself (D56): another app has been in [front] for
+ * [AWAY_READINGS] readings in a row, because the owner cancelled, closed the installer's last page or opened the new app.
+ * Until then his taps are his part of the hand-over and stop no goal. The installer's own screens follow one another with
+ * a moment between them, and Play Protect may ask something in the middle, so neither ends it, and no window in front, as
+ * during a change of screens, tells nothing.
+ */
+internal suspend fun awaitInstallerLeft(front: suspend () -> String?) {
+    var away = 0
+    while (away < AWAY_READINGS) {
+        delay(FRONT_POLL_MILLIS)
+        away = if (front().let { it == null || it in AndroidInstaller.AROUND }) 0 else away + 1
+    }
+}
+
+/**
  * Returns when [calls] show a call that became active without ringing first, which is a call that the owner placed (the
  * CALL hand-over of design D15 then ends by itself). A call that rang is an incoming call and does not count; once it is
  * over, the next call counts again.
@@ -229,3 +246,4 @@ internal suspend fun awaitOutgoingCall(calls: Flow<CallState>) {
 }
 
 private const val FRONT_POLL_MILLIS = 300L
+private const val AWAY_READINGS = 4

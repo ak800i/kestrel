@@ -402,7 +402,7 @@ class FakeAdb(
             clockState(clockRun, clockEnded)
         }
         "list" -> "sessions=0 ids=none"
-        "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles} network=${extras["network"] ?: "owner"}" +
+        "open" -> "session=$EVALUATION_SESSION files=${if (extras["files"] == "true") "evaluation" else "none"} fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles} network=${extras["network"] ?: "owner"}" +
             if (props["ro.boot.qemu.avd_name"].isNullOrEmpty()) " " + clockState(null) else ""
         "close" -> "closed=yes"
         "owner-check" -> "store=0 memory=0 settings=0 usage=0 folder=0 ownerFolder=none"

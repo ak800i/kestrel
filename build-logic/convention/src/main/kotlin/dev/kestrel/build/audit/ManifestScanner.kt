@@ -7,6 +7,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 private const val ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android"
 private const val DUMP_PERMISSION = "android.permission.DUMP"
+private const val SILENT_INSTALL_PERMISSION = "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"
 private const val INTERNET_PERMISSION = "android.permission.INTERNET"
 private const val PAGE_READER = "dev.kestrel.privacy.web.ReaderService"
 private val COMPONENT_TAGS = listOf("activity", "activity-alias", "service", "receiver", "provider")
@@ -46,6 +47,13 @@ fun findPageReaderProblems(manifest: String, applicationId: String): List<String
         }
     }
 }
+
+/**
+ * Returns the permission of a merged manifest that would let Kestrel install an app without the owner's tap (design spec,
+ * D56 and section 13.6).
+ */
+fun findSilentInstallPermissions(manifest: String): List<String> =
+    parse(manifest).elements("uses-permission").map { it.android("name") }.filter { it == SILENT_INSTALL_PERMISSION }
 
 /**
  * Whether the `processes` element denies `INTERNET` to the process that [isWanted] picks. As in Android's parser, a

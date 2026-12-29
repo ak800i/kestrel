@@ -100,6 +100,21 @@ class SettingsAppTest {
         compose.onNodeWithText(progress(3)).assertIsDisplayed()
     }
 
+    // D56: the page shows what Android says of each access, and only its buttons open Android's pages.
+    @Test
+    fun theFilesPageShowsAndroidsAccessesAndOpensItsPages() {
+        show(NOTHING_SET_UP.copy(allFiles = true))
+        compose.onNodeWithText(text(R.string.settings_files)).performScrollTo().performClick()
+
+        compose.onNodeWithText("${text(R.string.files_on)}: ${text(R.string.files_all_on_detail)}").assertExists()
+        compose.onNodeWithText("${text(R.string.files_off)}: ${text(R.string.files_installer_detail)}").assertExists()
+        assertEquals(emptyList<SetupAction>(), actions)
+        compose.onNodeWithText(text(R.string.files_all_open)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.files_installer_open)).performScrollTo().performClick()
+
+        assertEquals(listOf(SetupAction.ALL_FILES_ACCESS, SetupAction.INSTALLER_ACCESS), actions)
+    }
+
     @Test
     fun stepsToDoOfferTheirActions() {
         show(NOTHING_SET_UP)

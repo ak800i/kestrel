@@ -3,6 +3,7 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.androidworld.BenchmarkReplay
 import dev.kestrel.eval.report.BuildDecision
 import dev.kestrel.eval.report.Comparison
+import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SeriesName
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
@@ -92,8 +93,12 @@ sealed interface Command {
         val creditBudget: Double? = null,
     ) : Command
 
-    /** The web tasks and their injection fixtures (web research plan) with the scripted model, or [live]; the options are [Poison]'s. */
-    data class Web(
+    /**
+     * The tasks and injection fixtures of `web` (web research plan) or `files` (D56), by their [kind], each run in a session of
+     * its own, with the scripted model or [live]; the options are [Poison]'s.
+     */
+    data class SessionRuns(
+        val kind: SeriesKind,
         val device: String,
         val tasks: List<String>? = null,
         val live: Boolean = false,
@@ -228,6 +233,7 @@ object Arguments {
         "rehearse" to setOf("--device", "--tasks"),
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "web" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
+        "files" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device", "--live"),
         "egress-setup" to setOf("--device"),
         "clock-alarms" to setOf("--device", "--run", "--time", "--label", "--skip-ui", "--case"),
@@ -329,10 +335,10 @@ object Arguments {
             }
             "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE, budget, network)
             "rehearse" -> Command.Rehearse(device(), tasks)
-            "poison", "web" -> {
+            "poison", "web", "files" -> {
                 val resume = options["--resume"]
                 if (resume != null && tasks != null) throw UsageError("--resume runs the runs left of its folder's series: give no --tasks.")
-                if (name == "web") Command.Web(device(), tasks, live, resume, budget) else Command.Poison(device(), tasks, live, resume, budget)
+                if (name == "poison") Command.Poison(device(), tasks, live, resume, budget) else Command.SessionRuns(SeriesKind.of(name), device(), tasks, live, resume, budget)
             }
             "learning" -> Command.Learning(device(), live)
             "egress-setup" -> Command.EgressSetup(device())

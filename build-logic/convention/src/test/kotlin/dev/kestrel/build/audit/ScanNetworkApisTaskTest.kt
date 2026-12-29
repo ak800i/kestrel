@@ -124,6 +124,20 @@ class ScanNetworkApisTaskTest {
         )
     }
 
+    // D56: Kestrel opens Android's installer and never installs by itself, so no rule can allow a session.
+    @Test
+    fun noClassMayUseAnInstallSession() {
+        val installer = "android/content/pm/PackageInstaller"
+        for (name in listOf(gateway, download, pageReader)) {
+            val bytes = classWith(name) { visitMethodInsn(Opcodes.INVOKEVIRTUAL, "android/content/pm/PackageManager", "getPackageInstaller", "()L$installer;", false) }
+
+            val (failure, report) = scanClasses(":core:privacy", mapOf(name to bytes))
+
+            assertEquals("$name.open uses android/content/pm/PackageManager.getPackageInstaller", failure?.message?.substringAfter("\n"))
+            assertEquals("No network API use outside the exceptions.\n\nAn install session is used outside the exceptions:\n$name.open uses android/content/pm/PackageManager.getPackageInstaller\n", report)
+        }
+    }
+
     // The gateway's own package may open sockets, but no WebView, whose loads would go past the gateway.
     @Test
     fun onlyThePageReadersPackageMayUseAWebView() {

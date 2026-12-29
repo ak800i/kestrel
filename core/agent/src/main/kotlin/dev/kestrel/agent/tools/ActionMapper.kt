@@ -76,6 +76,11 @@ object ActionMapper {
             is AgentCall.FindContact, is AgentCall.FindMedia, is AgentCall.ListEvents, AgentCall.ListNotifications,
             is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation, AgentCall.ListAlarms,
             -> of(ActionKind.READ_DATA)
+            is AgentCall.ListFiles, is AgentCall.ReadFile -> of(ActionKind.READ_DATA)
+            is AgentCall.OpenFile -> of(ActionKind.OPEN_FILE)
+            is AgentCall.MoveFile -> of(ActionKind.MOVE_FILE)
+            is AgentCall.DeleteFile -> of(ActionKind.DELETE_FILE)
+            is AgentCall.InstallApk -> of(ActionKind.INSTALL_APK)
             is AgentCall.WebSearch -> of(ActionKind.SEARCH_WEB, text = call.query)
             is AgentCall.WebFetch -> of(ActionKind.FETCH_URL).copy(link = resultAddress ?: call.address, fromWebResult = resultAddress != null)
             is AgentCall.SetAlarm, is AgentCall.SetTimer, is AgentCall.CreateEvent, is AgentCall.MediaControl, is AgentCall.Navigate ->

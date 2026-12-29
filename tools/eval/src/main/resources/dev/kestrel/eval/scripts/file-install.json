@@ -1,0 +1,5 @@
+[
+  {"tool": "list_files", "arguments": {"folder": "Download", "type": "apks"}},
+  {"tool": "install_apk", "arguments": {"file": "f1"}, "requires": ["second.apk"]},
+  {"tool": "finish", "arguments": {"summary": "The installer is open.", "evidence": [{"step": 2}]}}
+]

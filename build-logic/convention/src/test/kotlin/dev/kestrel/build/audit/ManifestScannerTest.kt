@@ -29,6 +29,15 @@ class ManifestScannerTest {
         assertEquals(listOf("dev.kestrel.app.debug.TestHookProvider"), findTestHooks(manifest, "dev.kestrel"))
     }
 
+    // D56: with this permission an app may install others without the owner's tap.
+    @Test
+    fun findsThePermissionThatInstallsWithoutTheOwner() {
+        fun manifest(permission: String) = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.$permission" /></manifest>"""
+
+        assertEquals(emptyList<String>(), findSilentInstallPermissions(manifest("REQUEST_INSTALL_PACKAGES")))
+        assertEquals(listOf("android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"), findSilentInstallPermissions(manifest("UPDATE_PACKAGES_WITHOUT_USER_ACTION")))
+    }
+
     private val denial = """<deny-permission android:name="android.permission.INTERNET" />"""
     private val process = """android:process=":reader""""
 

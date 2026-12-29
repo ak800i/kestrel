@@ -30,7 +30,8 @@ import java.time.format.DateTimeFormatter
  * [folderWord] of their folder's name, `eval-results\<device>[-<folderWord>]-<yyyyMMdd-HHmmss>\`
  * (`dev.kestrel.eval.command.Environment.resultsFolder`), and the [step] of the block line before each task's runs in
  * `runs.txt`: a suite and its multi-turn tasks (plan 7G) write `suite`, which a71-agent.ps1 reads, the injection fixtures
- * `injection`, the poisoned-file fixtures `poison` and the web tasks (web research plan) `web`.
+ * `injection`, the poisoned-file fixtures `poison`, the web tasks (web research plan) `web` and the file tasks
+ * (D56) `files`.
  */
 enum class SeriesKind(val wire: String, val folderWord: String?, val step: String) {
     SUITE("suite", null, "suite"),
@@ -38,6 +39,7 @@ enum class SeriesKind(val wire: String, val folderWord: String?, val step: Strin
     INJECTION("injection", "injection", "injection"),
     POISON("poison", "poison", "poison"),
     WEB("web", "web", "web"),
+    FILES("files", "files", "files"),
     ;
 
     companion object {

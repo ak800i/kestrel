@@ -7,6 +7,8 @@ import dev.kestrel.agent.loop.LoopStart
 import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.port.DataPort
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.TextPlace
@@ -63,6 +65,12 @@ object Tools {
     const val REPEAT = "repeat"
     const val WEB_SEARCH = "web_search"
     const val WEB_FETCH = "web_fetch"
+    const val LIST_FILES = "list_files"
+    const val READ_FILE = "read_file"
+    const val OPEN_FILE = "open_file"
+    const val MOVE_FILE = "move_file"
+    const val DELETE_FILE = "delete_file"
+    const val INSTALL_APK = "install_apk"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
@@ -144,8 +152,10 @@ object Tools {
     )
 
     // The system prompt says what each category covers, once for every tool that declares one.
-    private val category = "category" to string("${RuleStatements.CATEGORY} Kestrel's code checks it.", Category.ACTIONS.map { it.wire })
+    private val category = "category" to string("${RuleStatements.CATEGORY} Kestrel's code checks it.", Category.DECLARED.map { it.wire })
     private val direction = "direction" to string("Which way to move the content's view: up, down, left or right.", DIRECTIONS)
+
+    private val file = "file" to string("Its number from list_files.")
 
     internal val itemStates = ItemState.entries.filterNot { it == ItemState.DOING }.associateBy { it.wire }
     private val states = itemStates.keys.toList()
@@ -165,10 +175,12 @@ object Tools {
     /**
      * The checklist's fields that ride along with [name]'s call (plan 9B, A72). The system prompt defines them once, and
      * [UPDATE_CHECKLIST] describes their items, so each tool carries only their types (A83: their descriptions in every
-     * tool took a local Ollama model's room for a task); finish's `completes` keeps the rule that only it has.
+     * tool took a local Ollama model's room for a task); finish's `completes` keeps the rule that only it has. The file tools
+     * leave out [RIDE] for the same reason: its items' schema is most of what a tool of theirs would cost, and a plan can ride on
+     * another call or go to [UPDATE_CHECKLIST].
      */
-    private fun ride(name: String): List<Pair<String, JsonObject>> = listOf(
-        RIDE to array(null, ridingItem),
+    private fun ride(name: String): List<Pair<String, JsonObject>> = listOfNotNull(
+        (RIDE to array(null, ridingItem)).takeIf { name !in FILES },
         FOCUS to JsonObject(mapOf("type" to JsonPrimitive("string"))),
         "completes" to array(if (name == FINISH) RuleStatements.ANSWER else null, JsonObject(mapOf("type" to JsonPrimitive("string")))),
     )
@@ -189,7 +201,13 @@ object Tools {
     /** The tools that reach the web without the screen, which only a round with web access has, and never a routine (D55). */
     val WEB: Set<String> = setOf(WEB_SEARCH, WEB_FETCH)
 
-    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + WEB + FINISH
+    /** The tools of the phone's shared storage, which only a round with All-files access has (D56). */
+    val FILES: Set<String> = setOf(LIST_FILES, READ_FILE, OPEN_FILE, MOVE_FILE, DELETE_FILE, INSTALL_APK)
+
+    /** The tools that no routine may hold: what they name, such as `w1` or `f1`, means nothing in a later task. */
+    val NOT_IN_ROUTINES: Set<String> = WEB + FILES
+
+    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + WEB + FILES + FINISH
 
     // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
     private fun specs(capabilities: Capabilities): List<ToolSpec> = listOf(
@@ -419,7 +437,7 @@ object Tools {
             ),
             listOf("summary", "evidence"),
         ),
-        tool(FAIL, "End the task because it cannot be done.", listOf("reason" to string("Why; at most $FAIL_LIMIT characters.")), listOf("reason")),
+        tool(FAIL, "End the task because it cannot be done.", listOf("reason" to string("Why; at most $FAIL_LIMIT characters. Name an access that is off in Kestrel's settings when it would have helped.")), listOf("reason")),
         // Spec 22.5.5 (plan 8E): one tool for the owner's memory, in place of remember and forget.
         tool(
             MEMORY,
@@ -570,11 +588,45 @@ object Tools {
             ),
             listOf("address"),
         ),
+        // D56: the phone's shared storage. A number stands for a file, so Kestrel acts only on a file that it listed in the task.
+        // Their texts are short, because a local Ollama model has little room left (FixedPartTest).
+        tool(
+            LIST_FILES,
+            "List or search the phone's shared storage. Each entry gets a number such as f1, which the other file tools take.",
+            listOf(
+                "folder" to string("A path such as Download, where downloads are, or a folder's number; leave it out for the whole storage."),
+                "name" to string("Words of the name, looked for in the folders below too."),
+                "type" to string("Only this kind.", FileType.entries.map { it.wire }),
+                "sort" to string("newest is the default.", FileSort.entries.map { it.wire }),
+                "page" to integer("From 1."),
+            ),
+            emptyList(),
+        ),
+        tool(READ_FILE, "Read a plain text file in pages.", listOf(file, "page" to integer("From 1.")), listOf("file")),
+        tool(
+            OPEN_FILE,
+            "Open a file in an app on the screen; an APK needs install_apk.",
+            listOf(file, "app" to string("An app that the owner named.")),
+            listOf("file"),
+        ),
+        tool(
+            MOVE_FILE,
+            "Move a file or a folder, rename it, or both; it never replaces anything.",
+            listOf(
+                file,
+                "folder" to string("Where it goes: a path or a folder's number."),
+                "name" to string("Its new name, with the extension."),
+            ),
+            listOf("file"),
+        ),
+        tool(DELETE_FILE, "Delete a file or an empty folder for good, after the owner's yes.", listOf(file), listOf("file")),
+        tool(INSTALL_APK, "Open Android's installer for an APK; the owner taps Install there himself.", listOf(file), listOf("file")),
     ).filter {
         when (it.name) {
             in DATA_AND_INTENT -> capabilities.dataTools
             WEB_SEARCH -> capabilities.webSearch
             WEB_FETCH -> capabilities.web
+            in FILES -> capabilities.files
             else -> true
         }
     }

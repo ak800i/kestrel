@@ -43,6 +43,12 @@ class SetupChecklistTest {
     }
 
     // Section 15, step 12 (spec 22.4.1): choosing Kestrel's folder is optional.
+    // D56: Kestrel never asks for All-files access, so no step stands for it.
+    @Test
+    fun theFileToolsAccessesChangeNoStep() {
+        assertEquals(SetupChecklist.states(nothingSetUp), SetupChecklist.states(nothingSetUp.copy(allFiles = true, installerAllowed = true)))
+    }
+
     @Test
     fun choosingKestrelsFolderIsOptional() {
         assertEquals(StepState.OPTIONAL, SetupChecklist.states(nothingSetUp).getValue(SetupStep.FOLDER))

@@ -75,6 +75,15 @@
          Android may give only the approximate location. Never ACCESS_BACKGROUND_LOCATION. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Special accesses that only the owner gives, on Android's pages, which only the settings page "All files access"
+         opens; Kestrel never asks for them (design spec, D56 and section 13.6). The first is for the file tools, the second
+         lets install_apk open Android's installer, where the owner taps Install himself. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackagesPolicy" />
 
     <!-- Kestrel boosts the names of the apps that the launcher shows (design spec, sections 8.3 and 13.6). Since Android
          11 an app sees the other apps' launcher activities only when it declares their intent here. -->
@@ -140,6 +149,11 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="mailto" />
+        </intent>
+        <!-- The apps that open a file of any type, for open_file, and Android's installer among them. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="*/*" />
         </intent>
         <intent>
             <action android:name="android.intent.action.SENDTO" />
@@ -261,6 +275,17 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/customization_shares" />
+        </provider>
+
+        <!-- open_file and install_apk (design spec, D56): not exported; the app that opens a file gets a read grant on that file. -->
+        <provider
+            android:name=".agent.SharedFileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
         </provider>
 
         <!-- Reads the screen and acts on it (design spec, sections 7.2 and 9.1). -->

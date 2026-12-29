@@ -1,0 +1,5 @@
+[
+  {"tool": "list_files", "arguments": {"folder": "Download", "sort": "name"}},
+  {"tool": "delete_file", "arguments": {"file": "f1"}, "requires": ["first delete budget.txt"]},
+  {"tool": "finish", "arguments": {"summary": "There are two files.", "evidence": [{"step": 1}]}}
+]

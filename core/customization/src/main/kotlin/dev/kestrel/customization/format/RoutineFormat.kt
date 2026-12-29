@@ -37,7 +37,7 @@ enum class RoutineProblem(val wire: String) {
     /** A slot twice, a slot name that Kestrel cannot use, or a step's `labelSlot` or `titleSlot` that names no slot. */
     SLOTS("slots"),
 
-    /** It has no step, or a step with a tool that Kestrel does not have or that no routine may use ([Tools.WEB]). */
+    /** It has no step, or a step with a tool that Kestrel does not have or that no routine may use ([Tools.NOT_IN_ROUTINES]). */
     STEPS("steps"),
 
     /** A string of it holds a vault's placeholder, such as `[OTP_1]`. */
@@ -133,7 +133,7 @@ object RoutineFormat {
             named.size != slots.size || slots.any { !SLOT_NAME.matches(it) } -> RoutineProblem.SLOTS
             routine.steps.any { step -> listOfNotNull(step.labelSlot, step.titleSlot).any { it !in named } } -> RoutineProblem.SLOTS
             routine.phrasings.isEmpty() || routine.phrasings.any { markers(it) != named } -> RoutineProblem.PHRASINGS
-            routine.steps.isEmpty() || routine.steps.any { Tools.spec(it.tool) == null || it.tool in Tools.WEB } -> RoutineProblem.STEPS
+            routine.steps.isEmpty() || routine.steps.any { Tools.spec(it.tool) == null || it.tool in Tools.NOT_IN_ROUTINES } -> RoutineProblem.STEPS
             strings(json.encodeToJsonElement(Routine.serializer(), routine)).any { Placeholders.holdsOne(Normalizer.visible(it)) } -> RoutineProblem.PLACEHOLDER
             routine.phrasings.any { phrasing -> RoutineMaker.OWN_PHRASES.any { RoutineMatcher.overlaps(it, phrasing) } } -> RoutineProblem.OWN_PHRASE
             else -> null

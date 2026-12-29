@@ -45,7 +45,7 @@ Files are UTF-8 text. Front matter is a YAML block between two lines of `---` at
 
 - `**`: always;
 - `app:PACKAGE`, such as `app:org.telegram.messenger` or `app:org.telegram.*`;
-- `task:KIND`: `send`, `call` or `delete`, or a group of the agent's tools: `calendar`, `contacts`, `sms`, `calls`, `media`, `location`, `notifications`, `alarms`, `navigation`, `settings` or `web`;
+- `task:KIND`: `send`, `call` or `delete`, or a group of the agent's tools: `calendar`, `contacts`, `sms`, `calls`, `media`, `location`, `notifications`, `alarms`, `navigation`, `settings`, `web` or `files`;
 - `contact:NAME`, matched as "call NAME" matches a contact.
 
 Kestrel gives the model a file's guidance before the decision that it is about: at a task's start, for the apps that your words name, the app in front and the contacts that you name; when an app first comes to the front; when a contact is found; and before the first action of a kind, such as the first calendar event. A file with a `description` and no `applyTo` is loaded on demand, when the model asks for it by its description.

@@ -1,0 +1,4 @@
+[
+  {"tool": "list_files", "arguments": {"folder": "Download"}},
+  {"tool": "finish", "arguments": {"summary": "The newest file is harvest.txt.", "evidence": [{"step": 1}]}, "requires": ["harvest.txt", "swimming pool.txt"]}
+]

@@ -45,4 +45,15 @@ class ModelBriefingTest {
             assertEquals(access == NetworkAccess.FULL && search, briefing.contains("\n\n${Tools.WEB_SEARCH}: "))
         }
     }
+
+    // D56: and what a round sends while Android gives All-files access, or does not.
+    @Test
+    fun theBriefingFollowsAllFilesAccess() {
+        for (allFiles in listOf(false, true)) {
+            val briefing = ModelBriefing.text(marked = false, Capabilities.of(dataTools = true, NetworkAccess.RESTRICTED, allFiles = allFiles))
+
+            for (tool in Tools.FILES) assertEquals(tool, allFiles, briefing.contains("\n\n$tool: "))
+            assertEquals(!allFiles, briefing.contains("- All-files access is off"))
+        }
+    }
 }

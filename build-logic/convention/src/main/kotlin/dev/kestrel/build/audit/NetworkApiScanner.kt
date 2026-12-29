@@ -92,6 +92,18 @@ object WebViewRules {
 }
 
 /**
+ * Android's install sessions install an app from code. Kestrel never installs anything: it opens Android's installer, in
+ * which the owner taps Install himself (design spec, D56 and section 13.2), so no class may use them and no rule excepts one.
+ */
+object InstallSessionRules {
+    private const val PACKAGE_INSTALLER = "android/content/pm/PackageInstaller"
+
+    fun scanner() = NetworkApiScanner(isType = { it.startsWith(PACKAGE_INSTALLER) }) { owner, _, descriptor ->
+        owner.startsWith(PACKAGE_INSTALLER) || descriptor.contains("L$PACKAGE_INSTALLER")
+    }
+}
+
+/**
  * Finds references to network APIs in compiled JVM classes: to the types that [isType] names, and to the calls that
  * [isCall] names by their owner, name and descriptor.
  */

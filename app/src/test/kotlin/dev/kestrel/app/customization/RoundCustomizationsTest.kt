@@ -513,13 +513,13 @@ class RoundCustomizationsTest {
     fun aSessionsOverridesChangeOnlyItsRoundsModeAndAgentFreeApps() {
         val settings = AgentSettings(SafetySettings(mode = Mode.STANDARD), AgentFreeApps(removed = setOf(TESTAPP, "org.example")), datamarking = true)
 
-        val applied = RoundOverrides("full-auto", listOf(TESTAPP)).applied(settings)
+        val applied = RoundOverrides("full-auto", listOf(TESTAPP)).applied(settings, CustomizationContext.Owner)
 
         assertEquals(Mode.FULL_AUTO, applied.safety.mode)
         assertTrue(applied.agentFree.isAgentFree(TESTAPP))
         assertEquals(setOf("org.example"), applied.agentFree.removed)
         assertTrue(applied.datamarking)
-        assertEquals(settings, RoundOverrides.NONE.applied(settings))
+        assertEquals(settings, RoundOverrides.NONE.applied(settings, CustomizationContext.Owner))
         assertEquals(listOf("standard", "relaxed", "full-auto"), Mode.entries.map(RoundOverrides::word))
         assertThrows(IllegalArgumentException::class.java) { RoundOverrides("careless") }
     }

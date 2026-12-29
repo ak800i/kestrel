@@ -25,7 +25,7 @@ internal object RoutineRequest {
      * it as it did in the recorded task, and a call of the others names something by a number or a date of that day. Only
      * `find_contact` stays, because a task looks up the person that the owner named.
      */
-    val UNREPEATABLE: Set<String> = Tools.WEB + setOf(
+    val UNREPEATABLE: Set<String> = Tools.NOT_IN_ROUTINES + setOf(
         Tools.FIND_MEDIA, Tools.LIST_EVENTS, Tools.LIST_NOTIFICATIONS, Tools.LIST_SMS, Tools.LIST_CALLS, Tools.GET_LOCATION, Tools.LIST_ALARMS,
         Tools.SHARE_MEDIA, Tools.CREATE_EVENT, Tools.DELETE_CONTACT, Tools.REPEAT,
     )

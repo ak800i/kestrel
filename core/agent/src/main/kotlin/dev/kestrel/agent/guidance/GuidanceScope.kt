@@ -42,6 +42,7 @@ enum class TaskScope(val wire: String) {
     NAVIGATION("navigation"),
     SETTINGS("settings"),
     WEB("web"),
+    FILES("files"),
     ;
 
     companion object {
@@ -59,7 +60,7 @@ enum class TaskScope(val wire: String) {
             Tools.NAVIGATE to NAVIGATION,
             Tools.OPEN_SETTINGS to SETTINGS,
             Tools.OPEN_URL to WEB, Tools.WEB_SEARCH to WEB, Tools.WEB_FETCH to WEB,
-        )
+        ) + Tools.FILES.associateWith { FILES }
 
         private val BY_CATEGORY = mapOf(Category.SENDING to SEND, Category.CALLS to CALL, Category.DELETING to DELETE)
 

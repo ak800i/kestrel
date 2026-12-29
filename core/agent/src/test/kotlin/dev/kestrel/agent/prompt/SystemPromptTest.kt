@@ -24,7 +24,7 @@ class SystemPromptTest {
     @Test
     fun thePromptNamesEveryCategoryAndHoldsNothingThatChangesPerTask() {
         val full = SystemPrompt.of(RESTRICTED, marked = false)
-        Category.ACTIONS.forEach { assertTrue(it.wire, full.contains(it.wire)) }
+        Category.DECLARED.forEach { assertTrue(it.wire, full.contains(it.wire)) }
         assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(full))
         // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, plan 9A's
         // alarm rule, which names the clock app that the owner names, past 9,000, and plan 9B's checklist that rides along with
@@ -34,10 +34,10 @@ class SystemPromptTest {
         // and A85's rule that a saved name is the owner's whole name past 10,500, and A88's protected category, which names
         // granting Android permissions and leaves out an app's own terms, past 10,700, and 1.3.2's rules for questions and
         // summaries that work by ear past 10,800, and 1.3.3's exact answer of a question past 10,950, and 1.4.0's line on web
-        // access past 11,150.
+        // access past 11,150, and 1.5.0's line on All-files access past 11,350.
         for (capabilities in listOf(RESTRICTED, WEB, Capabilities.ALL)) {
             val length = SystemPrompt.of(capabilities, marked = false).length
-            assertTrue(length.toString(), length in 3_500..11_350)
+            assertTrue(length.toString(), length in 3_500..11_750)
         }
     }
 
@@ -67,7 +67,7 @@ class SystemPromptTest {
     fun webAccessChangesOnlyItsOwnLineOfThePrompt() {
         for (marked in listOf(false, true)) {
             val off = SystemPrompt.of(RESTRICTED, marked)
-            val changed = listOf(WEB to "web", Capabilities.ALL to "web-search").map { (capabilities, file) ->
+            val changed = listOf(WEB to "web", SEARCH to "web-search").map { (capabilities, file) ->
                 val on = SystemPrompt.of(capabilities, marked)
                 assertEquals(SystemPromptTest::class.java.getResource("/golden/system-prompt-$file${if (marked) "-marked" else ""}.txt")!!.readText(), on + "\n")
                 assertEquals(on.lines().size, off.lines().size)
@@ -86,14 +86,31 @@ class SystemPromptTest {
         }
     }
 
+    // D56: All-files access changes one line of the prompt, whatever the web access: how to use the file tools, or that there
+    // are none, that Kestrel never asks for them, and where the owner can turn them on.
+    @Test
+    fun allFilesAccessChangesOnlyItsOwnLineOfThePrompt() {
+        for (web in listOf(RESTRICTED, WEB, SEARCH)) {
+            for (marked in listOf(false, true)) {
+                val on = SystemPrompt.of(web.copy(files = true), marked)
+                val (used, off) = on.lines().zip(SystemPrompt.of(web, marked).lines()).single { (one, other) -> one != other }
+
+                assertTrue(Tools.FILES.all { it in used })
+                // A plain fact: an order what to do about it made the model give up or take other steps (AndroidWorld, 29 December 2026).
+                assertEquals("- All-files access is off in Kestrel's settings, so Kestrel has no file tools.", off)
+                if (web == RESTRICTED) assertEquals(SystemPromptTest::class.java.getResource("/golden/system-prompt-files${if (marked) "-marked" else ""}.txt")!!.readText(), on + "\n")
+            }
+        }
+    }
+
     // D55: without data tools Kestrel works only through the screen, so its prompt says nothing of web access.
     @Test
-    fun thePromptWithoutDataToolsIsTheSameForEitherNetworkAccess() {
+    fun thePromptWithoutDataToolsSaysNothingOfWebOrFileAccess() {
         for (marked in listOf(false, true)) {
-            val prompts = NetworkAccess.entries.map { SystemPrompt.of(Capabilities.of(dataTools = false, it, webSearch = true), marked) }
+            val prompts = NetworkAccess.entries.map { SystemPrompt.of(Capabilities.of(dataTools = false, it, webSearch = true, allFiles = true), marked) }
 
             assertEquals(1, prompts.distinct().size)
-            assertFalse(prompts.first().contains("Web access"))
+            assertFalse(prompts.first().contains("Web access") || prompts.first().contains("All-files access"))
         }
     }
 
@@ -133,6 +150,7 @@ class SystemPromptTest {
     companion object {
         private val RESTRICTED = Capabilities(dataTools = true)
         private val WEB = Capabilities(dataTools = true, web = true)
+        private val SEARCH = Capabilities(dataTools = true, web = true, webSearch = true)
 
         // The data and intent tools that the full prompt does not name, which only their own descriptions describe.
         private val NOT_NAMED_IN_THE_PROMPT = Tools.DATA_AND_INTENT - setOf(

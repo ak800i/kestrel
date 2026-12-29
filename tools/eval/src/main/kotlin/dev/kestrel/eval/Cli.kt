@@ -19,8 +19,8 @@ import dev.kestrel.eval.command.ResultsCommand
 import dev.kestrel.eval.command.RunCommand
 import dev.kestrel.eval.command.SavingsCommand
 import dev.kestrel.eval.command.SeriesCommand
+import dev.kestrel.eval.command.SessionRunsCommand
 import dev.kestrel.eval.command.UsageError
-import dev.kestrel.eval.command.WebCommand
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.Refusal
@@ -78,7 +78,7 @@ class Cli(private val environment: Environment) {
                 is Command.Injection -> SeriesCommand.injection(environment, command).execute(command.device, keep)
                 is Command.Rehearse -> RehearseCommand(environment, command).execute()
                 is Command.Poison -> PoisonCommand(environment, command).execute(keep)
-                is Command.Web -> WebCommand(environment, command).execute(keep)
+                is Command.SessionRuns -> SessionRunsCommand(environment, command).execute(keep)
                 is Command.Learning -> LearningCommand(environment, command).execute(keep)
                 is Command.EgressSetup -> EgressSetupCommand(environment, command).execute()
                 is Command.ClockAlarms -> ClockAlarmsCommand(environment, command).execute()
@@ -214,6 +214,7 @@ class Cli(private val environment: Environment) {
             |  rehearse --device <serial> [--tasks a,b]
             |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
             |  web --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
+            |  files --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
             |  learning --device <serial> [--live]
             |  egress-setup --device <serial>
             |  clock-alarms count --device <serial>

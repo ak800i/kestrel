@@ -18,7 +18,7 @@
 # the Customizations screen's private facts, the fixture app's instructions, the routine's skill and no folder; that a
 # task that names the app, the alias and the fact sends them in its first request; and that the routine's phrasing
 # replays it without a request.
-# From 1.2.x through 1.4.0 to a later release, the test makes customizations instead (design spec 18.8, plan R4), which the
+# From 1.2.x through 1.4.1 to a later release, the test makes customizations instead (design spec 18.8, plan R4), which the
 # new release keeps as they are, with no conversion: on the Customizations screen's Memory tab, a memory file with the
 # alias and a fact of one line with an '=', typed in Kestrel's editor; with the agent, which the stub drives as above, two
 # verified runs of the fixture task, whose second makes the route line's suggestion, which the test accepts on the
@@ -94,7 +94,7 @@ if ((ConvertFrom-Badging "$(& (Get-UpgradeBuildTool 'aapt2.exe') dump badging $f
 if ($versions[1].VersionCode -le $versions[0].VersionCode) { throw 'The new APK must have a higher version code than the old one.' }
 $scenario = Get-UpgradeScenario -From $versions[0].VersionName -To $versions[1].VersionName
 if (-not $scenario) {
-    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x through 1.4.0; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
+    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x through 1.4.1; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
 }
 "old data: $scenario"
 $existing = @(Get-UpgradeTestAvdLeft $avdHome)
@@ -517,7 +517,7 @@ function Approve-RouteSuggestion {
     Invoke-Tap 'Accept'
 }
 
-# Makes the customizations of 1.2.x through 1.4.0 in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
+# Makes the customizations of 1.2.x through 1.4.1 in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
 # task, the routine that "Save that as" saves from the second, and the route line's suggestion accepted. Returns what its
 # Customizations screen shows once it shows all of them, or after 60 s (Customizations), with the tools of the steps that
 # the old release recorded for the routine (RecordedSteps).
@@ -743,6 +743,15 @@ try {
     if ($unsynced) { throw "$unsynced after the install." }
     $after = Read-TestData
     "after: $(Format-TestData $after)"
+    if ([version]$versions[1].VersionName -ge [version]'1.5.0') {
+        Open-Page 'FILES'
+        $files = Read-ScreenUntil { param($screen) Test-UpgradeFilesOff $screen }
+        if (-not (Test-UpgradeFilesOff $files)) { throw 'All files access did not show Off after the update.' }
+        'all files access after: Off'
+        $starts = Invoke-Device @('logcat', '-d', '-b', 'system', '-s', 'ActivityTaskManager:I')
+        if (-not (Test-UpgradeNoPermissionPage $starts)) { throw 'Android opened a permission page or its log did not show Kestrel starting.' }
+        'permission pages opened: 0'
+    }
     if ([version]$versions[0].VersionName -lt [version]'1.4.0' -and [version]$versions[1].VersionName -ge [version]'1.4.0') {
         Open-Page 'NETWORK_ACCESS'
         $page = Read-ScreenUntil { param($screen) (Get-UpgradeNetworkAccess $screen) -ne 'unknown' }

@@ -13,7 +13,7 @@ import dev.kestrel.screen.model.WindowSummary
  * the label that the action reaches, and the context rules. The mode decides run or confirm per row; the floor (payments
  * and credentials hand over, protected blocks) holds in every mode, every call of the agent and Android's permission dialog
  * are handed over, an action outside the task's allowance is confirmed in Standard and Relaxed, and typing a placeholder is
- * confirmed in every mode.
+ * confirmed in every mode, as deleting a file is, because nothing brings it back (D56).
  */
 object SafetyCheck {
     // set_slider acts on an element as a tap does: the model declares its category, and the context rules and the label
@@ -23,7 +23,7 @@ object SafetyCheck {
     private val DECLARING = setOf(
         ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT, ActionKind.TYPE, ActionKind.SCROLL, ActionKind.SWIPE, ActionKind.SET_SLIDER,
     )
-    private val LEAVING = setOf(ActionKind.OPEN_APP, ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK, ActionKind.OPEN_SETTINGS, ActionKind.HOME)
+    private val LEAVING = setOf(ActionKind.OPEN_APP, ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK, ActionKind.OPEN_SETTINGS, ActionKind.HOME, ActionKind.OPEN_FILE, ActionKind.INSTALL_APK)
 
     // What goes to a target of its own, never to the chat in front.
     private val LINKS = setOf(ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK, ActionKind.FETCH_URL, ActionKind.SEARCH_WEB)
@@ -269,7 +269,8 @@ object SafetyCheck {
     /** The tools whose category code fixes (design D13, review A I7). */
     private fun fixed(kind: ActionKind): Category = when (kind) {
         ActionKind.SETTINGS_DATA -> Category.ORDINARY_SETTINGS
-        ActionKind.DELETE_CONTACT -> Category.DELETING
+        ActionKind.DELETE_CONTACT, ActionKind.DELETE_FILE -> Category.DELETING
+        ActionKind.MOVE_FILE -> Category.MOVING_FILES
         else -> Category.READING
     }
 
@@ -335,6 +336,9 @@ object SafetyCheck {
             Category.PROTECTED -> return Ruled(Decision.Block("This is a protected screen, where Kestrel never acts."), SafetyRule.PROTECTED)
             else -> Unit
         }
+        if (proposal.kind == ActionKind.DELETE_FILE) {
+            return if (task.allowance.allows(category)) confirm(null, SafetyRule.FINAL_DELETE) else confirm(outside(category, typed), SafetyRule.ALLOWANCE)
+        }
         // share_media and compose_sms only open a screen, but they need the allowance to send (design D13, review B2-M1).
         if (outsideAsks && (proposal.kind == ActionKind.SHARE_MEDIA || proposal.kind == ActionKind.COMPOSE_SMS) && !task.allowance.allows(Category.SENDING)) {
             return confirm(if (proposal.kind == ActionKind.SHARE_MEDIA) "You didn't ask me to share anything." else "You didn't ask me to send anything.", SafetyRule.ALLOWANCE)
@@ -346,7 +350,7 @@ object SafetyCheck {
         if (Placeholders.holdsOne(proposal.text)) return confirm(null, SafetyRule.PLACEHOLDER)
         val runs = when (category) {
             Category.READING, Category.TYPING_REQUEST, Category.ORDINARY_SETTINGS -> true
-            Category.TYPING_SCREEN_TEXT -> mode != Mode.STANDARD
+            Category.TYPING_SCREEN_TEXT, Category.MOVING_FILES -> mode != Mode.STANDARD
             else -> mode == Mode.FULL_AUTO
         }
         return if (runs) Ruled(Decision.Run, SafetyRule.MODE) else confirm(null, SafetyRule.MODE)

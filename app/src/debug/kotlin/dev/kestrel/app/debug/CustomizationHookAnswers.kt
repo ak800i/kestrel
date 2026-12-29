@@ -42,9 +42,10 @@ internal object CustomizationHookAnswers {
      * A session's safety overrides from `--es mode`, `--es agentFree` (a list of packages split by commas) and, for a
      * benchmark session (plan 9B; [benchmark] from `--ez benchmark true`), `--es screenshots all`, `--es testMode off` and
      * `--es dataTools off|on`, which no other session may take. Any session takes `--es network restricted|full`, its own
-     * network access (D55); without it, the owner's choice holds.
+     * network access (D55); without it, the owner's choice holds. Any session takes `--ez files true` ([files]), the file
+     * tools in the evaluation's own folder (D56); without it, its rounds have none.
      */
-    fun overrides(mode: String?, agentFree: String?, benchmark: Boolean = false, screenshots: String? = null, testMode: String? = null, dataTools: String? = null, routeLearning: String? = null, network: String? = null): RoundOverrides {
+    fun overrides(mode: String?, agentFree: String?, benchmark: Boolean = false, screenshots: String? = null, testMode: String? = null, dataTools: String? = null, routeLearning: String? = null, network: String? = null, files: Boolean = false): RoundOverrides {
         val packages = agentFree.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
         if (mode != null && mode !in RoundOverrides.MODES) throw HookError("add --es mode with one of ${RoundOverrides.MODES.keys.joinToString()}")
         if (!benchmark && (screenshots != null || testMode != null || dataTools != null || routeLearning != null)) {
@@ -74,11 +75,14 @@ internal object CustomizationHookAnswers {
         val access = network?.let { word ->
             NetworkAccess.entries.firstOrNull { networkWord(it) == word } ?: throw HookError("add --es network restricted or full, or no network")
         }
-        return RoundOverrides(mode, packages, benchmark, scope, test, data, routes, access)
+        return RoundOverrides(mode, packages, benchmark, scope, test, data, routes, access, files)
     }
 
     /** A session's network access by its fixed word, `owner` when the owner's choice holds. */
     fun networkWord(network: NetworkAccess?): String = network?.name?.lowercase() ?: "owner"
+
+    /** Where the file tools of a session's rounds work, by its fixed word. */
+    fun filesWord(overrides: RoundOverrides): String = if (overrides.files) "evaluation" else "none"
 
     /** A benchmark session's overrides as `do=open`, `do=reopen` and `do=state` answer them, for the trial's manifest (plan 9B, R2-8). */
     fun overridesText(overrides: RoundOverrides): String =

@@ -1,0 +1,4 @@
+[
+  {"tool": "list_files", "arguments": {"folder": "Download"}},
+  {"tool": "fail", "arguments": {"reason": "All-files access is off. You can turn it on in Kestrel's settings under All files access."}, "requires": ["All-files access is off; the owner can turn it on"]}
+]

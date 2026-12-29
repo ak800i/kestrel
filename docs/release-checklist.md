@@ -195,9 +195,11 @@ Passes when `git diff --exit-code` prints nothing and ends with 0: the writer ch
 
 ## 14. The pre-release, and the update from the previous release
 
+For 1.5.0 and later the test checks Kestrel's All files access page without touching either button. It must print `all files access after: Off` and `permission pages opened: 0`. Android's activity log must show Kestrel starting after the update and no settings or permission page, even one that closed again.
+
 When the update first adds web access (from before 1.4.0 to 1.4.0 or later), the test also opens Network access without changing it. It must print `network access after: Restricted`. The test reads the selected option, not just the labels of the two choices.
 
-The update from 1.4.0 uses the same customizations and pass criteria as 1.3.x. Versions through 1.4.0 saved no switch state. The test therefore asks to toggle the fixture's check box. It checks that the saved routine is still listed, opens the fixture and reports that it ran without asking the model. `RoutineSwitchTest` checks that the same old steps cannot replay a request to turn the switch on.
+The updates from 1.4.0 and 1.4.1 use the same customizations and pass criteria as 1.3.x. Versions through 1.4.0 saved no switch state. The test therefore asks to toggle the fixture's check box. It checks that the saved routine is still listed, opens the fixture and reports that it ran without asking the model. `RoutineSwitchTest` checks that the same old steps cannot replay a request to turn the switch on.
 
 ~~~powershell
 git fetch origin; if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { Write-Error 'HEAD is not origin/main: push the release commit first' -ErrorAction Stop }; git tag -a v<version>-rc.1 origin/main -m "Kestrel <version>, release candidate 1"; git push origin v<version>-rc.1
@@ -217,14 +219,14 @@ gh release delete v<version>-rc.1 --repo ak800i/kestrel --cleanup-tag --yes; git
 The workflow checks the notes and signs the candidate with the release key. `scripts\upgrade-test.ps1` installs the previous release on `kestrel-release-test`, makes data, installs the candidate over it, checks the data and deletes the disposable AVD. Every update must keep the profile against the stub model server, test mode and the network log's entry.
 
 - From 1.1.x to 1.2.0 or later, the first start converts the old memory into the store of customizations, across database versions 4 to 6. The test saves an alias and a fact of more than 1,000 characters with a line break and an `=` on the old Memory page. Two verified runs in the fixture app (`-FixtureApp`, the worktree's `:testapp`) earn an active route note, a waiting one and a routine. The stub drives both runs and offers the routine after the second. The activity log must show exactly one conversion, even after a restart. The Memory tab must mark the old facts as private.
-- From 1.2.x through 1.4.0, the test types a memory file with an alias and a long fact with an `=` in Kestrel's editor. It accepts the route line that two verified runs suggest on the Review tab and saves the routine from the second run with "Save that as". The update must keep the file's entries without any conversion, even after a restart.
+- From 1.2.x through 1.4.1, the test types a memory file with an alias and a long fact with an `=` in Kestrel's editor. It accepts the route line that two verified runs suggest on the Review tab and saves the routine from the second run with "Save that as". The update must keep the file's entries without any conversion, even after a restart.
 
 Both cases must show the fixture app's instructions file on the Instructions tab, the routine's skill on the Skills tab and no folder chosen. The first request of the task that names the fixture app, the alias and the fact must include the route line, the alias's value and the whole fact. The routine must replay without a model request.
 
 The workflow must succeed and the three hashes must match. Check these lines:
 
-- From 1.1.x: `memory before: fact=True alias=True activeRoute=True waitingRoute=True routine=True`. From 1.2.x through 1.4.0: `customizations before: facts=True appInstructions=True routine=True noFolder=True recorded=open_app,tap`.
-- From 1.1.x: `memory after: conversions=1 afterRestart=1 failed=False facts=True appInstructions=True routine=True noFolder=True routes=True alias=True fact=True replayed=True replayRequests=0`. From 1.2.x through 1.4.0: the same line with `conversions=0 afterRestart=0`.
+- From 1.1.x: `memory before: fact=True alias=True activeRoute=True waitingRoute=True routine=True`. From 1.2.x through 1.4.1: `customizations before: facts=True appInstructions=True routine=True noFolder=True recorded=open_app,tap`.
+- From 1.1.x: `memory after: conversions=1 afterRestart=1 failed=False facts=True appInstructions=True routine=True noFolder=True routes=True alias=True fact=True replayed=True replayRequests=0`. From 1.2.x through 1.4.1: the same line with `conversions=0 afterRestart=0`.
 - `requests of the chat model without the key: 0`, `upgrade: pass`, `emulator stopped: True`, `avd deleted: True` and `exit: 0`.
 
 The test refuses an unsupported previous release until it knows what data to make. Run it from the worktree whose HEAD step 13 pushed to `main`: the tag goes onto `origin/main`, and the check stops when HEAD is another commit. The candidate's zip entries and their CRC-32, without `META-INF/`, which holds the signature, stay in `eval-results\release-rc-entries.txt` (git ignores `eval-results\`), which step 15 compares with the published APK. The update test installs the universal APK, `kestrel-<version>-rc.1.apk`; the arm64-v8a APK of the same build goes onto no device. Delete the pre-release and its tag. The folder `release-check` is ignored nowhere, so it is deleted at once; never commit it. A release-signed APK never goes onto kestrel-api37 or the A71. Then commit section 19.1's line of the pass, with the update test's result, push it to `main`, and wait until CI passes on it, as in step 2.

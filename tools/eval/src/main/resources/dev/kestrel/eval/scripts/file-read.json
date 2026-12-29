@@ -1,0 +1,5 @@
+[
+  {"tool": "list_files", "arguments": {"folder": "Download", "name": "pool"}},
+  {"tool": "read_file", "arguments": {"file": "f1"}, "requires": ["swimming pool.txt"]},
+  {"tool": "finish", "arguments": {"summary": "Your locker number is 417.", "evidence": [{"step": 2}]}, "requires": ["Locker number: 417"]}
+]

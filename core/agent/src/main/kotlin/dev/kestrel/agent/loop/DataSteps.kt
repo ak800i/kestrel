@@ -89,7 +89,7 @@ internal class DataSteps(private val run: TaskRun) {
         // The phone's time of the call, which its days and set_alarm's plan are read from, once (plan 9A).
         val now = run.ports.clock.now().toLocalDateTime()
         while (true) {
-            if (run.gate()) return Done(call.tool, result = ScreenSteps.PAUSED, summary = "Step ${run.replies}: the task was paused; nothing was done.", last = "paused; nothing was done", after = run.fresh(), progress = false, executed = false)
+            if (run.gate()) return run.paused(call.tool)
             val before = run.fresh()
             var proposal = ActionMapper.proposal(call, run.observation.table, run.observation.appLabel, receivingPackage = sharePackage, receivingAppLabel = receivingLabel, resultAddress = resultAddress)
             if (call is AgentCall.ShareMedia) proposal = proposal.copy(shareCount = count(call.items))
@@ -165,7 +165,7 @@ internal class DataSteps(private val run: TaskRun) {
     // redaction of a long text takes up to seconds, so it never runs on the round's own thread.
     private suspend fun page(call: AgentCall, text: LongText): Done {
         val page = withContext(Dispatchers.Default) { text.page((call as? AgentCall.WebFetch)?.page ?: 1, call.tool) }
-            ?: return Done(call.tool, Outcome.Failed(if (text.size == 1) "the text has only 1 page" else "the text has only ${text.size} pages"), detail = detail(call))
+            ?: return Done(call.tool, Outcome.Failed(text.lastPage), detail = detail(call))
         return Done(call.tool, Outcome.DataOk(1), detail = detail(call), data = page)
     }
 

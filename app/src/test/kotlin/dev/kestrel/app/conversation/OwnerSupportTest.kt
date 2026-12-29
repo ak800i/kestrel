@@ -30,6 +30,24 @@ class OwnerSupportTest {
         assertTrue(given.isCompleted)
     }
 
+    // D56: the installer's pages follow one another with a moment between them, and Play Protect may ask in the middle.
+    @Test
+    fun theInstallersHandOverEndsByItselfOnlyOnceTheOwnerHasLeftTheInstaller() = runTest {
+        var front: String? = "com.google.android.packageinstaller"
+        val left = async { awaitInstallerLeft { front } }
+
+        for (now in listOf(front, "com.android.vending", "com.google.android.gms", null, "com.android.systemui")) {
+            front = "com.android.launcher3"
+            advanceTimeBy(700)
+            front = now
+            advanceTimeBy(5_000)
+            assertFalse("$now", left.isCompleted)
+        }
+        front = "com.example.shopping"
+        advanceTimeBy(2_000)
+        assertTrue(left.isCompleted)
+    }
+
     @Test
     fun aCallHandOverEndsByItselfOnlyWhenTheOwnerPlacesTheCall() = runTest {
         val calls = MutableStateFlow(CallState.IDLE)

@@ -5,6 +5,8 @@ import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.loop.LoopStart
 import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
@@ -232,6 +234,42 @@ sealed interface AgentCall {
         private companion object {
             val NUMBER = Regex("w[0-9]+")
         }
+    }
+
+    /** A call of a file tool (D56). A `file` is the number that `list_files` gave a file or a folder in this task, such as `f1`. */
+    sealed interface OnFiles : AgentCall
+
+    /** [folder] is a path below the shared storage or a folder's number, and null the whole storage; with [name] it is searched with all below it. */
+    data class ListFiles(val folder: String?, val name: String?, val type: FileType?, val sort: FileSort, val page: Int = 1) : OnFiles {
+        override val tool: String get() = Tools.LIST_FILES
+
+        override fun toString(): String = "ListFiles(folder=${folder?.length ?: 0} chars, name=${name?.length ?: 0} chars, type=$type, sort=$sort, page=$page)"
+    }
+
+    data class ReadFile(val file: String, val page: Int = 1) : OnFiles {
+        override val tool: String get() = Tools.READ_FILE
+    }
+
+    /** [app] is the app that the owner named, or null to let Android choose. */
+    data class OpenFile(val file: String, val app: String? = null) : OnFiles {
+        override val tool: String get() = Tools.OPEN_FILE
+
+        override fun toString(): String = "OpenFile(file=$file, app=${app?.length ?: 0} chars)"
+    }
+
+    /** At least one of [folder], where the file goes, and [name], its new name. */
+    data class MoveFile(val file: String, val folder: String?, val name: String?) : OnFiles {
+        override val tool: String get() = Tools.MOVE_FILE
+
+        override fun toString(): String = "MoveFile(file=$file, folder=${folder?.length ?: 0} chars, name=${name?.length ?: 0} chars)"
+    }
+
+    data class DeleteFile(val file: String) : OnFiles {
+        override val tool: String get() = Tools.DELETE_FILE
+    }
+
+    data class InstallApk(val file: String) : OnFiles {
+        override val tool: String get() = Tools.INSTALL_APK
     }
 
     data class MediaControl(val action: MediaAction) : AgentCall {

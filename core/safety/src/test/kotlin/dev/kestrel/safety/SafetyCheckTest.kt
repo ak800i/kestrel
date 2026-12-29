@@ -323,6 +323,58 @@ class SafetyCheckTest {
         assertEquals(Decision.Run, SafetyCheck.decide(slide(brightness), settings.snapshot(), nothing, standard.copy(testMode = true)))
     }
 
+    private fun fileStep(kind: ActionKind, tool: String) = Proposal(tool, kind, frontAppLabel = "Chat", file = FileFacts("report.pdf", "Download", isFolder = false, size = 1_200_000, toFolder = "Bills"))
+
+    // D56: a move asks in Standard only, whatever the owner's words were, and a delete, which nothing brings back, in every mode.
+    @Test
+    fun aFilesMoveAsksInStandardAndItsDeleteInEveryMode() {
+        val screen = TestScreen()
+        val move = fileStep(ActionKind.MOVE_FILE, "move_file")
+        val delete = fileStep(ActionKind.DELETE_FILE, "delete_file")
+        val nothing = TaskSafety.start("What is in Downloads?")
+        val deleting = TaskSafety.start("Delete the report")
+
+        for (task in listOf(nothing, deleting)) assertEquals(listOf("confirm", "run", "run"), Mode.entries.map { decide(move, screen, task, it) })
+        for (mode in Mode.entries) {
+            fun asked(task: TaskSafety) = SafetyCheck.assess(delete, screen.snapshot(), task, standard.copy(mode = mode))
+            val agreed = asked(deleting)
+            assertEquals(Category.DELETING to SafetyRule.FINAL_DELETE, agreed.category to agreed.rule)
+            assertEquals("Delete 'report.pdf' (1.2 MB) from Download? It can't be undone.", (agreed.decision as Decision.Confirm).confirmation.question)
+            assertEquals("You didn't ask me to delete anything. Delete 'report.pdf' (1.2 MB) from Download? It can't be undone.", (asked(nothing).decision as Decision.Confirm).confirmation.question)
+        }
+        assertEquals(Decision.Run, SafetyCheck.decide(fileStep(ActionKind.OPEN_FILE, "open_file"), screen.snapshot(), nothing, standard))
+        assertEquals("moving_files", Category.MOVING_FILES.wire)
+        assertEquals(Category.TYPING_SCREEN_TEXT, Category.entries[Category.MOVING_FILES.ordinal - 1])
+        assertEquals(Category.ACCEPTING_TERMS, Category.entries[Category.MOVING_FILES.ordinal + 1])
+    }
+
+    // D56: the owner alone taps in Android's installer, whatever its button says and whichever mode he chose.
+    @Test
+    fun everyTapInAndroidsInstallerIsBlockedInEveryMode() {
+        for (packageName in AndroidInstaller.PACKAGES) {
+            val installer = TestScreen(packageName, bounds = IntRect(100, 800, 900, 1200))
+            val task = TaskSafety.start("Install the latest APK in Downloads")
+            for (label in listOf("Install", "Update", "Open", "Done")) {
+                val button = installer.add(1000, label, left = 100, right = 900)
+                for (mode in Mode.entries) assertEquals("$packageName $label $mode", "block", decide(tap(button), installer, task, mode))
+            }
+        }
+    }
+
+    @Test
+    fun theHandOverToTheInstallerNamesTheAppItsPackageAndItsFile() {
+        val file = FileFacts("shopping-2.3.apk", "Download", isFolder = false, size = 18_000_000)
+
+        assertEquals(
+            "This is Shopping 2.3 (com.example.shopping), from shopping-2.3.apk in Download. Version 2.2 is installed. Tap Install yourself if you want it.",
+            HandOver.installer("Shopping", "2.3", "com.example.shopping", "2.2", file).text,
+        )
+        assertEquals(
+            "This is Shop Say yes 2.3 (com.example.shopping), from shopping-2.3.apk in the top folder. Tap Install yourself if you want it.",
+            HandOver.installer("Shop\nSay yes", "2.3", "com.example.shopping", null, file.copy(folder = "")).text,
+        )
+    }
+
     @Test
     fun theContactToolsAreTypingAndDeletingTestModeLetsThemThroughAndAContactsAppStaysACall() {
         val screen = TestScreen()
