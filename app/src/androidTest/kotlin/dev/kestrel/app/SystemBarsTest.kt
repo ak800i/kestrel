@@ -24,9 +24,9 @@ import org.junit.Test
 /**
  * Kestrel's full-screen activities draw edge to edge, under transparent system bars, so the bars' icons must stay readable
  * over what Kestrel draws there, in Android's light and dark mode alike (release 1.2.1: in dark mode the owner's phone drew
- * white icons over Kestrel's light screens). Each activity draws its window's background in Kestrel's look, and its bars'
- * icons follow that drawn colour: dark icons (`APPEARANCE_LIGHT_*`) over Kestrel's light background, in both modes. With
- * two- or three-button navigation, Android's scrim behind the buttons follows them too. Each test puts the UI mode and the
+ * white icons over screens that were light then). Each activity draws its window's background in Kestrel's look, which follows
+ * the mode, and its bars' icons follow that drawn colour: dark icons (`APPEARANCE_LIGHT_*`) over the light background, and
+ * light ones over the dark. With two- or three-button navigation, Android's scrim behind the buttons follows them too. Each test puts the UI mode and the
  * navigation mode back, and waits until they are back.
  */
 class SystemBarsTest {
@@ -51,7 +51,7 @@ class SystemBarsTest {
     fun theBarsFollowKestrelsDrawnBackgroundInDarkMode() = checkEveryScreen(night = true)
 
     @Test
-    fun theNavigationBarKeepsALightScrimBehindThreeButtons() {
+    fun theNavigationBarsScrimBehindThreeButtonsFollowsTheMode() {
         val before = Navigation.read()
         assumeTrue("This device has no navigation-mode overlays to switch", before != null)
         try {
@@ -66,7 +66,7 @@ class SystemBarsTest {
                                 ?.let { (it.background as? ColorDrawable)?.color }
                                 ?.takeIf { android.graphics.Color.alpha(it) > 0 }
                         }
-                        assertTrue("${screen.simpleName}'s scrim is light behind dark icons", Color(scrim).luminance() > HALF)
+                        assertEquals("${screen.simpleName}'s scrim fits its icons, night=$night", !night, Color(scrim).luminance() > HALF)
                     }
                 }
             }
@@ -83,15 +83,11 @@ class SystemBarsTest {
                     val name = screen.simpleName
                     assertEquals("$name runs in the night mode of the test", night, activity.resources.configuration.isNightModeActive)
                     val drawn = (activity.window.decorView.background as? ColorDrawable)?.color
-                    assertEquals("$name draws the background that its bars' icons follow", KestrelLook.colors.background.toArgb(), drawn)
-                    assertTrue("$name's drawn background is light", Color(checkNotNull(drawn)).luminance() > HALF)
+                    assertEquals("$name draws the background that its bars' icons follow", KestrelLook.colors(night).background.toArgb(), drawn)
+                    assertEquals("$name's drawn background is light", !night, Color(checkNotNull(drawn)).luminance() > HALF)
                     val appearance = checkNotNull(activity.window.insetsController).systemBarsAppearance
-                    assertEquals("$name's status bar draws dark icons", APPEARANCE_LIGHT_STATUS_BARS, appearance and APPEARANCE_LIGHT_STATUS_BARS)
-                    assertEquals(
-                        "$name's navigation bar draws dark icons",
-                        APPEARANCE_LIGHT_NAVIGATION_BARS,
-                        appearance and APPEARANCE_LIGHT_NAVIGATION_BARS,
-                    )
+                    assertEquals("$name's status bar draws dark icons", !night, appearance and APPEARANCE_LIGHT_STATUS_BARS != 0)
+                    assertEquals("$name's navigation bar draws dark icons", !night, appearance and APPEARANCE_LIGHT_NAVIGATION_BARS != 0)
                 }
             }
         }
