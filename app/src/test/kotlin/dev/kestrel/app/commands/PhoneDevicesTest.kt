@@ -6,6 +6,7 @@ import dev.kestrel.commands.Direction
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.RadioKind
 import dev.kestrel.commands.StreamKind
+import dev.kestrel.commands.VolumeTarget
 import dev.kestrel.screen.act.ActionMethod
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.model.ElementAction
@@ -210,6 +211,17 @@ class PhoneDevicesTest {
         val alarm = 1..7
         assertEquals(listOf(0, 1, 8, 15), listOf(0, 1, 50, 100).map { DeviceCommands.levelIndex(it, media) })
         assertEquals(listOf(1, 1, 4, 7), listOf(0, 7, 50, 100).map { DeviceCommands.levelIndex(it, alarm) })
+    }
+
+    @Test
+    fun aChangeMovesByAShareOfTheSliderAtLeastOneLevelAndStaysOnIt() {
+        val alarm = 1..7
+        fun after(before: Int, up: Boolean, percent: Int, range: IntRange) = DeviceCommands.changedIndex(before, VolumeTarget.Change(up, percent), range)
+        assertEquals(10, after(8, up = true, percent = 10, range = 0..15))
+        assertEquals(5, after(8, up = false, percent = 20, range = 0..15))
+        assertEquals(5, after(4, up = true, percent = 2, range = alarm))
+        assertEquals(1, after(3, up = false, percent = 50, range = alarm))
+        assertEquals(7, after(6, up = true, percent = 100, range = alarm))
     }
 
     @Test

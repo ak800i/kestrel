@@ -124,12 +124,39 @@ class GrammarPhoneTest {
         assertParses(VolumeTarget.HIGHEST.let { PhoneCommand.Volume(null, it) }, "Volume 100 percent.", "Volume a hundred percent.", "Volume one hundred")
         assertParses(VolumeTarget.LOWEST.let { PhoneCommand.Volume(null, it) }, "Volume zero.", "Volume 0%")
         assertParses(level(150), "Volume 150 percent.")
-        // A change by an amount is no level, and neither is a number that belongs to other words.
+        // A number that belongs to other words is no level.
         assertBare(
-            "Turn the volume up 10 percent.", "Turn the volume down by 10 percent.", "Volume down 20.", "Turn the volume down by half.",
-            "Volume 7.5", "Volume 20 30", "Volume number 5.", "Volume percent.", "The volume is 50 percent.", "Volume 3 of the book.",
+            "Turn the volume down by half.", "Volume by 20 percent.", "Volume 7.5", "Volume 20 30", "Volume number 5.", "Volume percent.", "The volume is 50 percent.", "Volume 3 of the book.",
             "The volume of work is up 50 percent.", "Volume to", "Volume 50 a bit.",
         )
+    }
+
+    @Test
+    fun aVolumeChangesByAnAmount() {
+        fun change(up: Boolean, percent: Int, stream: StreamKind? = null) = PhoneCommand.Volume(stream, VolumeTarget.Change(up, percent))
+        assertParses(change(true, 10), "Volume up 10 percent.", "Volume up by 10%.", "Turn up the volume by ten percent please", "Volume 10 percent louder")
+        assertParses(change(false, 20), "Turn the volume down by 20 percent.", "Lower the volume 20 percent.", "Volume down 20")
+        assertParses(change(true, 30, StreamKind.MEDIA), "Media volume up 30 percent.")
+        assertParses(change(false, 100), "Volume down 100 percent.")
+        // "To" names a place, not an amount.
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.Level(30)), "Turn the volume down to 30 percent.")
+        assertBare("Volume up 0 percent.", "Volume up by.", "Turn the volume all the way up 10 percent.", "Volume up by to 10.", "Volume up down 10 percent.")
+    }
+
+    @Test
+    fun soundAndVolumeOffMuteAndOnUnmutes() {
+        assertParses(
+            PhoneCommand.Mute(null, on = true),
+            "Volume off.", "Sound off.", "Turn off the sound.", "Turn the volume off, please.", "Switch the sound off",
+        )
+        assertParses(PhoneCommand.Mute(null, on = false), "Volume on.", "Sound on", "Turn the sound on.", "Turn on the volume now")
+        assertParses(PhoneCommand.Mute(StreamKind.MEDIA, on = true), "Media volume off.")
+        assertParses(PhoneCommand.Mute(StreamKind.RING, on = true), "Turn off the ringer volume.", "Phone sound off")
+        assertParses(PhoneCommand.Mute(StreamKind.NOTIFICATION, on = true), "Turn off notification sounds.")
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.HIGHEST), "Volume on max.")
+        assertBare("The sound is off.", "Sound of music.", "Sound off the alarm.", "Volume on off.")
+        assertParses(Command.Switch(Target.Label("Sound effects"), on = false), "Turn off Sound effects.")
+        assertParses(Command.Switch(Target.Label("the ringer"), on = false), "Turn off the ringer.")
     }
 
     @Test

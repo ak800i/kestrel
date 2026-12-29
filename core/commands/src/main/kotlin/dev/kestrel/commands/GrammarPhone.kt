@@ -125,21 +125,22 @@ internal object GrammarPhone {
     // "Turn on Wi-Fi", "turn Bluetooth off", "enable Bluetooth", "Wi-Fi off", also with "please" or "now" after them.
     // Normalizer writes "Wi-Fi" as "wi fi", and the recogniser may write "Bluetooth" as "blue tooth".
     private fun radio(said: List<String>): Command? {
-        val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
-        val (on, rest) = when {
-            words.size >= 3 && words[0] in SWITCH_VERBS && words[1] in ON_OFF -> ON_OFF.getValue(words[1]) to words.drop(2)
-            words.size >= 3 && words[0] in SWITCH_VERBS && words.last() in ON_OFF ->
-                ON_OFF.getValue(words.last()) to words.subList(1, words.size - 1)
-            words.size >= 2 && words[0] in ENABLE -> ENABLE.getValue(words[0]) to words.drop(1)
-            words.size >= 2 && words.last() in ON_OFF -> ON_OFF.getValue(words.last()) to words.dropLast(1)
-            else -> return null
-        }
+        val (on, rest) = switched(said.dropLastWhile { it in CommandParser.POLITE_WORDS }) ?: return null
         val radio = when (rest.dropWhile { it == "the" || it == "my" }) {
             listOf("wi", "fi"), listOf("wifi") -> RadioKind.WIFI
             listOf("bluetooth"), listOf("blue", "tooth") -> RadioKind.BLUETOOTH
             else -> return null
         }
         return PhoneCommand.Radio(radio, on)
+    }
+
+    // What "turn on X", "turn X off", "enable X" and "X off" switch, and whether on; null for other words.
+    private fun switched(words: List<String>): Pair<Boolean, List<String>>? = when {
+        words.size >= 3 && words[0] in SWITCH_VERBS && words[1] in ON_OFF -> ON_OFF.getValue(words[1]) to words.drop(2)
+        words.size >= 3 && words[0] in SWITCH_VERBS && words.last() in ON_OFF -> ON_OFF.getValue(words.last()) to words.subList(1, words.size - 1)
+        words.size >= 2 && words[0] in ENABLE -> ENABLE.getValue(words[0]) to words.drop(1)
+        words.size >= 2 && words.last() in ON_OFF -> ON_OFF.getValue(words.last()) to words.dropLast(1)
+        else -> null
     }
 
     private val STREAMS = mapOf(
@@ -152,9 +153,8 @@ internal object GrammarPhone {
     private val VOLUME_WORDS = setOf("turn", "the", "my", "volume", "of", "a")
     private val SLIGHTLY = setOf("bit", "little")
     private val SET_VERBS = setOf("set", "put")
-    private val ALL_THE_WAY = listOf("all", "the", "way")
 
-    // "Volume up", "turn the alarm volume down", "media volume max", "set the volume to 50 percent": "volume", a target, at
+    // "Volume up", "turn the alarm volume down", "volume up 10 percent", "media volume max", "set the volume to 50": "volume", a target, at
     // most one stream and no other words, also with "please" or "now" after them. The recogniser may write "up" as "app"
     // right after "volume" ("phone volume app"), and only there.
     private fun volume(said: List<String>): Command? {
@@ -162,108 +162,67 @@ internal object GrammarPhone {
         if ("volume" !in words) return null
         var up: Boolean? = null
         var stream: StreamKind? = null
-        var level: SaidLevel? = null
+        var level: SpokenLevel? = null
+        var amount = false
         var fully = false
         var slightly = false
         var index = 0
         while (index < words.size) {
             val word = words[index]
-            val found = volumeLevel(words, index)
+            val found = SpokenLevel.at(words, index)
             when {
                 found != null -> if (level != null) return null else level = found
-                words.drop(index).take(ALL_THE_WAY.size) == ALL_THE_WAY -> fully = true
+                words.drop(index).take(SpokenLevel.ALL_THE_WAY.size) == SpokenLevel.ALL_THE_WAY -> fully = true
                 word in UP || (word == "app" && words.getOrNull(index - 1) == "volume") -> if (up == false) return null else up = true
                 word in DOWN -> if (up == true) return null else up = false
                 word in STREAMS -> stream = oneStream(stream, STREAMS.getValue(word)) ?: return null
                 word in SLIGHTLY -> slightly = true
+                word == "by" && SpokenLevel.at(words, index + 1)?.amount == true -> amount = true
                 word in VOLUME_WORDS || (index == 0 && word in SET_VERBS) -> Unit
                 else -> return null
             }
-            index = found?.end ?: if (fully && word == ALL_THE_WAY[0]) index + ALL_THE_WAY.size else index + 1
+            index = found?.end ?: if (fully && word == SpokenLevel.ALL_THE_WAY[0]) index + SpokenLevel.ALL_THE_WAY.size else index + 1
         }
         // "Set the volume up" is no command: "set" needs the place where the volume goes.
         if (words[0] in SET_VERBS && level == null && !fully) return null
+        if (amount && up == null) return null
         return volumeTarget(up, level, fully, slightly)?.let { PhoneCommand.Volume(stream, it) }
     }
 
-    private fun volumeTarget(up: Boolean?, level: SaidLevel?, fully: Boolean, slightly: Boolean): VolumeTarget? {
+    private fun volumeTarget(up: Boolean?, level: SpokenLevel?, fully: Boolean, slightly: Boolean): VolumeTarget? {
         val end = up?.let { if (it) VolumeTarget.HIGHEST else VolumeTarget.LOWEST }
         if (level == null) return if (!fully) up?.let { VolumeTarget.Step(it) } else end.takeUnless { slightly }
         val target = VolumeTarget.Level(level.percent)
         return when {
             slightly -> null
-            end == null || target == end -> target
-            // "Down to the max" contradicts itself, and "up 10 percent" is an amount, not a level.
+            up == null -> target
+            // "Up 10 percent" is an amount, and "up to 10 percent" a level.
+            level.amount -> VolumeTarget.Change(up, level.percent).takeUnless { fully || level.percent == 0 }
+            target == end -> target
+            // "Down to the max" contradicts itself.
             target == VolumeTarget.HIGHEST || target == VolumeTarget.LOWEST || !level.placed -> null
             else -> target
         }
     }
 
-    /** A level that the owner said, up to the word [end]. [placed]: the words say that it is a place, as "to 50" does. */
-    private class SaidLevel(val percent: Int, val placed: Boolean, val end: Int)
-
-    private val LEVEL_PLACES = setOf("to", "at", "on")
-    private val ARTICLES = setOf("the", "a")
-    private val LEVELS = mapOf(
-        "max" to 100, "maximum" to 100, "full" to 100, "highest" to 100, "min" to 0, "minimum" to 0, "lowest" to 0, "half" to 50,
-    )
-
-    // What the recogniser may write for "max", only right after "volume". Not "mix", which is as near to "min" and is a word
-    // of its own beside "volume".
-    private val MISHEARD_MAX = setOf("maxed", "macs")
-
-    // The longest number of [SpokenNumbers]: "one hundred and twenty five".
-    private const val LONGEST_NUMBER = 5
-
-    // The level that starts at the word [from]: "max", "to the minimum", "at half", "50", "to fifty percent". A bare number is
-    // a percentage too: the phone shows a volume as a slider without numbers, and its steps differ between the streams.
-    // Normalizer drops the sign "%", so that "50%" and "50" read alike in any case.
-    private fun volumeLevel(words: List<String>, from: Int): SaidLevel? {
-        val placed = words[from] in LEVEL_PLACES
-        var start = from
-        if (placed) {
-            start++
-            while (words.getOrNull(start) in ARTICLES) start++
-        }
-        val word = words.getOrNull(start) ?: return null
-        if (word == "halfway") return SaidLevel(50, placed = true, start + 1)
-        if (word == "half" && words.getOrNull(start + 1) == "way") return SaidLevel(50, placed = true, start + 2)
-        LEVELS[word]?.let { return SaidLevel(it, placed, start + 1) }
-        if (word in MISHEARD_MAX && words.getOrNull(start - 1) == "volume") return SaidLevel(100, placed, start + 1)
-        val (number, end) = volumeNumber(words, start) ?: return null
-        val percent = when {
-            words.getOrNull(end) == "percent" -> 1
-            words.getOrNull(end) == "per" && words.getOrNull(end + 1) == "cent" -> 2
-            else -> 0
-        }
-        return SaidLevel(number, placed, end + percent)
-    }
-
-    // The longest number that starts at the word [start], and the index after it: "50", "twenty five", "hundred" after "a".
-    private fun volumeNumber(words: List<String>, start: Int): Pair<Int, Int>? {
-        if (words[start] == "number") return null
-        for (end in minOf(words.size, start + LONGEST_NUMBER) downTo start + 1) {
-            SpokenNumbers.number(words.subList(start, end))?.let { return it to end }
-        }
-        return if (words[start] == "hundred") 100 to start + 1 else null
-    }
-
-    private val MUTE_WORDS = setOf("the", "my", "volume", "sound", "audio")
+    private val SOUND_WORDS = setOf("volume", "sound", "sounds", "audio")
+    private val MUTE_WORDS = SOUND_WORDS + setOf("the", "my")
 
     // "Mute the phone" means its ringer, not the call volume.
     private val MUTE_STREAMS = STREAMS + ("phone" to StreamKind.RING)
 
-    // "Mute", "unmute the ringer", "mute the alarm volume", also with "please" or "now" after them.
+    // "Mute", "unmute the ringer", "mute the alarm volume", and "sound off" or "turn on the media volume", which need a word
+    // for the sound, also with "please" or "now" after them.
     private fun mute(said: List<String>): Command? {
         val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
-        val (on, from) = when {
-            words.firstOrNull() == "mute" -> true to 1
-            words.firstOrNull() == "unmute" -> false to 1
-            words.size >= 2 && words[0] == "un" && words[1] == "mute" -> false to 2
-            else -> return null
+        val (on, rest) = when {
+            words.firstOrNull() == "mute" -> true to words.drop(1)
+            words.firstOrNull() == "unmute" -> false to words.drop(1)
+            words.size >= 2 && words[0] == "un" && words[1] == "mute" -> false to words.drop(2)
+            else -> switched(words)?.takeIf { (_, what) -> what.any { it in SOUND_WORDS } }?.let { (sound, what) -> !sound to what } ?: return null
         }
         var stream: StreamKind? = null
-        for (word in words.drop(from)) {
+        for (word in rest) {
             when (word) {
                 in MUTE_STREAMS -> stream = oneStream(stream, MUTE_STREAMS.getValue(word)) ?: return null
                 in MUTE_WORDS -> Unit

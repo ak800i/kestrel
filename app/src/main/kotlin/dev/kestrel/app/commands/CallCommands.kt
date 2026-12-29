@@ -21,6 +21,7 @@ import dev.kestrel.commands.Direction
 import dev.kestrel.commands.Edge
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
+import dev.kestrel.commands.SliderPhrase
 import dev.kestrel.commands.Target
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.phone.ContactMatch
@@ -830,13 +831,14 @@ internal class EmergencyGuard(
                 is Command.Bare -> listOf(
                     command.number?.let { Reach.Element(Target.Number(it), TargetKind.BARE, Strictness.NORMAL, cells = true) }
                         ?: Reach.Element(Target.Label(command.text), TargetKind.BARE, Strictness.STRICT, cells = false),
-                )
+                ) + SliderPhrase.read(command.text)?.let { listOf(Reach.Element(it.target, TargetKind.SLIDER, Strictness.STRICT, cells = false)) }.orEmpty()
                 // Without a target, these act on what the screen part's search finds without one, which this search finds too.
                 is Command.Check -> listOf(Reach.Element(command.target, TargetKind.CHECK, Strictness.NORMAL, cells = false))
                 is Command.Switch -> listOf(Reach.Element(command.target, TargetKind.CHECK, Strictness.NORMAL, cells = false))
                 is Command.Expand -> listOf(Reach.Element(command.target, TargetKind.EXPAND, Strictness.NORMAL, cells = false))
                 is Command.Collapse -> listOf(Reach.Element(command.target, TargetKind.COLLAPSE, Strictness.NORMAL, cells = false))
                 is Command.Slider -> listOf(Reach.Element(command.target, TargetKind.SLIDER, Strictness.NORMAL, cells = false))
+                is Command.SetSlider -> element(command.target, TargetKind.SLIDER)
                 is Command.Dismiss -> element(command.target, TargetKind.DISMISS)
                 is Command.Scroll -> command.target?.let { element(it, TargetKind.SCROLL) } ?: scroll
                 is Command.ScrollToEnd -> command.target?.let { element(it, TargetKind.SCROLL) } ?: scroll

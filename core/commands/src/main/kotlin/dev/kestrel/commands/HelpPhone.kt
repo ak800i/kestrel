@@ -15,8 +15,8 @@ internal object HelpPhone {
         HelpGroup(
             "Volume and media",
             listOf(
-                "volume up", "turn down the alarm volume", "volume max", "volume min", "set the volume to 50 percent", "mute",
-                "unmute the ringer", "silence", "media play", "media pause",
+                "volume up", "turn down the alarm volume", "volume max", "volume min", "set the volume to 50 percent",
+                "volume up 10 percent", "mute", "unmute the ringer", "sound off", "silence", "media play", "media pause",
             ),
         ),
         HelpGroup("Magnification", listOf("zoom in", "zoom in all the way", "pan left", "scroll down", "zoom out", "stop magnification")),

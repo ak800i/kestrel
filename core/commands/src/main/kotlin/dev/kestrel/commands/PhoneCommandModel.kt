@@ -17,6 +17,9 @@ sealed interface VolumeTarget {
      */
     data class Level(val percent: Int) : VolumeTarget
 
+    /** A move by [percent] of the stream's range from where it is. */
+    data class Change(val up: Boolean, val percent: Int) : VolumeTarget
+
     companion object {
         val HIGHEST = Level(100)
         val LOWEST = Level(0)

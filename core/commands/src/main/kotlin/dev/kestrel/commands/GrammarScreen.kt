@@ -108,6 +108,7 @@ internal object GrammarScreen {
         scroll(words, text)?.let { return it }
         swipe(words, text)?.let { return it }
         pinch(words, text)?.let { return it }
+        SliderPhrase.command(words, text)?.let { return it }
         for ((verb, increase) in listOf("increment" to true, "increase" to true, "decrement" to false, "decrease" to false)) {
             val from = after(words, verb)
             if (from > 0) return optional(from)?.let { Command.Slider(increase, it) }

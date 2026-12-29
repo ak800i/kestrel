@@ -387,7 +387,14 @@ internal class ScreenTargets(private val screen: () -> ScreenSession?) {
         // inside it, its title, so that a bare title taps a settings row (plan 4D; inv-commands-a71). Only the match of a
         // spoken label uses it; every other user of names() sees the names as before.
         private fun matchNames(snapshot: ScreenSnapshot, element: ScreenElement): List<String> =
-            (names(snapshot, element) + listOfNotNull(title(snapshot, element))).distinct()
+            (names(snapshot, element) + listOfNotNull(title(snapshot, element)) + if (element.slider) shortNames(element) else emptyList()).distinct()
+
+        // The first and the last words of a slider's own names: Android calls the slider "Display brightness", and One UI
+        // "Brightness seekbar", that the owner calls "brightness".
+        private fun shortNames(element: ScreenElement): List<String> = ownNames(element).flatMap { name ->
+            val words = Normalizer.words(name)
+            (1 until words.size).flatMap { listOf(words.take(it), words.drop(it)) }.map { it.joinToString(" ") }
+        }
 
         private fun ownNames(element: ScreenElement): List<String> = listOfNotNull(
             element.label,

@@ -201,6 +201,21 @@ class ScreenTargetsTest {
     }
 
     @Test
+    fun aSliderIsAlsoNamedByTheFirstOrLastWordsOfItsNameAndAnotherElementIsNot() {
+        fun view(slider: Boolean, name: String = "Display brightness") = ScreenView(
+            ScreenSnapshot(0, listOf(app), listOf(element("light", name, IntRect(0, 100, 1080, 200)).copy(slider = slider))),
+            badges = emptyList(),
+            grid = null,
+        )
+        fun strict(view: ScreenView, name: String, kind: TargetKind) = ScreenTargets.decide(view, Target.Label(name), kind, Strictness.STRICT, cells = false)
+
+        assertTrue(strict(view(slider = true), "Brightness", TargetKind.SLIDER) is Resolution.One)
+        assertTrue(strict(view(slider = true, name = "Brightness seekbar"), "Brightness", TargetKind.SLIDER) is Resolution.One)
+        assertEquals(Resolution.NotFound, strict(view(slider = true), "HBO", TargetKind.SLIDER))
+        assertFalse(strict(view(slider = false), "Brightness", TargetKind.BARE) is Resolution.One)
+    }
+
+    @Test
     fun whatIsNamesTheKindOfAnElementAndTheStateOfOneThatChecks() {
         val wifi = element("wifi", "Wi-Fi", IntRect(0, 0, 100, 100), className = "android.widget.Switch").copy(checkable = true, checked = true)
         val slider = element("seek", null, IntRect(0, 0, 100, 100), clickable = false, className = "android.widget.SeekBar").copy(slider = true)

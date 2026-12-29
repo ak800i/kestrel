@@ -244,32 +244,39 @@ internal class DeviceCommands(environment: CommandEnvironment) {
         }
 
     /**
-     * Volume up or down by one step of the stream (design D10), or to a level of it: the stream that the owner names, else
+     * Volume up or down by one step of the stream (design D10) or by an amount, or to a level of it: the stream that the owner names, else
      * the call stream during another app's call and the media stream otherwise. Android's own volume panel shows the change.
      */
     private suspend fun volume(kind: StreamKind?, target: VolumeTarget): CommandResult {
-        if (target is VolumeTarget.Level && target.percent !in 0..100) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_SUCH_LEVEL)
+        val percent = when (target) {
+            is VolumeTarget.Step -> null
+            is VolumeTarget.Level -> target.percent
+            is VolumeTarget.Change -> target.percent
+        }
+        if (percent != null && percent !in 0..100) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_SUCH_LEVEL)
         val audio = audio ?: return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.VOLUME_NOT_CHANGED)
         val stream = streamOf(kind, audio.mode)
         val range = audio.getStreamMinVolume(stream)..audio.getStreamMaxVolume(stream)
         val before = audio.getStreamVolume(stream)
+        val wanted = when (target) {
+            // Android chooses the size of a step.
+            is VolumeTarget.Step -> before
+            is VolumeTarget.Level -> levelIndex(target.percent, range)
+            is VolumeTarget.Change -> changedIndex(before, target, range)
+        }
         try {
-            when (target) {
-                is VolumeTarget.Step -> adjust(audio, stream, if (target.up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER)
-                is VolumeTarget.Level -> {
-                    audio.setStreamVolume(stream, levelIndex(target.percent, range), 0)
-                    SHOW_PANEL.let { (change, flags) -> audio.adjustStreamVolume(stream, change, flags) }
-                }
+            if (target is VolumeTarget.Step) {
+                adjust(audio, stream, if (target.up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER)
+            } else {
+                audio.setStreamVolume(stream, wanted, 0)
+                SHOW_PANEL.let { (change, flags) -> audio.adjustStreamVolume(stream, change, flags) }
             }
         } catch (e: SecurityException) {
             return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.RINGER_WHILE_SILENT)
         }
         delay(READ_BACK_MILLIS)
         val after = audio.getStreamVolume(stream)
-        return when (target) {
-            is VolumeTarget.Step -> volumeResult(before, after, range.first, range.last, target.up)
-            is VolumeTarget.Level -> levelResult(before, after, levelIndex(target.percent, range), range)
-        }
+        return if (target is VolumeTarget.Step) volumeResult(before, after, range.first, range.last, target.up) else levelResult(before, after, wanted, range)
     }
 
     /**
@@ -691,6 +698,12 @@ internal class DeviceCommands(environment: CommandEnvironment) {
         fun levelIndex(percent: Int, range: IntRange): Int {
             val index = range.first + ((range.last - range.first) * percent / 100f).roundToInt()
             return if (percent > 0) maxOf(index, 1) else index
+        }
+
+        /** The level of a stream after [change] from [before], at least one level away, within the levels [range]. */
+        fun changedIndex(before: Int, change: VolumeTarget.Change, range: IntRange): Int {
+            val levels = maxOf(1, ((range.last - range.first) * change.percent / 100f).roundToInt())
+            return (if (change.up) before + levels else before - levels).coerceIn(range)
         }
 
         /**

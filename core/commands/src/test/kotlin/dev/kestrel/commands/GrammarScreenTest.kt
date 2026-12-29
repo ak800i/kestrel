@@ -128,6 +128,14 @@ class GrammarScreenTest {
         "decrease the slider" to Command.Slider(increase = false, target = label("the slider")),
         "increment" to Command.Slider(increase = true, target = null),
         "decrease" to Command.Slider(increase = false, target = null),
+        "set Brightness to 50 percent" to Command.SetSlider(label("Brightness"), 50),
+        "Set the game volume to 50%, please." to Command.SetSlider(label("the game volume"), 50),
+        "increase Brightness to 80 percent" to Command.SetSlider(label("Brightness"), 80),
+        "turn Brightness to the max" to Command.SetSlider(label("Brightness"), 100),
+        "turn Brightness all the way down" to Command.SetSlider(label("Brightness"), 0),
+        "set Text size to the minimum" to Command.SetSlider(label("Text size"), 0),
+        "set 4 to half" to Command.SetSlider(number(4), 50),
+        "set Brightness to 150 percent" to Command.SetSlider(label("Brightness"), 150),
         // Numbers and labels.
         "show numbers" to Command.ShowNumbers,
         "show the numbers" to Command.ShowNumbers,
@@ -176,6 +184,12 @@ class GrammarScreenTest {
         for (said in listOf(
             "Save",
             "Send later",
+            // Without "set", or with a bare number, it is a command only where a slider has that name ([SliderPhrase]).
+            "Brightness max",
+            "HBO Max",
+            "set the alarm to 7",
+            "set it to max",
+            "set Brightness",
             "play",
             "pause",
             "help",
