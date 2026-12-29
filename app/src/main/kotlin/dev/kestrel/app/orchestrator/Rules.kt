@@ -123,7 +123,8 @@ data class FinalReply(val reply: Int, val spoken: Boolean = false)
  * only the card's button accepts an offer; [offers] numbers the offers; [offer] is the one that stands, while [work] is
  * [Work.OFFERING]; [candidate] is the task phrase whose bare speech runs now and may end in an offer; [offerPause] is the
  * offer whose end without an acceptance holds the next one back for 10 s. [sounds]: the short sounds around a spoken request
- * are on (section 8.4); Kestrel makes none until it has read the owner's choice.
+ * are on (section 8.4); Kestrel makes none until it has read the owner's choice. [lent]: a lesson of the owner's voice has the
+ * microphone and the speech engines (section 8.3), while [mode] stays his; it ends when he starts Kestrel or turns it off.
  */
 data class State(
     val mode: Mode = Mode.OFF,
@@ -168,8 +169,12 @@ data class State(
     val candidate: TaskPhrase? = null,
     val offerPause: Int? = null,
     val sounds: Boolean = false,
+    val lent: Boolean = false,
 ) {
     val speaking: Boolean get() = speeches > 0
+
+    /** The mode for the tile and the notification: while Kestrel lends its microphone, it does not listen. */
+    val shownMode: Mode get() = if (lent && mode == Mode.LISTENING) Mode.PAUSED else mode
 
     /** The phase of the conversation's goal, or null when it has none (design 5.3 of sub-project 7). */
     val goal: GoalPhase? get() = conversation.goal
@@ -210,7 +215,7 @@ data class State(
             "voiceQuestion=$voiceQuestion, clearance=$clearance, answered=$answered, offAfterGoal=$offAfterGoal, " +
             "followUpMillis=$followUpMillis, followUp=$followUp, finalReply=$finalReply, arrived=$arrived, stoppedThrough=$stoppedThrough, " +
             "apps=$apps, offerToAsk=$offerToAsk, agentFree=$agentFree, otherAudio=$otherAudio, offers=$offers, " +
-            "offer=$offer, candidate=$candidate, offerPause=$offerPause, sounds=$sounds)"
+            "offer=$offer, candidate=$candidate, offerPause=$offerPause, sounds=$sounds, lent=$lent)"
 
     /** Whether a call rings or is active (section 8.7). */
     val inCall: Boolean get() = mode == Mode.RINGING || mode == Mode.IN_CALL
@@ -220,7 +225,7 @@ data class State(
      * rings, also on the lock screen (section 8.5); and during a call only with [callCommands] and the phone unlocked.
      */
     val microphone: Boolean
-        get() = when (mode) {
+        get() = !lent && when (mode) {
             Mode.OFF -> false
             Mode.RINGING -> true
             Mode.IN_CALL -> callCommands && screenOn
@@ -269,6 +274,15 @@ sealed interface Event {
 
     /** The notification's Stop action. */
     data object TurnOff : Event
+
+    /**
+     * A lesson of the owner's voice asks for the microphone and the speech engines (section 8.3; [State.lent]). A call, a
+     * command that runs and whatever is stoppable refuse it.
+     */
+    data object Lend : Event
+
+    /** The lesson has given them back. */
+    data object Returned : Event
 
     /**
      * A transcript. [named] is true when the keyword spotter heard "Kestrel" at its start. [spokeAt] is when the owner
@@ -814,8 +828,29 @@ object Rules {
     private val NO_FILLERS =
         setOf("oh", "wait", "please", "now", "ok", "okay", "hey", "just", "not", "thanks", "thank", "you", "dont")
 
-    private fun react(state: State, event: Event, reading: EventReading): Step =
-        if (state.work == Work.RUNNING_COMMAND) duringCommand(state, event, reading) else withoutCommand(state, event, reading)
+    private fun react(state: State, event: Event, reading: EventReading): Step = when {
+        state.lent -> whileLent(state, event, reading)
+        state.work == Work.RUNNING_COMMAND -> duringCommand(state, event, reading)
+        else -> withoutCommand(state, event, reading)
+    }
+
+    // Section 8.3: the voice session closes for the lesson, so what it said or waited for ends. The mode stays.
+    private fun lend(state: State): Step =
+        if (state.stoppable || state.inCall || state.work == Work.RUNNING_COMMAND) {
+            Step(state)
+        } else {
+            Step(state.copy(lent = true, work = Work.IDLE), listOfNotNull(Effect.StopSaying.takeIf { state.speaking }))
+        }
+
+    // The owner's start takes the microphone back, and so do Off and a call. The tile and the notification show Kestrel as
+    // paused meanwhile, so their tap means "listen" also in the mode Listening. A pause only chooses the mode after the lesson.
+    private fun whileLent(state: State, event: Event, reading: EventReading): Step {
+        val asked = event == Event.Toggle || event == Event.Resume
+        val step = withoutCommand(if (asked) state.copy(mode = state.shownMode) else state, event, reading)
+        val mode = step.state.mode
+        val takenBack = asked || event is Event.Start || event is Event.Assist || event == Event.TurnOff || (mode != state.mode && mode != Mode.PAUSED)
+        return if (takenBack) step.copy(state = step.state.copy(lent = false)) else step
+    }
 
     private fun withoutCommand(state: State, event: Event, reading: EventReading): Step = when (event) {
         Event.Toggle -> when {
@@ -836,6 +871,8 @@ object Rules {
             else -> Step(state)
         }
         Event.TurnOff -> if (state.mode == Mode.OFF) Step(state) else turnOff(state)
+        Event.Lend -> lend(state)
+        Event.Returned -> Step(state.copy(lent = false))
         is Event.Heard -> heard(state, event, reading)
         // The owner has started to answer "Yes?" or the conversation's question, so the wait lasts until the answer has
         // been transcribed.

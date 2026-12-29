@@ -1,5 +1,6 @@
 package dev.kestrel.app.commands
 
+import android.content.Intent
 import android.provider.Settings
 import dev.kestrel.app.OneUi
 import dev.kestrel.commands.CommandResult
@@ -20,8 +21,8 @@ import kotlin.math.abs
 
 /**
  * The brightness (design spec, Appendix A): the slider named brightness that the screen shows, such as a photo editor's, or
- * else the phone's in Quick Settings, which Kestrel opens and closes, but not on One UI ([panelRefusal]). It needs no permission to change system settings,
- * because the slider is moved as a finger moves it.
+ * else the phone's in Quick Settings, which Kestrel opens and closes, or, for a high brightness on One UI, in the display settings. It needs no permission to
+ * change system settings, because the slider is moved as a finger moves it.
  */
 internal class BrightnessCommands(environment: CommandEnvironment) {
     private val resolver = environment.context.contentResolver
@@ -34,13 +35,52 @@ internal class BrightnessCommands(environment: CommandEnvironment) {
             is LevelTarget.Change -> target.percent
         }
         if (percent == null || percent !in 0..100) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_SUCH_BRIGHTNESS)
-        shown(screen)?.let { return slide(screen, it, target) }
-        panelRefusal(OneUi.here)?.let { return it }
-        try {
-            val slider = openPanel(screen) ?: return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.NO_BRIGHTNESS_SLIDER)
-            return slide(screen, slider, target)
+        val onScreen = shown(screen)
+        if (onScreen != null && panelReaches(onScreen, target)) return slide(screen, onScreen, target)
+        val percentInSettings = try {
+            val slider = onScreen ?: openPanel(screen) ?: return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.NO_BRIGHTNESS_SLIDER)
+            if (panelReaches(slider, target)) return slide(screen, slider, target)
+            wanted(slider.sliderPercent ?: 0, target)
         } finally {
             withContext(NonCancellable) { screen.actions.global(GlobalAction.DISMISS_SHADE) }
+        }
+        return inSettings(screen, LevelTarget.Level(percentInSettings))
+    }
+
+    // Whether [slider] can take [target]: always, except for One UI's in Quick Settings.
+    private fun panelReaches(slider: ScreenElement, target: LevelTarget): Boolean {
+        val from = slider.sliderPercent
+        return from == null || slider.packageName != SystemUiIds.PACKAGE || panelReaches(OneUi.here, from, wanted(from, target))
+    }
+
+    // Moves the slider of the display settings, which Kestrel opens and leaves again with Back.
+    private suspend fun inSettings(screen: ScreenSession, target: LevelTarget): CommandResult {
+        suspend fun snapshot() = screen.snapshots.current().snapshot
+        val before = snapshot().windows.map { it.id }.toSet()
+        var opening = true
+        var awaited = false
+        try {
+            if (screen.system.start(Intent(Settings.ACTION_DISPLAY_SETTINGS)) is ActionResult.Failed) {
+                opening = false
+                return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.NO_BRIGHTNESS_SLIDER)
+            }
+            val page = DeviceCommands.awaitPage(::snapshot, before)
+            awaited = true
+            val slider = page?.let {
+                withTimeoutOrNull(PANEL_MILLIS) {
+                    var slider = shown(screen)
+                    while (slider?.windowId != page.id) {
+                        delay(POLL_MILLIS)
+                        slider = shown(screen)
+                    }
+                    slider
+                }
+            } ?: return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.NO_BRIGHTNESS_SLIDER)
+            return slide(screen, slider, target)
+        } finally {
+            withContext(NonCancellable) {
+                if (opening) DeviceCommands.backUntilLeft({ snapshot().windows }, before, awaited) { screen.actions.global(GlobalAction.BACK) }
+            }
         }
     }
 
@@ -94,18 +134,23 @@ internal class BrightnessCommands(environment: CommandEnvironment) {
         /** The least [setting] of 255 at which the screen stays readable. */
         private const val READABLE = 10
 
-        // From this many points on, a move always changes the setting, also at the flat start of Android's curve.
+        // From this many points on, a move always changes the setting, also at the flat start of Android's curve, below a
+        // readable setting; above it, from the second number on.
         private const val CLEAR_MOVE = 10
+        private const val CLEAR_READABLE_MOVE = 3
+
+        // The highest percent that Kestrel sets on One UI's slider in Quick Settings. From about 89 percent on, the button
+        // that opens the brightness's details lies over it on the A71, and takes every touch (design spec, Appendix A).
+        private const val ONE_UI_PANEL_TOP = 70
 
         // One UI's slider is linear, so 5 percent is readable there; Android's follows a curve, on which that needs 35.
         private val READABLE_PERCENTS = listOf(5, 20, 35)
 
         /**
-         * Why Kestrel does not use Quick Settings' slider, or null when it may: on the A71 (One UI 5.1), "brightness max"
-         * there left the brightness as it was in 4 of 4 tries (design spec, Appendix A).
+         * Whether Quick Settings' slider, at [from] percent, can go to [wanted]. On One UI ([oneUi]) a higher brightness goes
+         * through the display settings, whose slider has nothing over it.
          */
-        fun panelRefusal(oneUi: Boolean): CommandResult? =
-            if (oneUi) CommandResult(Outcome.FAILED, say = PhoneCommandTexts.ONLY_SHOWN_BRIGHTNESS) else null
+        fun panelReaches(oneUi: Boolean, from: Int, wanted: Int): Boolean = !oneUi || wanted <= ONE_UI_PANEL_TOP || wanted == from
 
         /** The percent of the slider that [target] asks for from [from]. */
         fun wanted(from: Int, target: LevelTarget): Int = when (target) {
@@ -134,7 +179,7 @@ internal class BrightnessCommands(environment: CommandEnvironment) {
                 after = level()
             }
             return when {
-                before != null && after == before && abs(at - from) >= CLEAR_MOVE -> CommandResult(Outcome.FAILED, show = PhoneCommandTexts.BRIGHTNESS_NOT_KEPT)
+                before != null && after == before && abs(at - from) >= (if (before < READABLE) CLEAR_MOVE else CLEAR_READABLE_MOVE) -> CommandResult(Outcome.FAILED, show = PhoneCommandTexts.BRIGHTNESS_NOT_KEPT)
                 at != wanted -> CommandResult(Outcome.DONE, show = PhoneCommandTexts.LOWEST_BRIGHTNESS)
                 else -> CommandResult(Outcome.DONE, repeatable = true)
             }

@@ -137,7 +137,8 @@ class MainActivity : ComponentActivity() {
             SetupAction.CHOOSE_FOLDER -> CustomizationsActivity.open(this, choose = true)
             // Spec 8.4: the class of a Bluetooth device tells earbuds from a speaker or a car.
             SetupAction.EARBUDS_PERMISSION -> permissions.ask(Manifest.permission.BLUETOOTH_CONNECT)
-            // D56: Android's pages for the file tools' two accesses, which nothing else opens.
+            // D56: Android's pages for the file tools' two accesses, which nothing else opens. Kestrel's own update needs
+            // the second, and only the owner's tap on its page opens it (D57).
             SetupAction.ALL_FILES_ACCESS -> startActivity(FileAccess(this).allFilesPage())
             SetupAction.INSTALLER_ACCESS -> startActivity(FileAccess(this).installerPage())
             SetupAction.EARBUDS_PERMISSION_ONCE -> permissions.askOnce(Manifest.permission.BLUETOOTH_CONNECT)

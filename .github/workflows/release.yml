@@ -82,12 +82,11 @@ jobs:
           KESTREL_KEY_PASSWORD: ${{ secrets.KESTREL_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease :app:kestrelCheckApkAbisRelease --console=plain
       - name: Check the APKs' version and signature, and write them with their SHA-256 hashes
-        env:
+        run: |
           # The SHA-256 digest of the certificate of Kestrel's release key, which is public. Android installs an update only
           # when its signer matches the installed app's, so an APK with another key would make the owner uninstall Kestrel
-          # and lose its data and models.
-          RELEASE_CERT_SHA256: ad26dda70846e874d1624783c7983b09f209301c00aa92c157d46571c16003f5
-        run: |
+          # and lose its data and models. Kestrel reads the same file to know a release's build (D57).
+          RELEASE_CERT_SHA256="$(tr -d '[:space:]' < app/release-signer.txt)"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           version="${GITHUB_REF_NAME#v}"
           mkdir -p "$RUNNER_TEMP/release"

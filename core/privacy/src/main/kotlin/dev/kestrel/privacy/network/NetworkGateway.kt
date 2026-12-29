@@ -91,7 +91,10 @@ class NetworkGateway internal constructor(
     // The bytes of each running call, which ByteCounting counts and the call's listener reads at the call's end.
     private val counts = ConcurrentHashMap<Call, ByteCount>()
 
-    private val client = client { policy.check(it.url, modelDownload = it.tag(ModelDownloadTag::class.java) != null) }.build()
+    private val client = client { request ->
+        request.tag(UpdateTag::class.java)?.let { policy.checkUpdate(request.url, it) }
+            ?: policy.check(request.url, modelDownload = request.tag(ModelDownloadTag::class.java) != null)
+    }.build()
 
     private val web = client { policy.checkWeb(it.url) }.addFixtureWeb().dns(webDns).socketFactory(PublicSockets(webSocket)).build()
 
@@ -201,11 +204,10 @@ private class NetworkLogListener(
         return NetworkEvent(
             method = request.method,
             host = request.url.host,
-            path = if (request.tag(ModelDownloadTag::class.java) != null) {
-                ModelDownloadTag.LOG_PATH
-            } else {
-                request.tag(LogPathTag::class.java)?.path?.substringBefore('?') ?: request.url.encodedPath
-            },
+            path = request.tag(UpdateTag::class.java)?.logPath
+                ?: request.tag(ModelDownloadTag::class.java)?.let { ModelDownloadTag.LOG_PATH }
+                ?: request.tag(LogPathTag::class.java)?.path?.substringBefore('?')
+                ?: request.url.encodedPath,
             requestBytes = null,
             responseBytes = null,
             outcome = outcome,

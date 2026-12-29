@@ -40,6 +40,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -53,6 +54,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -183,6 +185,7 @@ internal object ListeningTexts {
     const val BATTERY_RESTRICTED = "Android stops Kestrel's listening in the background because its battery use is " +
         "Restricted. Set it to Unrestricted."
     const val CRASHED_AFTER_RESTORE = "Kestrel stopped soon after it came back, so it stays off."
+    const val UPDATED = "Kestrel was updated, and listening did not come back by itself."
     const val NO_WORDS = "Kestrel hears sound but no words. Check the microphone."
     const val CANNOT_OPEN_SETTINGS = "Kestrel could not open its settings."
 
@@ -242,6 +245,9 @@ internal enum class StopReason(val text: String, val restart: Boolean, val start
      * the owner's stop before its voice session's engines had all loaded, so the restore leaves it off (section 8.5).
      */
     CRASHED_AFTER_RESTORE(ListeningTexts.CRASHED_AFTER_RESTORE, restart = true, starting = false),
+
+    /** An update of Kestrel ended it while it listened, and no service of Kestrel's brought listening back ([ListeningAfterUpdate]). */
+    UPDATED(ListeningTexts.UPDATED, restart = true, starting = false),
 }
 
 /**
@@ -402,6 +408,10 @@ class Listening internal constructor(
     private var listener: Listener? = null
     private var microphoneOn = false
     private val lifecycle = Mutex()
+
+    // One lesson at a time. [lendAnswer], on [thread]: what the Rules say to the newest Event.Lend.
+    private val lending = Mutex()
+    private var lendAnswer: CompletableDeferred<Boolean>? = null
 
     // Written on [thread] only: open() and watchEngines() move a session to LOADING and READY, and shutdown() and
     // endEngines() through CLOSING to CLOSED.
@@ -621,6 +631,7 @@ class Listening internal constructor(
         reader = EventReader(::dictates, ::focus, uptime),
         onStep = { event, before, step ->
             kestrelOnNow.value = step.state.mode != Mode.OFF
+            if (event == Event.Lend) lendAnswer?.complete(step.state.lent)
             commandTaps.stepped(event, before, step)?.let(waitEnds::tryEmit)
             steps?.invoke(event, before, step)
         },
@@ -669,6 +680,44 @@ class Listening internal constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Lends the microphone and the speech engines to [use], a lesson of the owner's voice (section 8.3), and returns whether it
+     * did: not during a call, a command or a task. The voice session closes first and opens again after [use] has returned, on
+     * every way out, behind the lock that lets one holder at a time have them. The owner's mode and the foreground service stay
+     * as they are, and the mode is stored, so that also a process that ends meanwhile comes back in it. When he starts Kestrel
+     * or turns it off, [use] is cancelled, and its cleanup is waited for. Throws what [use] throws.
+     */
+    internal suspend fun lend(use: suspend () -> Unit): Boolean = lending.withLock {
+        withContext(thread) {
+            val answer = CompletableDeferred<Boolean>().also { lendAnswer = it }
+            send(Event.Lend)
+            try {
+                if (!answer.await()) return@withContext false
+                // Off is stored already when he chose it. Before a restore it is not his choice, and the stored mode still counts.
+                if (state.value.mode != Mode.OFF) remember(state.value.mode)
+                lifecycle.withLock {
+                    if (session != null) endEngines(detachSession())
+                    borrow(use)
+                }
+                true
+            } finally {
+                send(Event.Returned)
+                open()
+            }
+        }
+    }
+
+    // Runs [use] off the controller's thread until it ends or the owner takes the microphone back.
+    private suspend fun borrow(use: suspend () -> Unit) = coroutineScope {
+        val borrower = launch(scope.coroutineContext.minusKey(Job)) { use() }
+        val takenBack = launch {
+            state.first { !it.lent }
+            borrower.cancel()
+        }
+        borrower.join()
+        takenBack.cancel()
     }
 
     /** Sends [event] to the Orchestrator. Any thread may call it. */
@@ -841,7 +890,7 @@ class Listening internal constructor(
                 val restored = stored.restoredAt
                 if (restored != null && exit.timestamp - restored < CRASH_AFTER_RESTORE_MILLIS) Restore.CRASHED else Restore.START
             }
-            ExitReason.OTHER -> Restore.START
+            ExitReason.UPDATED, ExitReason.OTHER -> Restore.START
         }
     }
 
@@ -919,11 +968,11 @@ class Listening internal constructor(
 
     // Listening and paused count once the voice session's engines have all loaded, so that a start that ends Kestrel's
     // process, such as a native crash or a low-memory kill while the models load, does not come back at every start of
-    // the process. Off counts at once.
+    // the process. Off counts at once, and so does a mode while the microphone is lent: his choice stood before the lesson.
     private fun remember(mode: Mode) {
         // Section 8.5: a call's mode is never stored, but the mode that the call interrupted, which comes back after it.
         val lasting = if (mode == Mode.RINGING || mode == Mode.IN_CALL) state.value.beforeCall ?: return else mode
-        if (lasting != Mode.OFF && phaseState.value != SessionPhase.READY) return
+        if (lasting != Mode.OFF && phaseState.value != SessionPhase.READY && !state.value.lent) return
         if (lasting == lastMode) return
         lastMode = lasting
         modeToStore.value = lasting

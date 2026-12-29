@@ -18,6 +18,7 @@ enum class SetupStep {
     AGENT_FREE_APPS,
     VOICE_ACCESS,
     FOLDER,
+    TEACH_NAME,
 }
 
 /** Where a step of the setup checklist stands. */
@@ -59,7 +60,7 @@ sealed interface ModelCheck {
  * [notificationAccess]: Kestrel's notification listener has Android's notification access, and [agentFreeReviewed]: the
  * owner has reviewed the suggested agent-free apps once (design D26 of sub-project 5). [kokoroWanted]: the owner chose
  * Kokoro for the download of the models, so its files must be on the phone too (release plan). [folderChosen]: the owner has
- * chosen Kestrel's folder (spec 22.4.1). [bluetoothAllowed]: Kestrel may read a Bluetooth device's class (BLUETOOTH_CONNECT),
+ * chosen Kestrel's folder (spec 22.4.1). [nameTaught]: he taught Kestrel his voice (spec 8.3). [bluetoothAllowed]: Kestrel may read a Bluetooth device's class (BLUETOOTH_CONNECT),
  * which tells earbuds from a speaker or a car (spec 8.4).
  * [allFiles] and [installerAllowed]: Android's two accesses of the file tools (D56), which the page "All files access" shows and no
  * step of the checklist asks for.
@@ -83,6 +84,7 @@ data class SetupStatus(
     val agentFreeReviewed: Boolean = false,
     val kokoroWanted: Boolean = false,
     val folderChosen: Boolean = false,
+    val nameTaught: Boolean = false,
     val bluetoothAllowed: Boolean = false,
     val allFiles: Boolean = false,
     val installerAllowed: Boolean = false,
@@ -102,6 +104,7 @@ object SetupChecklist {
             SetupStep.CALLS -> if (status.callsAllowed) StepState.DONE else StepState.OPTIONAL
             // Spec 22.4.1: Kestrel works with its encrypted store alone; the folder only shows the files.
             SetupStep.FOLDER -> if (status.folderChosen) StepState.DONE else StepState.OPTIONAL
+            SetupStep.TEACH_NAME -> if (status.nameTaught) StepState.DONE else StepState.OPTIONAL
             SetupStep.ACCESSIBILITY_SERVICE -> when {
                 status.serviceOn -> StepState.DONE
                 // Android's setting names the service, but Android does not run it, as after "Stop app" (prototype P2).

@@ -7,6 +7,7 @@ import dev.kestrel.voice.sherpa.BpeVocab
 import dev.kestrel.voice.sherpa.KeywordLines
 import dev.kestrel.voice.sherpa.SherpaKeywordSpotter
 import dev.kestrel.voice.sherpa.SherpaKokoroSynthesizer
+import dev.kestrel.voice.sherpa.SherpaNameEar
 import dev.kestrel.voice.sherpa.SherpaRecognizer
 import dev.kestrel.voice.sherpa.SherpaSpeechDetector
 import dev.kestrel.voice.sherpa.SherpaSynthesizer
@@ -91,10 +92,29 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
         SherpaSpeechDetector(models.file(VAD_MODEL))
     }
 
-    suspend fun keywordSpotter(checked: CheckedModels? = null): KeywordSpotter = load(Engine.KWS, checked = checked) {
-        // sherpa-onnx reads the keywords from a file.
-        val keywords = writeWorkFile("keywords.txt", KeywordLines.text(keywordTuning))
-        SherpaKeywordSpotter(models.file(KWS_ENCODER), models.file(KWS_DECODER), models.file(KWS_JOINER), models.file(KWS_TOKENS), keywords)
+    /** The keyword spotter, which also knows how the owner says the name when [name] has learned it. */
+    suspend fun keywordSpotter(checked: CheckedModels? = null, name: SpokenName = SpokenName()): KeywordSpotter = load(Engine.KWS, checked = checked) {
+        val spoken = KeywordLines.spellable(name, BpeVocab.pieces(models.file(KWS_TOKENS).readText()).toSet())
+        SherpaKeywordSpotter(
+            models.file(KWS_ENCODER),
+            models.file(KWS_DECODER),
+            models.file(KWS_JOINER),
+            models.file(KWS_TOKENS),
+            keywordsFile(),
+            KeywordLines.name(keywordTuning, spoken),
+        )
+    }
+
+    // sherpa-onnx reads keywords from a file, which holds only those that say nothing about the owner. An earlier build wrote
+    // his spellings of the name into another file, which goes, with what a write of it left behind.
+    internal fun keywordsFile(): File {
+        deleteWorkFile("keywords.txt")
+        return writeWorkFile("other-keywords.txt", KeywordLines.others(keywordTuning))
+    }
+
+    /** What tries the owner's recordings of the name against the keyword spotter (section 8.2). */
+    suspend fun nameEar(checked: CheckedModels? = null): NameEar = load(Engine.KWS, checked = checked) {
+        SherpaNameEar(models.file(KWS_ENCODER), models.file(KWS_DECODER), models.file(KWS_JOINER), models.file(KWS_TOKENS), keywordsFile(), keywordTuning)
     }
 
     suspend fun recognizer(checked: CheckedModels? = null): Recognizer = load(Engine.ASR, checked = checked) {
@@ -137,8 +157,7 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
      */
     internal fun writeWorkFile(name: String, text: String): File = synchronized(WORK_FILES) {
         workFolder.mkdirs()
-        val leftover = Regex(Regex.escape(name) + "-?[0-9]+" + Regex.escape(TEMPORARY))
-        workFolder.listFiles { file -> leftover.matches(file.name) }?.forEach { it.delete() }
+        deleteLeftovers(name)
         val file = File(workFolder, name)
         val temporary = File.createTempFile(name, TEMPORARY, workFolder)
         try {
@@ -148,6 +167,16 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
             temporary.delete()
         }
         file
+    }
+
+    private fun deleteWorkFile(name: String) = synchronized(WORK_FILES) {
+        File(workFolder, name).delete()
+        deleteLeftovers(name)
+    }
+
+    private fun deleteLeftovers(name: String) {
+        val leftover = Regex(Regex.escape(name) + "-?[0-9]+" + Regex.escape(TEMPORARY))
+        workFolder.listFiles { file -> leftover.matches(file.name) }?.forEach { it.delete() }
     }
 
     internal companion object {

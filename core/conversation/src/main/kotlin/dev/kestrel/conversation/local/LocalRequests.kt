@@ -28,6 +28,14 @@ fun interface RequestMemory {
     suspend fun of(options: Map<String, String>): MemoryWrites?
 }
 
+/** Kestrel's own update, as its requests use it (D57): each gives Kestrel's final words. The app holds the update itself. */
+interface RequestUpdates {
+    suspend fun check(): String
+
+    /** Starts the update to the newest release; [agrees] asks the owner a yes-or-no question first when his yes is needed. */
+    suspend fun update(agrees: suspend (question: String) -> Boolean): String
+}
+
 /**
  * Kestrel's own requests, answered without a goal (design 5.2 of sub-project 7). "Remember" and "forget" ask through
  * [OwnerPort] by the memory tool's own dialogue and change nothing without the owner's yes (spec 22.5.5; plan 8E); "save
@@ -35,7 +43,7 @@ fun interface RequestMemory {
  * store, the logs, every conversation and the index of past conversations in the archive's one transaction, and the
  * archive's key. "Continue the conversation about X" (design 9.6) finds the best closed conversation within retention,
  * asks whether to switch to it, and gives the switch after a yes; no or no answer changes nothing, and while the index
- * is being rebuilt it says so and asks nothing.
+ * is being rebuilt it says so and asks nothing. "Check for updates" and "update yourself" (D57) are [updates]'.
  */
 class LocalRequests(
     private val memory: RequestMemory,
@@ -43,6 +51,7 @@ class LocalRequests(
     private val search: HistorySearch,
     private val routines: suspend (name: String, owner: OwnerPort) -> String?,
     private val clock: ConversationClock,
+    private val updates: RequestUpdates,
     private val report: (String, Throwable) -> Unit,
 ) {
     /**
@@ -65,6 +74,8 @@ class LocalRequests(
             ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)
         is LocalRequest.SaveRoutine -> routines(request.name, owner)?.let { LocalOutcome.Reply(it) } ?: LocalOutcome.Quiet
         LocalRequest.DeleteHistory -> deleteHistory(dialogue, stored)
+        LocalRequest.CheckForUpdates -> LocalOutcome.Reply(updates.check())
+        LocalRequest.UpdateKestrel -> LocalOutcome.Reply(updates.update { dialogue.question(it, RequestQuestion.UPDATE) == ChannelAnswer.Yes })
         is LocalRequest.ContinuePast -> continuePast(request.topic, dialogue, stored)
     }
 

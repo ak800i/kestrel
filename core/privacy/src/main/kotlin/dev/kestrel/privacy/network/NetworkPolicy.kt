@@ -93,6 +93,16 @@ class NetworkPolicy {
         }
     }
 
+    /**
+     * Decides the [url] of a request with [tag], Kestrel's own update (D57). The allowlist does not count here, in either
+     * direction, so a redirect leads only to GitHub's own asset servers.
+     */
+    internal fun checkUpdate(url: HttpUrl, tag: UpdateTag): PolicyDecision = when {
+        url.host !in UpdateHosts.of(tag) -> PolicyDecision.Blocked("${url.host} is not a host of Kestrel's updates")
+        !url.isHttps -> PolicyDecision.Blocked("HTTPS is required for ${url.host}")
+        else -> PolicyDecision.Allowed
+    }
+
     /** Decides [url]. [modelDownload]: the request is the model download's, which may also reach the model hosts. */
     fun check(url: HttpUrl, modelDownload: Boolean = false): PolicyDecision {
         val host = normalize(url.host)

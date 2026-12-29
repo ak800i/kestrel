@@ -221,6 +221,8 @@ class ConversationMachineTest : MachineTesting() {
             InputIntent.Remember("the gate code", "4321"),
             InputIntent.Forget("the gate code"),
             InputIntent.SaveRoutine("evening"),
+            InputIntent.CheckForUpdates,
+            InputIntent.UpdateKestrel,
         )
 
         for (intent in own) assertEquals(intent.toString(), listOf(ChannelOutput.Said(ConversationTexts.STOP_GOAL_FIRST)), step(goal, typed(intent)).outputs())
@@ -273,6 +275,18 @@ class ConversationMachineTest : MachineTesting() {
 
         val deleting = step(stopped, spoken(InputIntent.DeleteHistory))
         assertEquals(LocalRequest.DeleteHistory, ended(deleting.state, TaskReport(EndReason.CANCELLED), "Cancelled.").effect<ConversationEffect.RunLocal>().request)
+    }
+
+    // D57: the update is a request of Kestrel's own, so it opens no conversation and gets no record.
+    @Test
+    fun theUpdatesRequestsRunWithoutAConversation() {
+        val requests = mapOf(InputIntent.CheckForUpdates to LocalRequest.CheckForUpdates, InputIntent.UpdateKestrel to LocalRequest.UpdateKestrel)
+        for ((intent, request) in requests) {
+            val asked = step(idle, spoken(intent))
+
+            assertEquals(request to null, asked.effect<ConversationEffect.RunLocal>().let { it.request to it.record })
+            assertNull(asked.state.id)
+        }
     }
 
     @Test

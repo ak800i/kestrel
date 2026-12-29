@@ -14,7 +14,8 @@ import kotlin.coroutines.CoroutineContext
  *
  * It looks only after Android's REASON_USER_REQUESTED: the owner's stop, or on Android 13 a stop that cannot be told from
  * an update ([ExitReason.UNCLEAR_STOP]; after a real update Android binds the service again, which the state read finds).
- * After a crash, a low-memory kill or a reboot Android binds the service again by itself, at times that it decides (a
+ * It also looks after an update ([ExitReason.UPDATED]; D57), after which Android binds the service again within a second or
+ * so, so that an owner whose service stayed away hears of it. After a crash, a low-memory kill or a reboot Android binds the service again by itself, at times that it decides (a
  * crashed service's restart waits longer each time), so a check there would tell the owner about a state that ends
  * without him. A stop from before the current boot does not count: a reboot leaves no exit record of its own, and it
  * clears Android's crashed state. Both times come from the wall clock, so a jump of the clock forward between the boot and
@@ -49,7 +50,7 @@ internal class UnboundServiceCheck(
         /** How long Android may take to bind a service that it does not hold as crashed: about a second on kestrel-api37. */
         const val GRACE_MILLIS = 10_000L
 
-        // The ends that Android records as REASON_USER_REQUESTED.
-        private val STOPS = setOf(ExitReason.OWNER_STOPPED, ExitReason.UNCLEAR_STOP)
+        // The ends that Android records as REASON_USER_REQUESTED, and an update.
+        private val STOPS = setOf(ExitReason.OWNER_STOPPED, ExitReason.UNCLEAR_STOP, ExitReason.UPDATED)
     }
 }

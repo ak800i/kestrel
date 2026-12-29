@@ -131,7 +131,7 @@ class ModelDownloaderTest {
 
         val error = runCatching { downloader(manifest()).download(kokoro = false) }.exceptionOrNull()
 
-        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as ModelDownloadException).failure)
+        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as DownloadException).failure)
         assertFalse(File(root, "vad/a.onnx").exists())
         assertFalse(File(root, ".download/vad/a.onnx.part").exists())
     }
@@ -165,8 +165,20 @@ class ModelDownloaderTest {
             downloader(manifest()).download(kokoro = false, gate = { DownloadFailure.MeteredNetwork() })
         }.exceptionOrNull()
 
-        assertEquals(DownloadFailure.MeteredNetwork(), (error as ModelDownloadException).failure)
+        assertEquals(DownloadFailure.MeteredNetwork(), (error as DownloadException).failure)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun followsNoRedirectOntoANetworkThatMayNotBeUsed() = runTest {
+        server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "/cdn").build())
+        server.enqueue(body(model))
+        val failure = runCatching {
+            downloader(manifest()).download(kokoro = false, gate = { DownloadFailure.MeteredNetwork().takeIf { server.requestCount > 0 } })
+        }.exceptionOrNull()
+
+        assertEquals(DownloadFailure.MeteredNetwork(), (failure as? DownloadException)?.failure)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
@@ -176,7 +188,7 @@ class ModelDownloaderTest {
 
         val error = runCatching { downloader(manifest()).download(kokoro = false) { progress += it } }.exceptionOrNull()
 
-        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as ModelDownloadException).failure)
+        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as DownloadException).failure)
         assertTrue(progress.all { it.doneBytes <= it.totalBytes })
         assertFalse(File(root, ".download/vad/a.onnx.part").exists())
         assertFalse(File(root, "vad/a.onnx").exists())

@@ -12,7 +12,9 @@ import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrightnessCommandsTest {
@@ -75,9 +77,19 @@ class BrightnessCommandsTest {
     }
 
     @Test
-    fun onOneUiOnlyASliderOnTheScreenMovesAndKestrelSaysSo() {
-        assertEquals(CommandResult(Outcome.FAILED, say = PhoneCommandTexts.ONLY_SHOWN_BRIGHTNESS), BrightnessCommands.panelRefusal(oneUi = true))
-        assertNull(BrightnessCommands.panelRefusal(oneUi = false))
+    fun onOneUiAHighBrightnessGoesThroughTheDisplaySettings() {
+        for (wanted in listOf(0, 50, 70)) assertTrue(BrightnessCommands.panelReaches(oneUi = true, from = 40, wanted = wanted))
+        for (wanted in listOf(71, 90, 100)) assertFalse(BrightnessCommands.panelReaches(oneUi = true, from = 40, wanted = wanted))
+        // Already there: nothing to open.
+        assertTrue(BrightnessCommands.panelReaches(oneUi = true, from = 100, wanted = 100))
+        assertTrue(BrightnessCommands.panelReaches(oneUi = false, from = 40, wanted = 100))
+    }
+
+    @Test
+    fun aSmallMoveThatAndroidDoesNotSaveFailsToo() = runTest {
+        val notKept = CommandResult(Outcome.FAILED, show = PhoneCommandTexts.BRIGHTNESS_NOT_KEPT)
+        assertEquals(notKept, Phone(94, saves = false, curve = linear).move(100))
+        assertEquals(notKept, Phone(50, saves = false, curve = curved).move(45))
     }
 
     @Test

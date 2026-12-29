@@ -38,6 +38,14 @@ class UnboundServiceCheckTest {
     }
 
     @Test
+    fun aServiceThatAnUpdateLeftUnboundGetsTheNoticeToo() = runTest {
+        var notices = 0
+        val check = UnboundServiceCheck(service = { unbound }, notify = { notices++ }, bootedAt = { BOOTED_AT }, main = StandardTestDispatcher(testScheduler))
+        check.afterStart(ExitRecord(ExitReason.UPDATED, timestamp = BOOTED_AT + 60_000))
+        assertEquals(1, notices)
+    }
+
+    @Test
     fun noNoticeWhenTheServiceConnectsWithinTheGracePeriod() = runTest {
         var state = unbound
         var notices = 0

@@ -15,6 +15,7 @@ internal enum class KestrelNotification {
     GOAL_SERVICE,
     GOAL_POSTED,
     GOAL_OUTCOME,
+    UPDATE,
     ;
 
     val id: Int get() = FIRST_ID + ordinal

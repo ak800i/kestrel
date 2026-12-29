@@ -70,6 +70,10 @@ data class ModelManifest(
     val models: List<Model>,
     val downloadHosts: List<String> = emptyList(),
 ) {
+    /** Names the exact models of [engines] by their files' hashes, so that what was learned with them ends with them. */
+    fun fingerprint(engines: Set<Engine>): String =
+        models.filter { it.engine in engines }.flatMap { it.files }.map { it.sha256.take(8) }.sorted().joinToString("-")
+
     companion object {
         /** The manifest's path in the app's assets. */
         const val ASSET = "models/manifest.json"

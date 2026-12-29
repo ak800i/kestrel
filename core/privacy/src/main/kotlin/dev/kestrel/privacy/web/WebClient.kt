@@ -4,10 +4,8 @@ import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.privacy.network.NetworkGateway
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.network.WebTag
-import kotlinx.coroutines.suspendCancellableCoroutine
+import dev.kestrel.privacy.network.await
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
@@ -16,7 +14,6 @@ import okhttp3.Response
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.charset.Charset
-import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -142,16 +139,4 @@ class WebClient internal constructor(private val gateway: NetworkGateway, privat
         // Also the types that build on them, such as "rss+xml" and "ld+json".
         private val DATA = setOf("json", "xml")
     }
-}
-
-/** Runs the call and reads its response on OkHttp's thread; cancelling the coroutine cancels the call. */
-private suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
-    continuation.invokeOnCancellation { cancel() }
-    enqueue(
-        object : Callback {
-            override fun onResponse(call: Call, response: Response) = continuation.resumeWith(runCatching { response.use(read) })
-
-            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
-        },
-    )
 }

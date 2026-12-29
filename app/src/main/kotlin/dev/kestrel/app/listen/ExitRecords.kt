@@ -5,9 +5,11 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import dev.kestrel.app.update.UpdateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,7 +28,7 @@ internal enum class ExitReason {
     /**
      * On Android 13, a stop within [UPDATE_MARGIN_MILLIS] of Kestrel's last install or update, before or after it, which
      * Android 13 records with the same reason as an update (plan 7E). Listening stays off, as after the owner's stop, and a
-     * restored goal is held and asks "Continue the task?".
+     * restored goal is held and asks "Continue the task?". An update that the owner started in Kestrel is [UPDATED] there too.
      */
     UNCLEAR_STOP,
 
@@ -36,7 +38,13 @@ internal enum class ExitReason {
      */
     CRASH,
 
-    /** Anything else, such as a low-memory kill or a package update. */
+    /**
+     * An update of Kestrel ended it, as Android 14 and later say, or on Android 13 as Kestrel knows of its own update (D57).
+     * Listening and a goal come back as after [OTHER], and Kestrel says when something did not.
+     */
+    UPDATED,
+
+    /** Anything else, such as a low-memory kill. */
     OTHER,
 }
 
@@ -93,17 +101,28 @@ internal class PreviousExit(private val exits: ExitRecords, private val report: 
  * Reads `ActivityManager.getHistoricalProcessExitReasons()` on [Dispatchers.IO], with the time of Kestrel's last install or
  * update, which tells the owner's stop from an update on Android 13. It reads only the reason and the times, never the
  * record's description, which can hold the text of an exception (section 13.5). Only [PreviousExit] reads it (plan 7E).
+ * [updates] holds the version code of the APK that Kestrel's own update gave to Android's installer (D57). It explains only
+ * the end before the first start of that version, so that start uses it up: a later stop is the owner's.
  */
-internal class AndroidExitRecords(private val context: Context) : ExitRecords {
+internal class AndroidExitRecords(
+    private val context: Context,
+    private val updates: UpdateStore,
+    private val sdk: Int = Build.VERSION.SDK_INT,
+) : ExitRecords {
     override suspend fun newest(): ExitRecord? = withContext(Dispatchers.IO) {
-        val updated = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0)).lastUpdateTime
+        val kestrel = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+        val ownUpdate = updates.setting.first().installing == kestrel.longVersionCode
+        if (ownUpdate) updates.change { it.copy(installing = null) }
         // All of them, because Android has no records of one process alone.
         val ends = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, 0, 0).map {
-            ProcessEnd(it.processName, ExitRecord(exitReasonOf(it.reason, it.timestamp, Build.VERSION.SDK_INT, updated), it.timestamp))
+            ProcessEnd(it.processName, ExitRecord(exitReasonOf(it.reason, it.timestamp, sdk, kestrel.lastUpdateTime, ownUpdate), it.timestamp))
         }
         newestOf(ends, context.packageName)
     }
 }
+
+/** ApplicationExitInfo.REASON_PACKAGE_UPDATED, which Android has since 14. */
+private const val REASON_PACKAGE_UPDATED = 16
 
 /** How near Kestrel's last install or update, before or after it, a stop on Android 13 cannot be told from the update. */
 internal const val UPDATE_MARGIN_MILLIS = 60_000L
@@ -113,14 +132,14 @@ internal const val UPDATE_MARGIN_MILLIS = 60_000L
  * (section 8.5; plan 7E), on Android [sdk], with the time of Kestrel's last install or update [updatedAt]. From Android 14
  * an update has a reason of its own. Android 13 gives an update REASON_USER_REQUESTED, and takes the update's time a few
  * seconds before or after its kill, so there a stop within [UPDATE_MARGIN_MILLIS] of the update, on either side, is
- * [ExitReason.UNCLEAR_STOP].
+ * [ExitReason.UNCLEAR_STOP], unless the installed Kestrel is the one that its own update gave to the installer ([ownUpdate]).
  */
-internal fun exitReasonOf(reason: Int, timestamp: Long, sdk: Int, updatedAt: Long): ExitReason = when (reason) {
+internal fun exitReasonOf(reason: Int, timestamp: Long, sdk: Int, updatedAt: Long, ownUpdate: Boolean): ExitReason = when (reason) {
     // A force stop, "Stop app", Stop in "Active apps" and removing Kestrel from Recents (prototype P2). REASON_USER_STOPPED
     // is not the owner's: Android stopped the user profile that the process ran in.
     ApplicationExitInfo.REASON_USER_REQUESTED ->
         if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && abs(updatedAt - timestamp) <= UPDATE_MARGIN_MILLIS) {
-            ExitReason.UNCLEAR_STOP
+            if (ownUpdate) ExitReason.UPDATED else ExitReason.UNCLEAR_STOP
         } else {
             ExitReason.OWNER_STOPPED
         }
@@ -128,5 +147,6 @@ internal fun exitReasonOf(reason: Int, timestamp: Long, sdk: Int, updatedAt: Lon
     ApplicationExitInfo.REASON_CRASH_NATIVE,
     ApplicationExitInfo.REASON_ANR,
     -> ExitReason.CRASH
+    REASON_PACKAGE_UPDATED -> ExitReason.UPDATED
     else -> ExitReason.OTHER
 }

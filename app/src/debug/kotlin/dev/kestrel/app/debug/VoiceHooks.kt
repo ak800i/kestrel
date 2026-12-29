@@ -319,6 +319,8 @@ internal class VoiceHooks(private val graph: AppGraph) {
             is InputIntent.ContinueConversation -> "continueconversation"
             is InputIntent.ContinuePast -> "continuepast"
             InputIntent.DeleteHistory -> "deletehistory"
+            InputIntent.CheckForUpdates -> "checkforupdates"
+            InputIntent.UpdateKestrel -> "updatekestrel"
             is InputIntent.Remember -> "remember"
             is InputIntent.Forget -> "forget"
             is InputIntent.SaveRoutine -> "saveroutine"

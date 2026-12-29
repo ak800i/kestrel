@@ -71,6 +71,28 @@ class AuditRulesTest {
         assertFalse(projectRules.isModelDownloadTagExcepted(":core:providers", "dev/kestrel/privacy/network/AllowlistInterceptor"))
     }
 
+    // D57: the update's tag opens GitHub's hosts, so only the gateway and the one file that makes the update's requests use it.
+    @Test
+    fun projectRulesLetOnlyTheGatewayAndTheUpdatesRequestsUseTheUpdatesTag() {
+        val projectRules = AuditRules.parse(File("../../audit/rules.txt").readText())
+
+        assertTrue(projectRules.isUpdateTagExcepted(":core:privacy", "dev/kestrel/privacy/network/AllowlistInterceptor"))
+        assertTrue(projectRules.isUpdateTagExcepted(":app", "dev/kestrel/app/update/GatewayUpdatesKt"))
+        assertFalse(projectRules.isUpdateTagExcepted(":app", "dev/kestrel/app/update/Updates"))
+        assertFalse(projectRules.isUpdateTagExcepted(":app", "dev/kestrel/app/download/GatewayDownloaderKt"))
+        assertFalse(projectRules.isModelDownloadTagExcepted(":app", "dev/kestrel/app/update/GatewayUpdatesKt"))
+    }
+
+    @Test
+    fun anUpdateHostRuleNeedsAHostAndAJustification() {
+        for (rule in listOf("allow-update-host api.github.com", "allow-update-host *.github.com GitHub")) {
+            assertEquals(
+                "audit/rules.txt line 1: expected 'allow-update-host <host> <justification>'",
+                runCatching { AuditRules.parse("$rule\n") }.exceptionOrNull()?.message,
+            )
+        }
+    }
+
     @Test
     fun projectRulesLetOnlyTheWebPackageOfCorePrivacyUseAWebView() {
         val projectRules = AuditRules.parse(File("../../audit/rules.txt").readText())

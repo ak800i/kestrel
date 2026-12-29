@@ -56,7 +56,17 @@ class LocalRequestsTest {
     private val session = FakeMemoryWrites()
     private val owner = FakeOwner()
     private val dialogue = FakeDialogue()
-    private val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
+    private val updates = object : RequestUpdates {
+        val answers = mutableListOf<Boolean>()
+
+        override suspend fun check(): String = "Kestrel 1.6.0 is up to date."
+
+        override suspend fun update(agrees: suspend (String) -> Boolean): String {
+            answers += agrees("Download 68 MB?")
+            return if (answers.last()) "Downloading." else "Nothing downloaded."
+        }
+    }
+    private val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock, updates) { _, error -> throw error }
 
     private fun id(n: Int) = ConversationId(n.toString().padStart(32, '0'))
 
@@ -99,7 +109,7 @@ class LocalRequestsTest {
     @Test
     fun aStoreThatFailsIsSaidAsAFailure() = scope.runTest {
         val reported = mutableListOf<Throwable>()
-        val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock) { _, error -> reported += error }
+        val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock, updates) { _, error -> reported += error }
         memory.decide = { throw IOException("check") }
 
         assertEquals(LocalOutcome.Reply(ConversationTexts.MEMORY_FAILED), local.run(LocalRequest.Forget("the gate code"), owner, dialogue, emptyMap()) {})
@@ -118,7 +128,7 @@ class LocalRequestsTest {
     @Test
     fun rememberWritesTheMemoryOfItsInputsContext() = scope.runTest {
         val named = mapOf("customizations" to "0123456789abcdef")
-        val local = LocalRequests({ options -> if (options == named) session else null }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
+        val local = LocalRequests({ options -> if (options == named) session else null }, store, search, { _, _ -> null }, clock, updates) { _, error -> throw error }
         owner.answers += Answer.Yes
 
         assertEquals(LocalOutcome.Reply(ConversationTexts.REMEMBERED), local.run(LocalRequest.Remember("the gate code", "4321"), owner, dialogue, named) {})
@@ -134,11 +144,11 @@ class LocalRequestsTest {
     @Test
     fun forgetDeletesFromTheMemoryOfItsInputsContextOnly() = scope.runTest {
         val named = mapOf("customizations" to "0123456789abcdef")
-        val open = LocalRequests({ options -> if (options == named) session else null }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
+        val open = LocalRequests({ options -> if (options == named) session else null }, store, search, { _, _ -> null }, clock, updates) { _, error -> throw error }
         owner.answers += Answer.Yes
 
         assertEquals(LocalOutcome.Reply(ConversationTexts.FORGOTTEN), open.run(LocalRequest.Forget("the gate code"), owner, dialogue, named) {})
-        val ended = LocalRequests({ null }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
+        val ended = LocalRequests({ null }, store, search, { _, _ -> null }, clock, updates) { _, error -> throw error }
         assertEquals(LocalOutcome.Reply(ConversationTexts.SESSION_ENDED), ended.run(LocalRequest.Forget("the gate code"), owner, dialogue, named) {})
 
         assertEquals(listOf(MemoryChange.Remove("the gate code")), session.checks)
@@ -256,7 +266,7 @@ class LocalRequestsTest {
         val failure = IOException("the disk failed")
         archive.failures["deleteAll"] = failure
         val reported = mutableListOf<Throwable>()
-        val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock) { _, error -> reported += error }
+        val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock, updates) { _, error -> reported += error }
         dialogue.answers += ChannelAnswer.Yes
 
         assertEquals(LocalOutcome.Reply(ConversationTexts.HISTORY_NOT_DELETED), local.run(LocalRequest.DeleteHistory, owner, dialogue, emptyMap()) {})
@@ -280,7 +290,7 @@ class LocalRequestsTest {
         for ((failure, sentence) in sentences) {
             failure?.let { archive.failures["readShards"] = it }
             val restarted = ArchivedConversationStore(archive, backgroundScope) {}
-            val local = LocalRequests({ memory }, restarted, HistorySearch(restarted, { 30 }, clock), { _, _ -> null }, clock) { _, error -> throw error }
+            val local = LocalRequests({ memory }, restarted, HistorySearch(restarted, { 30 }, clock), { _, _ -> null }, clock, updates) { _, error -> throw error }
 
             assertEquals(LocalOutcome.Reply(sentence), local.run(LocalRequest.ContinuePast("trip"), owner, dialogue, emptyMap()) {})
         }
@@ -297,5 +307,17 @@ class LocalRequestsTest {
         assertEquals(listOf(TraceEntry.Asked(RecordText.of("Remember this: 'the gate code = 482913'?")), TraceEntry.Answered("yes")), traces)
         assertFalse((traces.first() as TraceEntry.Asked).text.contains("482913"))
         assertEquals(MemoryChange.Remember("the gate code", "482913"), memory.applied.single().first.change)
+    }
+
+    // D57: only a yes agrees to the download on a network that counts its data; silence does not.
+    @Test
+    fun theUpdatesRequestsGiveItsWordsAndOnlyAYesAgreesToTheDownload() = scope.runTest {
+        dialogue.answers += listOf(ChannelAnswer.Yes, ChannelAnswer.No)
+
+        assertEquals(LocalOutcome.Reply("Kestrel 1.6.0 is up to date."), local.run(LocalRequest.CheckForUpdates, owner, dialogue, emptyMap()) {})
+        val replies = List(3) { local.run(LocalRequest.UpdateKestrel, owner, dialogue, emptyMap()) {}.sentence }
+
+        assertEquals(listOf("Downloading.", "Nothing downloaded.", "Nothing downloaded."), replies)
+        assertEquals(List(3) { Triple("Download 68 MB?", RequestQuestion.UPDATE, "Download 68 MB?") }, dialogue.asked)
     }
 }

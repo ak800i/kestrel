@@ -16,8 +16,11 @@ import dev.kestrel.app.download.VoiceSuggestion
 import dev.kestrel.app.download.readHardware
 import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.ListeningOptions
+import dev.kestrel.app.listen.NameKnowledge
+import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.listen.forgetsKokoroSpeed
+import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.engine.PastDeletion
@@ -62,6 +65,12 @@ interface SettingsData {
      * refuses Kestrel the audio, for example during a call.
      */
     suspend fun tryVoice(options: VoiceOptionsSetting)
+
+    /** The lessons of the page "Teach Kestrel your voice" (sections 8.3 and 15), or null for a fake without them. */
+    val nameTeaching: NameTeaching? get() = null
+
+    /** Whether the owner taught Kestrel his voice with the present speech models, for the checklist. */
+    val nameTaught: Flow<Boolean> get() = nameTeaching?.knowledge?.map { it is NameKnowledge.Learned } ?: flowOf(false)
 
     /** Whether the owner chose Kokoro and Piper spoke instead the last time that Kestrel turned on (section 14). */
     val kokoroFailed: Flow<Boolean>
@@ -195,6 +204,22 @@ interface SettingsData {
 
     /** Whether the default profile's provider can search the web (D55). */
     val webSearch: Flow<Boolean> get() = flowOf(false)
+
+    // D57: Kestrel's updates, on the page About Kestrel
+
+    val updates: Flow<UpdatesView> get() = flowOf(UpdatesView())
+
+    suspend fun checkForUpdates() {}
+
+    suspend fun setAutomaticUpdates(on: Boolean) {}
+
+    suspend fun skipUpdate() {}
+
+    /** Starts the update to the offered release, or goes on with it; [mobileData]: also on a network that counts its data. */
+    fun startUpdate(mobileData: Boolean) {}
+
+    /** Stops the update's download; what came stays for the next one. */
+    fun cancelUpdate() {}
 }
 
 /**
@@ -255,6 +280,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     }
 
     override val kokoroFailed: Flow<Boolean> = graph.kokoroFailed
+
+    override val nameTeaching: NameTeaching get() = graph.nameTeacher
 
     override val providerReady: Flow<Boolean> get() = graph.providers.providerReady
 
@@ -403,6 +430,21 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
 
     override val webSearch: Flow<Boolean>
         get() = graph.providers.stored.map { it?.defaultProfile }.distinctUntilChanged().map { graph.appModels.hasWebSearch() }.flowOn(Dispatchers.IO)
+
+    override val updates: Flow<UpdatesView> get() = graph.updates.view
+
+    // In the graph's scope, as the writes, but not behind their lock: a check may wait 30 s for GitHub.
+    override suspend fun checkForUpdates() {
+        graph.scope.launch { graph.updates.checkNow() }.join()
+    }
+
+    override suspend fun setAutomaticUpdates(on: Boolean) = write { graph.updates.setAutomatic(on) }
+
+    override suspend fun skipUpdate() = write { graph.updates.skip() }
+
+    override fun startUpdate(mobileData: Boolean) = graph.updates.start(mobileData)
+
+    override fun cancelUpdate() = graph.updates.cancel()
 
     override val version: String by lazy {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kestrel's updates on the page About Kestrel (spec 15, D57). UpdateTexts holds the sentences that the voice says too. -->
+<resources>
+    <string name="updates_title">Updates</string>
+    <string name="updates_never">Not checked yet.</string>
+    <string name="updates_last">Last check: %1$s. %2$s</string>
+    <string name="updates_check">Check for updates</string>
+    <string name="updates_checking">Checking…</string>
+    <string name="updates_automatic">Check once a day</string>
+    <string name="updates_automatic_detail">While Kestrel runs, it asks GitHub once a day for its newest release, also with Network access on Restricted. GitHub sees this phone\'s internet address and Kestrel\'s version. Kestrel downloads nothing until you tap Update.</string>
+    <string name="updates_offer">Kestrel %1$s, %2$s</string>
+    <string name="updates_skipped">You skipped this version.</string>
+    <string name="updates_new">What\'s new in %1$s</string>
+    <string name="updates_new_hide">Hide what\'s new</string>
+    <string name="updates_update">Update</string>
+    <string name="updates_skip">Skip this version</string>
+    <string name="updates_progress">Downloaded %1$s of %2$s</string>
+    <string name="updates_cancel">Cancel</string>
+    <string name="updates_ready">The update is here, and Kestrel checked it. Tap Install, and then Update in Android\'s installer. Kestrel stops, and comes back as the new version.</string>
+    <string name="updates_install">Install</string>
+    <string name="updates_allow">Open Android\'s page</string>
+    <string name="updates_use_data">Download anyway</string>
+    <string name="updates_channel">Kestrel\'s updates</string>
+</resources>

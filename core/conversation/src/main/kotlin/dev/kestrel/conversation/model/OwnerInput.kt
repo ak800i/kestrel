@@ -60,6 +60,12 @@ sealed interface InputIntent {
 
     data object DeleteHistory : InputIntent
 
+    /** "Kestrel, check for updates" (D57). */
+    data object CheckForUpdates : InputIntent
+
+    /** "Kestrel, update yourself" (D57). */
+    data object UpdateKestrel : InputIntent
+
     data class Remember(val key: String, val value: String) : InputIntent {
         override fun toString(): String = "Remember(key=${key.length} chars, value=${value.length} chars)"
     }

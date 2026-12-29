@@ -10,6 +10,6 @@
     <string name="files_all_limit">Kestrel cannot tell a bank statement in Download from any other file. It hides card numbers, IBANs, codes and tokens from your AI provider, but not a balance.</string>
     <string name="files_all_open">Open Android\'s page for all files</string>
     <string name="files_installer">Android\'s installer</string>
-    <string name="files_installer_detail">While this is on, Kestrel can open the installer for an APK file. You always tap Install yourself.</string>
+    <string name="files_installer_detail">While this is on, Kestrel can open the installer for an APK file and for its own update. You always tap Install yourself.</string>
     <string name="files_installer_open">Open Android\'s page for unknown apps</string>
 </resources>

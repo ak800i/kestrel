@@ -4,6 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.File
 
 class NetworkPolicyTest {
     private val policy = NetworkPolicy()
@@ -149,5 +150,40 @@ class NetworkPolicyTest {
         assertThrows(IllegalArgumentException::class.java) { policy.setModelHosts(listOf("github.com", "*.co.*")) }
         // A refused list keeps the hosts that the policy had.
         assertEquals(PolicyDecision.Allowed, policy.check("https://github.com/a".toHttpUrl(), modelDownload = true))
+    }
+
+    // D57: the update has GitHub's API and its asset servers for itself, and nothing of the allowlist.
+    @Test
+    fun anUpdateReachesOnlyGitHubsHostsAndOverHttps() {
+        policy.setProfileHosts(listOf("api.example.com"))
+        policy.setModelHosts(listOf("github.com"))
+        fun decide(url: String, tag: UpdateTag) = policy.checkUpdate(url.toHttpUrl(), tag)
+
+        assertEquals(PolicyDecision.Allowed, decide("https://api.github.com/repos/a/b/releases/latest", UpdateTag.CHECK))
+        assertEquals(PolicyDecision.Allowed, decide("https://api.github.com/repos/a/b/releases/assets/1", UpdateTag.DOWNLOAD))
+        assertEquals(PolicyDecision.Allowed, decide("https://release-assets.githubusercontent.com/x?sig=1", UpdateTag.DOWNLOAD))
+        for (host in listOf("release-assets.githubusercontent.com", "github.com")) {
+            assertEquals(PolicyDecision.Blocked("$host is not a host of Kestrel's updates"), decide("https://$host/x", UpdateTag.CHECK))
+        }
+        for (host in listOf("api.example.com", "github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com.example.net")) {
+            assertEquals(PolicyDecision.Blocked("$host is not a host of Kestrel's updates"), decide("https://$host/x", UpdateTag.DOWNLOAD))
+        }
+        assertEquals(PolicyDecision.Blocked("HTTPS is required for api.github.com"), decide("http://api.github.com/", UpdateTag.CHECK))
+    }
+
+    @Test
+    fun noOtherRequestReachesTheUpdatesHosts() {
+        for (host in UpdateHosts.of(UpdateTag.DOWNLOAD)) {
+            assertEquals(PolicyDecision.Blocked("$host is not on the allowlist"), policy.check("https://$host/".toHttpUrl()))
+            assertEquals(PolicyDecision.Blocked("$host is not on the allowlist"), policy.check("https://$host/".toHttpUrl(), modelDownload = true))
+        }
+    }
+
+    // Each host of the update has its reason in the audit's rules, and the rules name no other.
+    @Test
+    fun theAuditsRulesNameTheUpdatesHosts() {
+        val rules = File("../../audit/rules.txt").readLines().filter { it.startsWith("allow-update-host ") }.map { it.split(' ')[1] }
+
+        assertEquals(UpdateHosts.of(UpdateTag.DOWNLOAD), rules.toSet())
     }
 }

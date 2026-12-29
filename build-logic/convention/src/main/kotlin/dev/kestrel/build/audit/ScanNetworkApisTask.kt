@@ -18,7 +18,7 @@ import org.gradle.api.tasks.TaskAction
 import java.util.zip.ZipFile
 
 /**
- * Fails when compiled project code uses network APIs, the model download's tag (release plan) or a WebView, outside the
+ * Fails when compiled project code uses network APIs, the tags of the model download and the update (release plan; D57) or a WebView, outside the
  * exceptions in `audit/rules.txt`, or Android's install sessions, which have none (design spec, section 13.2).
  */
 abstract class ScanNetworkApisTask : DefaultTask() {
@@ -60,7 +60,8 @@ abstract class ScanNetworkApisTask : DefaultTask() {
         val module = modulePath.get()
         val apis = Check(NetworkApiScanner()) { rules.isNetworkClassExcepted(module, it) }
         val restricted = mapOf(
-            "The model download's tag" to Check(ModelDownloadTagRules.scanner()) { rules.isModelDownloadTagExcepted(module, it) },
+            "The model download's tag" to Check(RequestTagRules.MODEL_DOWNLOAD.scanner()) { rules.isModelDownloadTagExcepted(module, it) },
+            "The update's tag" to Check(RequestTagRules.UPDATE.scanner()) { rules.isUpdateTagExcepted(module, it) },
             "A WebView" to Check(WebViewRules.scanner()) { rules.isWebViewExcepted(module, it) },
             "An install session" to Check(InstallSessionRules.scanner()) { false },
         )

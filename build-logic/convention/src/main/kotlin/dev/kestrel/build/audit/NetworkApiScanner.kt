@@ -68,14 +68,17 @@ object NetworkApiRules {
 }
 
 /**
- * The model download's tag lets a request reach the model hosts (release plan), so only the classes that an
- * `allow-model-download-tag` rule names may use it.
+ * The tags that let a request reach hosts of their own: the model download's the model hosts (release plan), and that of
+ * Kestrel's own update GitHub's hosts for it (D57). Only the classes that an `allow-model-download-tag` or an
+ * `allow-update-tag` rule names may use them.
  */
-object ModelDownloadTagRules {
-    const val TAG = "dev/kestrel/privacy/network/ModelDownloadTag"
+enum class RequestTagRules(private val tag: String) {
+    MODEL_DOWNLOAD("dev/kestrel/privacy/network/ModelDownloadTag"),
+    UPDATE("dev/kestrel/privacy/network/UpdateTag"),
+    ;
 
-    /** Finds every reference to the tag. Its constant LOG_PATH is copied into the classes that use it, so it counts as none. */
-    fun scanner() = NetworkApiScanner(isType = { it == TAG }) { owner, _, descriptor -> owner == TAG || descriptor.contains("L$TAG;") }
+    /** Finds every reference to the tag. A constant is copied into the classes that use it, so it counts as none. */
+    fun scanner() = NetworkApiScanner(isType = { it == tag }) { owner, _, descriptor -> owner == tag || descriptor.contains("L$tag;") }
 }
 
 /**

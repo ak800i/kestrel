@@ -18,13 +18,14 @@ interface Dialogue {
 }
 
 /**
- * The kinds of question that Kestrel's own requests ask through [Dialogue.question]: the switch to a past conversation and
- * "Delete the history?". It has no member for "Continue the task?", so that the compiler keeps that question to
+ * The kinds of question that Kestrel's own requests ask through [Dialogue.question]: the switch to a past conversation,
+ * "Delete the history?" and the update's download on a network that counts its data (D57). It has no member for "Continue the task?", so that the compiler keeps that question to
  * `ConversationOwner.askContinue`, the one way to ask it with its ask's number (plan 7G).
  */
 enum class RequestQuestion(val kind: QuestionKind) {
     SWITCH(QuestionKind.SWITCH),
     DELETE_HISTORY(QuestionKind.DELETE_HISTORY),
+    UPDATE(QuestionKind.YES_NO),
 }
 
 /** What [ConversationOwner] tells the engine about its dialogue, so that the machine knows what waits for the owner. */

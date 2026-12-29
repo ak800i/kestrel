@@ -10,6 +10,7 @@ import dev.kestrel.app.voice.VoiceTests.voice
 import dev.kestrel.voice.Keyword
 import dev.kestrel.voice.KeywordSpotter
 import dev.kestrel.voice.SAMPLE_RATE
+import dev.kestrel.voice.SpokenName
 import dev.kestrel.voice.models.Engine
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -42,10 +43,22 @@ class KeywordSpotterTest {
     @Test
     fun itIgnoresOtherSpeech() = runBlocking {
         graph.voice.keywordSpotter().use { spotter ->
-            for (text in listOf("Scroll down and tap the blue button.", "Chest roll and a pastry, please.", "Open Viber and message Zoran.")) {
+            val others = listOf(
+                "Scroll down and tap the blue button.", "Chest roll and a pastry, please.", "Open Viber and message Zoran.", "Nest roll.",
+                "Castle tour starts at ten.", "Crystal clear water.",
+            )
+            for (text in others) {
                 assertEquals(text, emptyList<Keyword>(), heard(spotter, text))
             }
         }
+    }
+
+    // An unknown word piece would end the process while the spotter loads.
+    @Test
+    fun theOwnersSpellingsCountAndAnUnknownWordPieceIsLeftOut() = runBlocking {
+        val name = SpokenName(listOf("▁K ES S ▁STILL", "▁K ZZZ L", "Kestrel"))
+        graph.voice.keywordSpotter().use { assertEquals(emptyList<Keyword>(), heard(it, "Kess till.")) }
+        graph.voice.keywordSpotter(name = name).use { assertEquals(listOf(Keyword.KESTREL), heard(it, "Kess till.")) }
     }
 
     @Test

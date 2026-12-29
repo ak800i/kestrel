@@ -31,6 +31,16 @@ sealed interface LocalRequest {
         override val words: String? get() = null
     }
 
+    /** "Check for updates" (D57). */
+    data object CheckForUpdates : LocalRequest {
+        override val words: String? get() = null
+    }
+
+    /** "Update yourself" (D57). */
+    data object UpdateKestrel : LocalRequest {
+        override val words: String? get() = null
+    }
+
     data class ContinuePast(val topic: String?) : LocalRequest {
         override val words: String? get() = null
 

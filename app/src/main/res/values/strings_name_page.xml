@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The settings page "Teach Kestrel your voice" (spec 8.3 and 15). -->
+<resources>
+    <string name="settings_name">Teach Kestrel your voice</string>
+    <string name="setup_name_detail">So that Kestrel hears its name the way you say it. It takes about two minutes.</string>
+    <string name="setup_open_name">Teach Kestrel</string>
+
+    <string name="name_not_taught">Kestrel listens for its name in its own way</string>
+    <string name="name_taught">Heard %1$d of %2$d before, %3$d of %2$d now</string>
+    <string name="name_model_changed">Kestrel has new speech models, so please teach it again</string>
+
+    <string name="name_intro">Say \"Kestrel\" eight times, alone and in short sentences, and then four sentences without it. Take your time. Kestrel finds out on this phone what makes it hear you.</string>
+    <string name="name_privacy">What you say stays in memory, goes nowhere, and is dropped when you leave this page. Kestrel keeps only spellings, words and numbers, encrypted. While you teach it, it does not listen for commands.</string>
+    <string name="name_start">Start</string>
+    <string name="name_check">Check how Kestrel hears you</string>
+    <string name="name_defaults">Back to the defaults</string>
+    <string name="name_needs_microphone">Kestrel needs the microphone for this.</string>
+    <string name="name_allow_microphone">Allow the microphone</string>
+    <string name="name_needs_models">Kestrel needs its speech models for this. Download them in the setup checklist.</string>
+    <string name="name_busy">Kestrel is busy with a task or a call. Try again when it has ended.</string>
+    <string name="name_failed">The microphone or the speech engines failed. Try again.</string>
+
+    <string name="name_loading">Getting ready…</string>
+    <string name="name_say">Say:</string>
+    <string name="name_progress">%1$d of %2$d</string>
+    <string name="name_part_named">With the name</string>
+    <string name="name_part_unnamed">Now without the name</string>
+    <string name="name_again">Say the last one again</string>
+    <string name="name_stop">Stop</string>
+    <string name="name_learning">Kestrel looks for what works for you…</string>
+    <string name="name_faint">I noticed a sound but no speech. Speak a little louder, or hold the phone closer.</string>
+    <string name="name_blocked">Android has blocked the microphone, or another app uses it.</string>
+
+    <string name="name_heard">✓ I heard my name.</string>
+    <string name="name_heard_listening">✓ I heard my name. While paused, I would have missed it.</string>
+    <string name="name_missed_quiet">✗ Not heard: too quiet. Speak a little louder, or hold the phone closer.</string>
+    <string name="name_missed_no_words">✗ Not heard: I heard a voice, but no words.</string>
+    <string name="name_missed_ordinary">✗ Not heard as my name. I heard \"%1$s\", which is an ordinary word.</string>
+    <string name="name_missed_other">✗ Not heard as my name. I heard \"%1$s\".</string>
+    <string name="name_other_right">✓ Right, my name isn\'t in it.</string>
+    <string name="name_other_wrong">✗ I took this for my name.</string>
+
+    <string name="name_result">Result</string>
+    <string name="name_result_counts">I heard %1$d of %2$d before and %3$d of %2$d now.</string>
+    <string name="name_result_paused">While I am paused, it was %1$d before and is %2$d now.</string>
+    <string name="name_result_nothing">I already heard you every time, so nothing changes.</string>
+    <string name="name_result_same">I found nothing that hears you better, so nothing changes.</string>
+    <string name="name_result_poor">That is still not good enough. Try again closer to the phone and in a quiet room. My speech models know some voices badly. The side key, the tile and the accessibility button start me without my name.</string>
+    <string name="name_result_words">I now also take these words for my name, when they sound like it: %1$s.</string>
+    <string name="name_result_ordinary">For my name I sometimes write %1$s. That is an ordinary word, so I do not take it for my name.</string>
+    <string name="name_result_false">I still take %1$d of your sentences without my name for my name.</string>
+    <string name="name_try_it">Say \"Kestrel\" to check it</string>
+    <string name="name_try_it_detail">Each time, I say whether I heard my name, and if not, why.</string>
+    <string name="name_try_again">Try again</string>
+    <string name="name_done">Done</string>
+</resources>

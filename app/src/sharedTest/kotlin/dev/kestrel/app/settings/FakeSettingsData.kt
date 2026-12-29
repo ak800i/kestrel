@@ -6,7 +6,9 @@ import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.download.DownloadChoice
 import dev.kestrel.app.download.DownloadState
 import dev.kestrel.app.listen.ListeningOptions
+import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.VoiceOptionsSetting
+import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.engine.PastDeletion
@@ -29,6 +31,7 @@ internal class FakeSettingsData : SettingsData {
     override val commandOptions = MutableStateFlow(CommandOptions())
     override val version = "9.9.9 (99)"
     override var providers: ProviderData? = null
+    override var nameTeaching: NameTeaching? = null
 
     // sub-project 5B: fake safety
     override val agentFreeReviewed = MutableStateFlow(false)
@@ -114,6 +117,31 @@ internal class FakeSettingsData : SettingsData {
     override fun cancelModelDownload() {
         cancels++
     }
+
+    // D57: the fake updates
+    override val updates = MutableStateFlow(UpdatesView())
+    val updateCalls = mutableListOf<String>()
+
+    override suspend fun checkForUpdates() {
+        updateCalls += "check"
+    }
+
+    override suspend fun setAutomaticUpdates(on: Boolean) {
+        updateCalls += "automatic $on"
+    }
+
+    override suspend fun skipUpdate() {
+        updateCalls += "skip"
+    }
+
+    override fun startUpdate(mobileData: Boolean) {
+        updateCalls += "update $mobileData"
+    }
+
+    override fun cancelUpdate() {
+        updateCalls += "cancel"
+    }
+
     var activity = emptyList<LogEntry<ActivityEvent>>()
     var network = emptyList<LogEntry<NetworkEvent>>()
     var deletions = 0

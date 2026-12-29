@@ -322,6 +322,22 @@ class AgentHookAnswersTest {
         )
     }
 
+    // D57: an update's request counts by the path under which the network log keeps it, also a refused one.
+    @Test
+    fun theUpdatesHostsAreThoseThatItsRequestsNamed() {
+        fun event(host: String, path: String, outcome: NetworkOutcome = NetworkOutcome.COMPLETED) = NetworkEvent("GET", host, path, null, null, outcome = outcome)
+
+        assertEquals(
+            listOf("api.github.com", "example.org"),
+            AgentHookAnswers.updateHosts(
+                listOf(
+                    event("api.github.com", "/update-check"), event("api.github.com", "/update-download"), event("api.github.com", "/copilot_internal/user"),
+                    event("example.org", "/update-download", NetworkOutcome.BLOCKED), event("github.com", "/model-download"),
+                ),
+            ),
+        )
+    }
+
     @Test
     fun aliasesMapPackagesAndRefuseAnythingElse() {
         assertEquals(mapOf("dev.kestrel.testapp" to "org.telegram.messenger"), AgentHookAnswers.aliases("dev.kestrel.testapp=org.telegram.messenger"))

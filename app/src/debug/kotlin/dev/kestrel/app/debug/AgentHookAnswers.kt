@@ -17,6 +17,7 @@ import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
+import dev.kestrel.privacy.network.UpdateHosts
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.EmergencyGuard
@@ -273,6 +274,13 @@ internal object AgentHookAnswers {
      */
     fun webHosts(events: List<NetworkEvent>): List<String> =
         events.filter { it.web && it.outcome != NetworkOutcome.BLOCKED }.map { it.host }.distinct()
+
+    /**
+     * network-allowlist's `updateHosts=`: the hosts of [events] that a request of Kestrel's own update named, also a refused
+     * one, by the paths under which the network log keeps them (D57). No evaluation may hold any.
+     */
+    fun updateHosts(events: List<NetworkEvent>): List<String> =
+        events.filter { UpdateHosts.isLogPath(it.path) }.map { it.host }.distinct()
 
     /** network-allowlist's list of host names or patterns, sorted and joined with commas; `none` for an empty list. */
     fun hostList(hosts: Collection<String>): String = hosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().joinToString(",").ifEmpty { "none" }
