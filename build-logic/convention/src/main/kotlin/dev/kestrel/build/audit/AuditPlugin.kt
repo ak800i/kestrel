@@ -21,7 +21,8 @@ import org.gradle.language.base.plugins.LifecycleBasePlugin
  * set of any module ([DebugClasses]; plan 8E), and that their native libraries carry no debug information and no path of
  * the build machine (section 17). For every variant of the app, it checks each of its APKs (the universal APK and, in a
  * release, the APK of each ABI of [KestrelAbis.RELEASE_SPLITS]): the native-library scan and the ABI check read every APK,
- * and the release's other checks read the merged manifest and the classes that every one of its APKs holds alike.
+ * and the release's other checks read the merged manifest and the classes from which every one of its APKs is made. Those are
+ * the classes before R8 shrinks them, so a debug class counts also when R8 would remove it.
  */
 class AuditPlugin : Plugin<Project> {
     override fun apply(project: Project) {

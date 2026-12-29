@@ -15,11 +15,19 @@ android {
     defaultConfig {
         applicationId = "dev.kestrel"
         // Design spec, section 17: the tag of a release is v and the version name; each release raises the code.
-        versionCode = 150
-        versionName = "1.5.0"
+        versionCode = 151
+        versionName = "1.5.1"
     }
     buildFeatures {
         compose = true
+    }
+    buildTypes {
+        // The release leaves out the code and resources that nothing uses (docs/building.md, "Shrinking").
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
     // Robolectric's Compose tests read the app's strings and the debug manifest's test activity.
     testOptions.unitTests.isIncludeAndroidResources = true

@@ -4,6 +4,9 @@ plugins {
 
 android {
     namespace = "dev.kestrel.perception"
+    defaultConfig {
+        consumerProguardFiles("consumer-rules.pro")
+    }
 }
 
 // On-device OCR with PP-OCRv5 through ONNX Runtime (design D20 of sub-project 5). The standalone ONNX Runtime 1.28.0
