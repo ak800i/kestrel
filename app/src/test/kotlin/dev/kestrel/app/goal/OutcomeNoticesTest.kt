@@ -34,12 +34,12 @@ class OutcomeNoticesTest {
 
     @Test
     fun aTaskThatEndsWhileKestrelsScreenIsAwayLeavesItsOutcome() {
-        assertEquals(OutcomeNotice(id, "Done"), notice(EndReason.FINISHED, "Set the alarm for 7.30. It rings on weekdays."))
+        assertEquals(OutcomeNotice(id, "Done and checked"), notice(EndReason.FINISHED, "Set the alarm for 7.30. It rings on weekdays."))
     }
 
     @Test
     fun anUnverifiedResultIsNeverCalledDone() {
-        assertEquals("Not verified", notice(EndReason.UNVERIFIED, "I think it's done, but I couldn't check it.")!!.title)
+        assertEquals("Probably done, not checked", notice(EndReason.UNVERIFIED, "I think it's done, but I couldn't check it.")!!.title)
         assertEquals("Couldn't do it", notice(EndReason.STUCK, "I stopped because I wasn't getting anywhere.")!!.title)
         assertEquals("Stopped", notice(EndReason.PAUSED_TOO_LONG, "I stopped the task because it was paused for a long time.")!!.title)
     }
@@ -50,7 +50,7 @@ class OutcomeNoticesTest {
         val notification = GoalNotification.outcome(context, notice(EndReason.FINISHED, "Ana wrote that she is late.")!!)
         val texts = notification.extras.keySet().mapNotNull { notification.extras.getCharSequence(it)?.toString() }
 
-        assertEquals(setOf("Done", "Kestrel finished: tap to see the answer"), texts.toSet())
+        assertEquals(setOf("Done and checked", "Kestrel finished: tap to see the answer"), texts.toSet())
         assertEquals("Kestrel finished a task", notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
     }
 
@@ -72,7 +72,7 @@ class OutcomeNoticesTest {
         board.stepped(working, ended(EndReason.FINISHED, "Done."))
         board.screenInFront(true)
         board.stepped(working, ended(EndReason.FINISHED, "Done."))
-        assertEquals(listOf("Done", "cleared"), shown)
+        assertEquals(listOf("Done and checked", "cleared"), shown)
     }
 
     // The owner deletes the history by voice or on a page while Kestrel's conversation screen is not in front.
@@ -85,12 +85,12 @@ class OutcomeNoticesTest {
         board.deleted(other)
         board.stepped(working, ended(EndReason.FINISHED, "Done."))
         board.deleted(other)
-        assertEquals(listOf("cleared", "Done"), shown)
+        assertEquals(listOf("cleared", "Done and checked"), shown)
 
         board.deleted(id)
         board.stepped(working, ended(EndReason.FINISHED, "Done."))
         board.deleted()
-        assertEquals(listOf("cleared", "Done", "cleared", "Done", "cleared"), shown)
+        assertEquals(listOf("cleared", "Done and checked", "cleared", "Done and checked", "cleared"), shown)
     }
 
     @Test

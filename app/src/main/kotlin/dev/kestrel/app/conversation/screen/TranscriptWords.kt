@@ -17,11 +17,16 @@ import java.util.Locale
 
 /** The transcript's words (spec 22.2.1; plan 8B): every text that its items show, so that the tests read the owner's words. */
 internal object TranscriptWords {
-    const val INPUT = "What the model got first"
-    const val WAITING = "Waiting for the model"
-    const val NO_RESPONSE = "The model did not answer"
-    const val INTERRUPTED = "This run was interrupted here."
-    const val NO_USABLE_CALL = "The model's reply had no usable call; asked again"
+    const val INPUT = "Read your request and the screen"
+    const val WAITING = TaskWords.NEXT_STEP
+    const val ACTING = "Doing this step now"
+    const val NO_RESPONSE = "Got no answer from the model"
+    const val CUT = "Stopped before the next step"
+    const val INTERRUPTED = "Interrupted here"
+    const val CONTINUED = "You continued"
+    const val CONTINUED_ALOUD = "You continued by voice"
+    const val ASKED_TO_CONTINUE = "Kestrel asked whether to continue"
+    const val NO_USABLE_CALL = "Got a reply that it couldn't use, so it asked again"
     const val FELL_BACK = "The model that you chose for this conversation can't be used now, so Kestrel used Auto."
     const val SENT = "What the model sent"
     const val MODEL_TEXT = "The model's text"
@@ -34,6 +39,7 @@ internal object TranscriptWords {
     const val TIMING = "Timing and cost"
     const val MESSAGE = "The message as the model got it"
     const val FIRST_ONLY = "Only the first call of a reply runs; the request's time and cost are on call 1."
+    const val DETAILS = "Details"
     const val LOADING = "Loading…"
     const val UNREADABLE = "The details of this step can't be read."
     const val GONE = "This step is no longer kept."
@@ -45,7 +51,8 @@ internal object TranscriptWords {
 
     fun waiting(seconds: Long): String = "$WAITING · $seconds s"
 
-    fun requestFailed(failure: RequestFailure?): String = "The request to the model failed (${failure?.wire ?: "unknown"})"
+    fun requestFailed(failure: RequestFailure?): String =
+        if (failure == RequestFailure.CANCELLED) CUT else "Couldn't reach the model (${failure?.wire ?: "unknown"})"
 
     fun fold(steps: Int): String = "Read the screen in $steps steps"
 
@@ -53,11 +60,11 @@ internal object TranscriptWords {
 
     /** A run's heading, or null for its command's own agent run, which needs none. */
     fun heading(kind: RunKind?, cause: RunCause?, routine: String?): String? = when {
-        kind == RunKind.ROUTINE -> "Routine '${routine.orEmpty()}'"
-        cause == RunCause.ROUTINE_FAILED -> "Agent"
-        cause == RunCause.RESUME_LIMIT -> "Resumed after the limit"
-        cause == RunCause.RESUME_INTERRUPTION -> "Resumed after the interruption"
-        cause == RunCause.RESUME_RESTART -> "Resumed after the restart"
+        kind == RunKind.ROUTINE -> "Steps of your routine '${routine.orEmpty()}'"
+        cause == RunCause.ROUTINE_FAILED -> "The routine didn't fit, so Kestrel went on by itself"
+        cause == RunCause.RESUME_LIMIT -> "Steps after the limit"
+        cause == RunCause.RESUME_INTERRUPTION -> "Steps after the interruption"
+        cause == RunCause.RESUME_RESTART -> "Steps after the restart"
         else -> null
     }
 
@@ -69,7 +76,7 @@ internal object TranscriptWords {
         RowStatus.INVALID -> "invalid call"
         RowStatus.CANCELLED -> "cancelled"
         RowStatus.RUNNING -> "running"
-        RowStatus.WAITING -> "waiting for the model"
+        RowStatus.WAITING -> WAITING
     }
 
     /** The safety check's decision as the transcript says it, or null when it let the action run at once. */
@@ -94,8 +101,8 @@ internal object TranscriptWords {
         else -> "$INPUT · used $references instructions"
     }
 
-    /** Guidance that arrived during a run (spec 22.2.1 item 4; plan 8C): "Your instructions arrived: telegram". */
-    fun arrived(references: List<GuidanceReference>): String = "Your instructions arrived: " + references.joinToString(", ") { name(it.path) }
+    /** Guidance that arrived during a run (spec 22.2.1 item 4; plan 8C): "Read your instructions: telegram". */
+    fun arrived(references: List<GuidanceReference>): String = "Read your instructions: " + references.joinToString(", ") { name(it.path) }
 
     /** A reference's row (plan 8C): its file's name and path. */
     fun reference(path: String): String = "${name(path)} · $path"
@@ -104,12 +111,12 @@ internal object TranscriptWords {
     private fun name(path: String): String = path.substringAfterLast('/').removeSuffix(".instructions.md").removeSuffix(".md")
 
     fun message(kind: MessageKind?): String = when (kind) {
-        MessageKind.STEERING -> "Kestrel told the model what you added"
-        MessageKind.RESUMED -> "Kestrel showed the model the screen after the pause"
-        MessageKind.REPROMPT -> "Kestrel asked the model again"
-        MessageKind.STUCK_SWITCH -> "Kestrel told the model that its last steps brought nothing new"
-        MessageKind.STEPS_LEFT -> "Kestrel told the model how many steps are left"
-        null -> "Kestrel told the model something"
+        MessageKind.STEERING -> "Took in what you added"
+        MessageKind.RESUMED -> "Looked at the screen after the pause"
+        MessageKind.REPROMPT -> "Asked the model again"
+        MessageKind.STUCK_SWITCH -> "Got nowhere, so tried another way"
+        MessageKind.STEPS_LEFT -> "Counted the steps that are left"
+        null -> "Told the model something"
     }
 
     fun part(kind: InputPartKind): String = when (kind) {
@@ -134,7 +141,19 @@ internal object TranscriptWords {
     fun footer(models: List<String>, steps: Int, millis: Long, cost: String): String =
         listOfNotNull(models.takeIf { it.isNotEmpty() }?.joinToString(", then "), steps(steps), time(millis), cost).joinToString(" · ")
 
-    fun worked(millis: Long, steps: Int): String = "Worked ${time(millis)} · ${steps(steps)}"
+    /**
+     * What Kestrel did for a task, in brief: "14 steps, 2 min 4 s", or its "6 steps so far" while it is open ([millis] is null); a task
+     * that ended before its first step has only [DETAILS].
+     */
+    fun worked(steps: Int, millis: Long?): String =
+        if (steps == 0) DETAILS else steps(steps) + (millis?.let { ", ${wholeTime(it)}" } ?: " so far")
+
+    /** What Kestrel did for a paused task: "So far: I opened Viber." */
+    fun soFar(report: String): String = "So far: $report"
+
+    /** The first line of an open step: "Step 4 · done · 2.3 s · 0.31 credits". */
+    fun about(step: Int?, status: RowStatus, millis: Long?, cost: String?): String =
+        listOfNotNull(step?.let { "Step $it" }, status(status), millis?.let(::time), cost).joinToString(" · ")
 
     fun total(cost: String, steps: Int): String = "Total: $cost · ${steps(steps)}"
 
@@ -143,6 +162,9 @@ internal object TranscriptWords {
     /** "2.1 s", or "2 min 4 s" from a minute on. */
     fun time(millis: Long): String =
         if (millis < MINUTE_MILLIS) String.format(Locale.ROOT, "%.1f s", millis / 1_000.0) else "${millis / MINUTE_MILLIS} min ${millis % MINUTE_MILLIS / 1_000} s"
+
+    // As [time], without the tenths of a second, which say nothing about a whole task.
+    private fun wholeTime(millis: Long): String = if (millis < MINUTE_MILLIS) "${(millis + 500) / 1_000} s" else time(millis)
 
     /** A cost in its profile's unit (spec 10.6): AI Credits, US dollars, or the tokens of a subscription. */
     fun cost(unit: CostUnit, credits: Double, tokens: Long, estimated: Boolean): String = (if (estimated) "about " else "") + when (unit) {

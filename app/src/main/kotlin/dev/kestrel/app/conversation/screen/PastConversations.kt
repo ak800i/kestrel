@@ -85,8 +85,8 @@ internal class PastConversations(
             while (listing == null) {
                 val summaries = store.list()
                 listing = when (val matching = if (text.isBlank()) PastMatches.All else search.matching(text)) {
-                    PastMatches.All -> PastListing.Rows(PastList.rows(summaries, sinceWall(), null, clock.zone()))
-                    is PastMatches.Only -> PastListing.Rows(PastList.rows(summaries, sinceWall(), matching.ids, clock.zone()))
+                    PastMatches.All -> PastListing.Rows(PastList.rows(summaries, sinceWall(), null))
+                    is PastMatches.Only -> PastListing.Rows(PastList.rows(summaries, sinceWall(), matching.ids))
                     PastMatches.Rebuilding -> null
                     PastMatches.Failed -> PastListing.Unavailable
                 }

@@ -146,6 +146,9 @@ internal data class OwnerCard(
      */
     val answersOnScreen: Boolean get() = kind != null && kind != QuestionKind.CONFIRM && kind != QuestionKind.PICK
 
+    /** Whether the conversation screen's microphone takes the answer to this card, instead of a new command. */
+    val answersAloud: Boolean get() = answersOnScreen && CardChoice.Speak in choices
+
     override fun toString(): String =
         "OwnerCard(key=$key, text=${text.length} chars, choices=$choices, picks=${picks.size}, question=$question, kind=$kind, numberPad=$numberPad, highest=$highest, elsewhere=$endsOnTouchElsewhere)"
 

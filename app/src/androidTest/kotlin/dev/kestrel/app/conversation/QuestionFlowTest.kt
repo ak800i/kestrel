@@ -25,6 +25,7 @@ import dev.kestrel.app.debug.OwnVoiceWatch
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.voice.VoiceTests
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.machine.Timer
 import dev.kestrel.conversation.model.GoalPhase
@@ -129,7 +130,7 @@ class QuestionFlowTest {
         val command = typedGoal(model, "Set a reminder") { screen.open("ViewsActivity", "Views fixture") }
         tapCard(TypedTests.text(R.string.card_reply))
         check(VoiceTests.waitUntil(10_000) { TypedTests.screenInFront(screen) }) { "Reply… did not open the conversation screen" }
-        compose.onNodeWithText(TypedTests.text(R.string.card_reply)).assertIsDisplayed()
+        compose.onNodeWithText(TypedTests.text(R.string.conversation_sends_answer)).assertIsDisplayed()
         compose.onNodeWithTag(FIELD_TAG).assertIsFocused()
         // A screen that Android makes again, as after a rotation, keeps the field's focus and its keyboard.
         compose.activityRule.scenario.recreate()
@@ -241,7 +242,7 @@ class QuestionFlowTest {
         interruptedGoal()
 
         TypedTests.bringScreen(screen, compose)
-        compose.onNodeWithText(TypedTests.text(R.string.conversation_cancel)).performClick()
+        compose.onNodeWithText(TypedTests.text(R.string.conversation_stop)).performClick()
 
         check(VoiceTests.waitUntil(30_000) { conversations.view.value.goal == null }) { "Cancel did not end the goal" }
         assertTrue(TypedTests.screenInFront(screen))
@@ -270,13 +271,14 @@ class QuestionFlowTest {
         awaitButton(TypedTests.text(R.string.card_continue))
 
         TypedTests.bringScreen(screen, compose)
-        // While the goal is held the screen's own row says Cancel and Continue; Stop is the card's.
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(TypedTests.text(R.string.card_stop)).fetchSemanticsNodes().isNotEmpty() }
+        // The held task's bar has the same buttons as the card, so only the question tells them apart.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(ConversationTexts.CONTINUE_GOAL).fetchSemanticsNodes().isNotEmpty() }
 
         heldWait(timers, QuestionKind.CONTINUE_GOAL, QUESTION_MILLIS).end()
         check(VoiceTests.waitUntil(10_000) { conversations.view.value.asking == null }) { "The question did not end after its wait" }
 
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(TypedTests.text(R.string.card_stop)).fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(ConversationTexts.CONTINUE_GOAL).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(TypedTests.text(R.string.conversation_continue)).assertIsDisplayed()
         assertEquals(GoalPhase.PAUSED, conversations.view.value.goal)
         assertEquals(1, model.calls)
     }
