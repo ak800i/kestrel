@@ -66,9 +66,9 @@ class VoicePlayerTest {
         assertTrue("speak() returned $late ms before the reply ended", late > -30)
     }
 
-    // Spec 8.4: a sound never plays over Kestrel's words, and it delays them only by its own length and a short pause.
+    // Spec 8.4: a sound never plays over Kestrel's words. The fake voice makes them at once, so only the sound can delay them.
     @Test
-    fun aSoundPlaysBeforeItsWords() = withPlayer { player ->
+    fun aSoundPlaysBeforeItsWords() = withPlayer(FakeVoice()) { player ->
         val asked = SystemClock.elapsedRealtime()
 
         assertEquals(Spoke.FINISHED, runBlocking { withTimeout(10_000) { player.speak("Saved it.", cue = Cue.DONE).await() } })
