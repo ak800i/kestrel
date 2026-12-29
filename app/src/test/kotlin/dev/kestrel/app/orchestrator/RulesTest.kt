@@ -324,8 +324,8 @@ class RulesTest {
         val stopped = Rules.next(goal(GoalPhase.ACTING, paused), Event.Heard("Stop. Kestrel, sign up.", named = true))
         assertEquals(listOf(Effect.Show(Feedback.Heard("Stop. Kestrel, sign up.")), Effect.Converse(InputIntent.Stop, Event.Heard("Stop. Kestrel, sign up.", named = true))), stopped.effects)
         // "Stop Kestrel" with a name further away turns Kestrel off when the spotter heard "stop" at its start.
-        assertEquals(Mode.OFF, Rules.next(listening, Event.Heard("Stop Castral.", named = false, stopSpotted = true)).state.mode)
-        assertEquals(Mode.LISTENING, Rules.next(listening, Event.Heard("Stop Castral.", named = false)).state.mode)
+        assertEquals(Mode.OFF, Rules.next(listening, Event.Heard("Stop Castro.", named = false, stopSpotted = true)).state.mode)
+        assertEquals(Mode.LISTENING, Rules.next(listening, Event.Heard("Stop Castro.", named = false)).state.mode)
     }
 
     @Test

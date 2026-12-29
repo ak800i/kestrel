@@ -37,6 +37,7 @@ class SetupChecklistTest {
                 SetupStep.AGENT_FREE_APPS to StepState.OPTIONAL,
                 SetupStep.VOICE_ACCESS to StepState.DONE,
                 SetupStep.FOLDER to StepState.OPTIONAL,
+                SetupStep.TEACH_NAME to StepState.OPTIONAL,
             ),
             SetupChecklist.states(nothingSetUp),
         )
@@ -53,6 +54,11 @@ class SetupChecklistTest {
     fun choosingKestrelsFolderIsOptional() {
         assertEquals(StepState.OPTIONAL, SetupChecklist.states(nothingSetUp).getValue(SetupStep.FOLDER))
         assertEquals(StepState.DONE, SetupChecklist.states(nothingSetUp.copy(folderChosen = true)).getValue(SetupStep.FOLDER))
+    }
+
+    @Test
+    fun teachingKestrelTheOwnersVoiceIsOptional() {
+        assertEquals(StepState.DONE, SetupChecklist.states(nothingSetUp.copy(nameTaught = true)).getValue(SetupStep.TEACH_NAME))
     }
 
     @Test

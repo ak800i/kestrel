@@ -30,7 +30,7 @@ class KestrelTileService : TileService() {
         super.onStartListening()
         following?.cancel()
         following = scope.launch {
-            listening.state.map { it.mode }.distinctUntilChanged().collect { show(it) }
+            listening.state.map { it.shownMode }.distinctUntilChanged().collect { show(it) }
         }
     }
 

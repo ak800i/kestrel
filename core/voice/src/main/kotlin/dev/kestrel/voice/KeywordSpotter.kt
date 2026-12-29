@@ -14,13 +14,23 @@ data class KeywordHit(val keyword: Keyword, val seconds: Float)
  * How eagerly the keyword spotter takes a keyword (design spec, section 8.2): sherpa-onnx's [boost] of each keyword's
  * score and its [threshold] for a keyword's probability. A higher boost and a lower threshold hear more keywords, true and
  * false ones. The defaults are Kestrel's since plan 2A; the A71 session tries others through a debug hook (plan 2E), and
- * only a setting that the A71 measured may replace them.
+ * only a setting that the A71 measured may replace them. A lesson of the owner's may tune the name's lines ([SpokenName]).
  */
 data class KeywordTuning(val boost: Float = 2.0f, val threshold: Float = 0.15f) {
     init {
         require(boost in 0.5f..10f) { "The boost must lie between 0.5 and 10" }
         require(threshold in 0.01f..0.5f) { "The threshold must lie between 0.01 and 0.5" }
     }
+}
+
+/**
+ * How Kestrel's owner says its name, as the page "Teach Kestrel your voice" learned it (design spec, section 8.2):
+ * [spellings] in the keyword model's word pieces, which add to Kestrel's own, and the [tuning] of every spelling of the
+ * name, or null for the tuning of the other keywords.
+ */
+data class SpokenName(val spellings: List<String> = emptyList(), val tuning: KeywordTuning? = null) {
+    // The spellings say how the owner speaks, which must not reach a log (design spec, section 13.5).
+    override fun toString() = "SpokenName(${spellings.size} spellings, tuning=$tuning)"
 }
 
 /**

@@ -133,6 +133,9 @@ data class UpdatesView(
  * There is one check and one download at a time. The download, with the installer after it, runs in [scope], which outlives
  * the page. The APK's file keeps its name while it comes, so that the next download goes on with it; it goes when another
  * release takes its place, when it fails a check and when it is installed.
+ *
+ * While [taskRuns] nothing is downloaded, and the installer opens neither then nor while [lessonRuns], a lesson of the
+ * owner's voice (section 8.3), which stays on the settings under it.
  */
 internal class Updates(
     private val scope: CoroutineScope,
@@ -142,6 +145,7 @@ internal class Updates(
     private val downloader: () -> FileDownloader,
     private val folder: File,
     private val taskRuns: Flow<Boolean>,
+    private val lessonRuns: () -> Boolean,
     private val notices: UpdateNotices,
     private val clock: () -> Long,
     private val report: (String, Throwable) -> Unit,
@@ -348,8 +352,8 @@ internal class Updates(
             return UpdateWork.Stopped(UpdateProblem.Refused(problem))
         }
         store.change { it.copy(installing = apk?.code) }
-        // Installing ends Kestrel's process, and a task with it.
-        val opened = !taskRuns.first() && (spoken || phone.pageInFront()) && phone.openInstaller(target)
+        // Installing ends Kestrel's process, and a task or a lesson with it.
+        val opened = !taskRuns.first() && !lessonRuns() && (spoken || phone.pageInFront()) && phone.openInstaller(target)
         if (opened) notices.clear() else notices.ready(release.version)
         return UpdateWork.Ready
     }

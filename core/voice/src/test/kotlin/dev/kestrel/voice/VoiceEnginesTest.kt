@@ -57,6 +57,19 @@ class VoiceEnginesTest {
         assertTrue(created)
     }
 
+    // How the owner says the name is stored encrypted, so it never stands in a file, and one of an earlier version goes.
+    @Test
+    fun noFileHoldsHowTheNameIsSaid() {
+        val work = folder.newFolder("spotter")
+        File(work, "keywords.txt").writeText("▁K ES S ▁STILL :2.0 #0.15 @kestrel\n")
+        File(work, "keywords.txt12.tmp").writeText("▁K ES S ▁STILL :2.0 #0.15 @kestrel\n")
+
+        val file = engines(work).keywordsFile()
+
+        assertTrue("@stop" in file.readText())
+        assertEquals(emptyList<String>(), work.listFiles()!!.filter { "@kestrel" in it.readText() }.map { it.name })
+    }
+
     @Test
     fun aLoadThatNamesTheOptionalModelNeedsItsFiles() = runBlocking {
         val error = try {

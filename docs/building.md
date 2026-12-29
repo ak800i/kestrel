@@ -41,6 +41,8 @@ A push runs the whole gate as 18 jobs side by side ([ci.yml](../.github/workflow
 
 `scripts/tests/Workflows.Tests.ps1` checks that the parts together are the whole Gradle gate and that no shard is missing.
 
+To repeat a shard locally, run `scripts/test-scripts.ps1 -Shell powershell -Shard 3/3`, for example. The runner logs the UTC start and end of discovery and execution for each file. A separate PowerShell 7 process limits each shard to 12 minutes by default (`-ShardTimeoutSeconds`). If time runs out, it prints the last file event, the process tree and the PowerShell stacks that it can read, without command arguments or source lines. It gives the diagnostics up to 15 seconds, then stops the tree and fails without retrying. The longer job limit in CI also covers checkout and setup.
+
 The numbers come from CI's runs 52099746892, 52100789590 and 52101905723 of 27 December 2026, which took 7.3 to 8.2 minutes:
 
 - A build part takes 90 to 160 s to set up, of which 60 to 80 s are Gradle's first configuration of the build. Gradle then takes 160 to 360 s, of which about 100 s compile the modules that nearly every part needs, so a further part would mostly repeat work. The same part differs by more than half between runs, by its runner: lint took 218, 248 and 359 s. The unit tests in one part took 315 s and were the longest part of the run, so they are two.

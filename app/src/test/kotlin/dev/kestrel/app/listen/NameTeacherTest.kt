@@ -1,0 +1,301 @@
+package dev.kestrel.app.listen
+
+import dev.kestrel.voice.Recognizer
+import dev.kestrel.voice.SpeechDetector
+import dev.kestrel.voice.Transcript
+import dev.kestrel.voice.Utterance
+import dev.kestrel.voice.listen.Microphone
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The lesson of "Teach Kestrel your voice" from the microphone's frames on, with made-up engines. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class NameTeacherTest {
+    private val ear = FakeNameEar()
+    private val detector = FakeDetector()
+    private val recognizer = FakeRecognizer()
+    private val microphone = FakeMicrophone()
+    private val stored = MutableStateFlow(LearnedName())
+    private val log = mutableListOf<String>()
+    private val turnedOn = CompletableDeferred<Unit>()
+    private var busy = false
+
+    // As Listening.lend(): the owner's start cancels the borrower, whose cleanup it waits for.
+    private suspend fun lend(use: suspend () -> Unit): Boolean {
+        if (busy) return false
+        log += "off"
+        try {
+            coroutineScope {
+                val borrower = launch { use() }
+                val start = launch {
+                    turnedOn.await()
+                    borrower.cancel()
+                }
+                borrower.join()
+                start.cancel()
+            }
+        } finally {
+            log += "on"
+        }
+        return true
+    }
+
+    private fun TestScope.teacher(open: suspend () -> NameEngines = { NameEngines(detector, ear, recognizer, listOf("Kestrel")) }): NameTeacher {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        return NameTeacher(
+            backgroundScope, stored.map { NameKnowledge.of(it, MODELS) }, { MODELS }, { stored.value = it }, ::lend, open, { microphone },
+            { block -> block().also { log += "released" } }, { what, _ -> log += what }, dispatcher, dispatcher,
+        )
+    }
+
+    private val NameTeacher.now get() = lesson.value
+
+    /** The owner says something that the recogniser writes as [transcript], and the keyword model as [pieces]. */
+    private fun say(transcript: String, pieces: String = "", spotted: Boolean = false, level: Float = 0.1f) {
+        recognizer.next += transcript
+        detector.next = ear.speech(pieces, spotted = spotted, level = level)
+        // One frame ends the utterance; the rest is the pause after it that a sentence may have.
+        repeat(120) { microphone.frame(FloatArray(FRAME)) }
+    }
+
+    private fun sayAll(name: String, pieces: String) {
+        for (prompt in NamePrompts.ALL) if (prompt.named) say(prompt.text.replace("Kestrel", name), pieces) else say(prompt.text, "▁O PE N")
+    }
+
+    @Test
+    fun aLessonTeachesKestrelAndDropsItsRecordings() = runTest(UnconfinedTestDispatcher()) {
+        val teacher = teacher()
+        teacher.start(teach = true)
+
+        assertEquals("Kestrel", teacher.now.prompt?.text)
+        say("Castro.", "▁GU ES S ▁TH ROW")
+        assertEquals(NameAnswer(heard = false, paused = false, NameMiss.OTHER_WORD, "castro"), teacher.now.answers.single())
+        teacher.again()
+        assertEquals(0, teacher.now.answers.size)
+        sayAll("Castro", "▁GU ES S ▁TH ROW")
+
+        assertEquals(NamePhase.CHECKING, teacher.now.phase)
+        assertEquals(NameCounts(NamePrompts.NAMED, 0, 0), teacher.now.result?.before)
+        assertEquals(NameCounts(NamePrompts.NAMED, NamePrompts.NAMED, NamePrompts.NAMED), teacher.now.result?.after)
+        assertEquals(setOf("castro"), stored.value.words)
+        assertEquals(MODELS, stored.value.models)
+        // What it learned counts at once for the checks.
+        say("Castro.", "▁GU ES S ▁TH ROW")
+        assertEquals(NameAnswer(heard = true, paused = true), teacher.now.check)
+
+        teacher.end()
+        assertEquals(NameLessonState(), teacher.now)
+        assertFalse(microphone.recording)
+        assertTrue(ear.closed && detector.closed && recognizer.closed)
+        assertEquals(listOf("off", "on"), log.filter { it != "released" })
+    }
+
+    @Test
+    fun itSaysWhyItDidNotHearTheName() = runTest(UnconfinedTestDispatcher()) {
+        val teacher = teacher()
+        teacher.start(teach = false)
+        assertNull(teacher.now.prompt)
+
+        say("Castle.")
+        assertEquals(NameAnswer(heard = false, paused = false, NameMiss.ORDINARY_WORD, "castle"), teacher.now.check)
+        say("")
+        assertEquals(NameAnswer(heard = false, paused = false, NameMiss.NO_WORDS), teacher.now.check)
+        say("Thank you.", level = 0.001f)
+        assertEquals(NameAnswer(heard = false, paused = false, NameMiss.TOO_QUIET), teacher.now.check)
+        // The recogniser alone is enough while Kestrel listens, and not while it is paused.
+        say("Kestrel.")
+        assertEquals(NameAnswer(heard = true, paused = false), teacher.now.check)
+        assertEquals(LearnedName(), stored.value)
+    }
+
+    @Test
+    fun aSoundWithoutSpeechIsSaid() = runTest(UnconfinedTestDispatcher()) {
+        val teacher = teacher()
+        teacher.start(teach = true)
+
+        fun sound(frames: Int, level: Float) = repeat(frames) { microphone.frame(FloatArray(FRAME) { level }) }
+        sound(50, 0.001f)
+        assertFalse(teacher.now.faint)
+        sound(4, 0.006f)
+        sound(40, 0.001f)
+        assertFalse("A click is no speech", teacher.now.faint)
+        sound(20, 0.006f)
+        sound(40, 0.001f)
+        assertTrue(teacher.now.faint)
+        say("Kestrel.", spotted = true)
+        assertFalse(teacher.now.faint)
+    }
+
+    @Test
+    fun theDefaultsComeBackAlsoDuringALesson() = runTest(UnconfinedTestDispatcher()) {
+        stored.value = LearnedName(MODELS, listOf("▁GU ES S ▁TH ROW"), words = setOf("castro"))
+        val teacher = teacher()
+        teacher.start(teach = false)
+        say("Castro.", "▁GU ES S ▁TH ROW")
+        assertEquals(true, teacher.now.check?.heard)
+
+        teacher.forget()
+        assertNull(teacher.now.check)
+        say("Castro.", "▁GU ES S ▁TH ROW")
+
+        assertEquals(false, teacher.now.check?.heard)
+        assertEquals(LearnedName(), stored.value)
+        assertEquals(listOf("off"), log)
+    }
+
+    @Test
+    fun theDefaultsComeBackForAKestrelThatIsOnByStartingItAgain() = runTest(UnconfinedTestDispatcher()) {
+        stored.value = LearnedName(MODELS, words = setOf("castro"))
+
+        teacher().forget()
+
+        assertEquals(LearnedName(), stored.value)
+        assertEquals(listOf("off", "on"), log)
+    }
+
+    @Test
+    fun tryAgainStartsOverWithTheSameEngines() = runTest(UnconfinedTestDispatcher()) {
+        val teacher = teacher()
+        teacher.start(teach = true)
+        sayAll("Castro", "▁GU ES S ▁TH ROW")
+        teacher.start(teach = true)
+
+        assertEquals(NameLessonState(NamePhase.TEACHING), teacher.now)
+        sayAll("Castro", "▁GU ES S ▁TH ROW")
+
+        // What counted until now is what the first lesson taught.
+        assertEquals(NamePrompts.NAMED, teacher.now.result?.before?.paused)
+        assertEquals(setOf("castro"), stored.value.words)
+        assertEquals(listOf("off"), log)
+    }
+
+    @Test
+    fun noLessonStartsWhileATaskOrACallHasThePhone() = runTest(UnconfinedTestDispatcher()) {
+        busy = true
+        val teacher = teacher()
+        teacher.start(teach = true)
+
+        assertEquals(NameLessonState(failure = NameFailure.BUSY), teacher.now)
+        assertEquals(emptyList<String>(), log)
+    }
+
+    @Test
+    fun aFailureEndsTheLessonAndTurnsKestrelOnAgain() = runTest(UnconfinedTestDispatcher()) {
+        val teacher = teacher()
+        teacher.start(teach = true)
+        recognizer.fails = true
+        say("Kestrel.")
+
+        assertEquals(NameLessonState(failure = NameFailure.FAILED), teacher.now)
+        assertTrue(ear.closed && detector.closed && recognizer.closed && !microphone.recording)
+        assertEquals("on", log.last { it == "on" || it == "off" })
+    }
+
+    @Test
+    fun aMicrophoneThatDoesNotStartFailsTheLesson() = runTest(UnconfinedTestDispatcher()) {
+        microphone.refuses = true
+        val teacher = teacher()
+        teacher.start(teach = true)
+
+        assertEquals(NameFailure.FAILED, teacher.now.failure)
+        assertTrue(ear.closed && recognizer.closed)
+    }
+
+    @Test
+    fun leavingWhileTheEnginesLoadOpensNoMicrophone() = runTest(UnconfinedTestDispatcher()) {
+        val teacher = teacher(open = { awaitCancellation() })
+        teacher.start(teach = true)
+        assertEquals(NamePhase.LOADING, teacher.now.phase)
+        teacher.end()
+
+        assertEquals(NameLessonState(), teacher.now)
+        assertFalse(microphone.recording)
+        assertEquals(listOf("off", "on"), log)
+    }
+
+    @Test
+    fun turningKestrelOnEndsTheLesson() = runTest(UnconfinedTestDispatcher()) {
+        val teacher = teacher()
+        teacher.start(teach = true)
+        turnedOn.complete(Unit)
+
+        assertEquals(NameLessonState(), teacher.now)
+        assertFalse(microphone.recording)
+        assertEquals("on", log.last())
+    }
+
+    private class FakeDetector : SpeechDetector {
+        var next: Utterance? = null
+        var closed = false
+
+        private var position = 0L
+
+        override fun accept(samples: FloatArray): List<Utterance> {
+            position += samples.size
+            return listOfNotNull(next?.let { Utterance(position - it.samples.size, it.samples) }).also { next = null }
+        }
+
+        override fun finish(): List<Utterance> = emptyList()
+
+        override val hearsSpeech = false
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private class FakeRecognizer : Recognizer {
+        val next = ArrayDeque<String>()
+        var fails = false
+        var closed = false
+
+        override fun transcribe(samples: FloatArray, boostWords: List<String>): Transcript {
+            check(!fails) { "The recogniser failed" }
+            return Transcript(next.removeFirst(), 1, 1f)
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private class FakeMicrophone : Microphone {
+        private var onFrame: ((FloatArray) -> Unit)? = null
+        var refuses = false
+        val recording get() = onFrame != null
+        override val silenced = MutableStateFlow(false)
+        override val echoCancelling = false
+
+        fun frame(samples: FloatArray) {
+            onFrame?.invoke(samples)
+        }
+
+        override fun start(onFrame: (FloatArray) -> Unit, onError: (Exception) -> Unit) {
+            check(!refuses) { "No microphone" }
+            this.onFrame = onFrame
+        }
+
+        override fun stop(afterEnd: () -> Unit) {
+            onFrame = null
+            afterEnd()
+        }
+    }
+
+    private companion object {
+        const val MODELS = "a-b"
+        const val FRAME = 320
+    }
+}

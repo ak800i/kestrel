@@ -112,6 +112,7 @@ class UpdatesTest {
     private val store = FakeStore()
     private val notices = FakeNotices()
     private val taskRuns = MutableStateFlow(false)
+    private var lessonRuns = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val folder get() = File(temporary.root, "updates")
     private val apk = ByteArray(200_000) { (it % 251).toByte() }
@@ -150,6 +151,7 @@ class UpdatesTest {
         downloader = { FileDownloader(client) },
         folder = folder,
         taskRuns = taskRuns,
+        lessonRuns = { lessonRuns },
         notices = notices,
         clock = clock,
         report = { _, error -> throw error },
@@ -465,6 +467,22 @@ class UpdatesTest {
         assertEquals(listOf("ready 1.7.0"), notices.told)
 
         updates.start(spoken = true)
+        withTimeout(20_000) { while (phone.opened.isEmpty()) delay(20) }
+        assertEquals(1, server.requestCount)
+    }
+
+    // The installer would open over the lesson, which stays on the settings and goes on recording, and an update ends both.
+    @Test
+    fun theInstallerWaitsForTheEndOfAVoiceLesson() = runBlocking {
+        val updates = updates().apply { checkNow() }
+        server.enqueue(body(apk))
+        lessonRuns = true
+        assertEquals(UpdateWork.Ready, updates.ended(spoken = true))
+        assertTrue(phone.opened.isEmpty())
+        assertEquals(listOf("ready 1.7.0"), notices.told)
+
+        lessonRuns = false
+        updates.start()
         withTimeout(20_000) { while (phone.opened.isEmpty()) delay(20) }
         assertEquals(1, server.requestCount)
     }

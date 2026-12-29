@@ -35,7 +35,17 @@ import dev.kestrel.app.R
 import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.download.DownloadChoice
 import dev.kestrel.app.download.DownloadState
+import dev.kestrel.app.listen.LearnedName
 import dev.kestrel.app.listen.ListeningOptions
+import dev.kestrel.app.listen.NameAnswer
+import dev.kestrel.app.listen.NameCounts
+import dev.kestrel.app.listen.NameKnowledge
+import dev.kestrel.app.listen.NameLessonState
+import dev.kestrel.app.listen.NameMiss
+import dev.kestrel.app.listen.NamePhase
+import dev.kestrel.app.listen.NamePrompts
+import dev.kestrel.app.listen.NameResult
+import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.orchestrator.WakeUpMode
 import dev.kestrel.app.providers.SignInState
@@ -57,6 +67,7 @@ import dev.kestrel.voice.models.Engine
 import dev.kestrel.voice.models.Model
 import dev.kestrel.voice.models.ModelFile
 import dev.kestrel.voice.models.ModelStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -110,6 +121,84 @@ class SettingsAppTest {
         compose.onNodeWithText(text(R.string.files_installer_open)).performScrollTo().performClick()
 
         assertEquals(listOf(SetupAction.ALL_FILES_ACCESS, SetupAction.INSTALLER_ACCESS), actions)
+    }
+
+    // Spec 8.3: the page asks for one try after the other, says why it missed one, and how the lesson went.
+    @Test
+    fun theNamePageTeachesKestrelAndSaysHowItWent() {
+        val teaching = FakeNameTeaching()
+        data.nameTeaching = teaching
+        show(EVERYTHING_SET_UP)
+        openChecklist()
+        compose.onNodeWithText(text(R.string.setup_open_name)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.name_start)).performScrollTo().performClick()
+        assertEquals(listOf(true), teaching.starts)
+
+        teaching.lesson.value = NameLessonState(
+            NamePhase.TEACHING, listOf(NameAnswer(heard = false, paused = false, NameMiss.ORDINARY_WORD, "castle")), faint = true, blocked = true,
+        )
+        compose.onNodeWithText("\"${NamePrompts.ALL[1].text}\"").assertExists()
+        compose.onNodeWithText(text(R.string.name_missed_ordinary, "castle")).assertExists()
+        compose.onNodeWithText(text(R.string.name_faint)).assertExists()
+        compose.onNodeWithText(text(R.string.name_blocked)).assertExists()
+        compose.onNodeWithText(text(R.string.name_again)).performScrollTo().performClick()
+        assertEquals(1, teaching.agains)
+
+        val before = NameCounts(8, 3, 0)
+        val after = NameCounts(8, 8, 7)
+        val name = LearnedName("models", words = setOf("castro"), before = before, after = after)
+        teaching.lesson.value = NameLessonState(
+            NamePhase.CHECKING, result = NameResult(name, before, after, listOf("castle"), 0), check = NameAnswer(heard = false, paused = false, NameMiss.TOO_QUIET),
+        )
+        compose.onNodeWithText(text(R.string.name_result_counts, 3, 8, 8)).assertExists()
+        compose.onNodeWithText(text(R.string.name_result_paused, 0, 7)).assertExists()
+        compose.onNodeWithText(text(R.string.name_result_words, "\"castro\"")).assertExists()
+        compose.onNodeWithText(text(R.string.name_result_ordinary, "\"castle\"")).assertExists()
+        compose.onNodeWithText(text(R.string.name_missed_quiet)).assertExists()
+        compose.onAllNodesWithText(text(R.string.name_result_poor)).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.name_defaults)).performScrollTo().performClick()
+        assertEquals(1, teaching.forgets)
+
+        compose.onNodeWithText(text(R.string.settings_back)).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue("Leaving the page ends the lesson", teaching.ends > 0)
+    }
+
+    @Test
+    fun theNamePageSaysThatANewSpeechModelForgotTheOwner() {
+        data.nameTeaching = FakeNameTeaching().apply { knowledge.value = NameKnowledge.ModelChanged }
+        show(NOTHING_SET_UP.copy(models = ModelCheck.Done(listOf(READY_VOICE))))
+        compose.onNodeWithText(text(R.string.name_model_changed)).performScrollTo().performClick()
+
+        compose.onNodeWithText(text(R.string.name_model_changed)).assertExists()
+        compose.onNodeWithText(text(R.string.name_start)).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.name_allow_microphone)).performScrollTo().performClick()
+        assertEquals(listOf(SetupAction.PERMISSIONS), actions)
+    }
+
+    private class FakeNameTeaching : NameTeaching {
+        override val knowledge = MutableStateFlow<NameKnowledge>(NameKnowledge.Defaults)
+        override val lesson = MutableStateFlow(NameLessonState())
+        val starts = mutableListOf<Boolean>()
+        var agains = 0
+        var ends = 0
+        var forgets = 0
+
+        override fun start(teach: Boolean) {
+            starts += teach
+        }
+
+        override fun again() {
+            agains++
+        }
+
+        override fun end() {
+            ends++
+        }
+
+        override suspend fun forget() {
+            forgets++
+        }
     }
 
     @Test

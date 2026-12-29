@@ -1,0 +1,197 @@
+package dev.kestrel.app.listen
+
+import dev.kestrel.voice.NameEar
+import dev.kestrel.voice.Recognizer
+import dev.kestrel.voice.SpeechDetector
+import dev.kestrel.voice.VoiceEngines
+import dev.kestrel.voice.listen.Microphone
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+
+/** What the page "Teach Kestrel your voice" shows and does (design spec, sections 8.3 and 15). */
+interface NameTeaching {
+    val knowledge: Flow<NameKnowledge>
+
+    val lesson: StateFlow<NameLessonState>
+
+    /** Starts a lesson, or with [teach] false only a check of how Kestrel hears its name. A running one starts over. */
+    fun start(teach: Boolean)
+
+    /** Takes the last answer back, so that the owner can say it again. */
+    fun again()
+
+    /** Ends the lesson and drops its recordings. */
+    fun end()
+
+    /** Goes back to Kestrel's defaults. */
+    suspend fun forget()
+}
+
+/** The speech engines of a lesson and the recogniser's boost words, which the lesson uses until [close]. */
+internal class NameEngines(val detector: SpeechDetector, val ear: NameEar, val recognizer: Recognizer, val boostWords: List<String>) {
+    fun close() = closeAll(listOf(detector::close, ear::close, recognizer::close))
+
+    companion object {
+        /** Loads the engines from [engines], after one check of the models, and closes what had loaded when one fails. */
+        suspend fun open(engines: VoiceEngines, boostWords: suspend () -> List<String>): NameEngines {
+            val loaded = mutableListOf<AutoCloseable>()
+            suspend fun <T : AutoCloseable> load(engine: suspend () -> T): T = engine().also { loaded += it }
+            try {
+                val checked = engines.check()
+                return NameEngines(
+                    load { engines.speechDetector(checked) },
+                    load { engines.nameEar(checked) },
+                    load { engines.recognizer(checked) },
+                    boostWords(),
+                )
+            } catch (e: Throwable) {
+                try {
+                    closeAll(loaded.map { it::close })
+                } catch (close: Exception) {
+                    e.addSuppressed(close)
+                }
+                throw e
+            }
+        }
+    }
+}
+
+/**
+ * Runs one lesson at a time in [scope] (design spec, section 8.3), as the borrower of Kestrel's microphone and engines
+ * (`Listening.lend`): [lend] runs its block with them, cancels it when the owner starts Kestrel, and returns false when a task
+ * or a call has the phone. The lesson loads the engines with [open] and gives the frames of [microphone] to a [NameLesson],
+ * until [end], a failure or the owner's start. Then it closes everything, the recordings with it, and Kestrel listens again
+ * as before, with what it learned. The lesson works in [context], and the
+ * close, which waits for calls in progress, in [closing]. [releasing] runs a block that loads and
+ * closes engines, and gives their memory back after it. [store] keeps what Kestrel learned; [models] names the speech models.
+ */
+internal class NameTeacher(
+    private val scope: CoroutineScope,
+    override val knowledge: Flow<NameKnowledge>,
+    private val models: suspend () -> String,
+    private val store: suspend (LearnedName) -> Unit,
+    private val lend: suspend (suspend () -> Unit) -> Boolean,
+    private val open: suspend () -> NameEngines,
+    private val microphone: () -> Microphone,
+    private val releasing: suspend (suspend () -> Unit) -> Unit,
+    private val report: (String, Throwable) -> Unit,
+    private val context: CoroutineContext = Dispatchers.Default,
+    private val closing: CoroutineContext = Dispatchers.IO,
+) : NameTeaching {
+    private val current = MutableStateFlow(NameLessonState())
+    override val lesson: StateFlow<NameLessonState> = current.asStateFlow()
+
+    // Guarded by this object. [running] is the lesson whose engines have loaded.
+    private var job: Job? = null
+    private var running: NameLesson? = null
+
+    override fun start(teach: Boolean) {
+        synchronized(this) {
+            val before = job
+            val lesson = running
+            when {
+                lesson != null -> lesson.restart(teach)
+                // Its engines still load.
+                before?.isActive == true -> Unit
+                else -> job = scope.launch {
+                    // The engines and the microphone of a lesson that is still closing.
+                    before?.join()
+                    run(teach, currentCoroutineContext().job)
+                }
+            }
+        }
+    }
+
+    override fun again() = synchronized(this) { running?.again() ?: Unit }
+
+    override fun end() = synchronized(this) {
+        running = null
+        job?.cancel()
+        current.value = NameLessonState()
+    }
+
+    override suspend fun forget() {
+        store(LearnedName())
+        val lesson = synchronized(this) { running }
+        // An open voice session keeps the spellings that it loaded with; it opens again after an empty loan. While a call or a
+        // task refuses that, the defaults count from the next session.
+        if (lesson != null) lesson.forget() else lend {}
+    }
+
+    private suspend fun run(teach: Boolean, self: Job) {
+        try {
+            show(NameLessonState(NamePhase.LOADING), self)
+            val lent = lend { releasing { teach(teach, self) } }
+            // The lesson itself ends only by a cancellation or a failure, so here the owner has started Kestrel.
+            show(NameLessonState(failure = NameFailure.BUSY.takeUnless { lent }), self)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Teaching Kestrel its name", e)
+            show(NameLessonState(failure = NameFailure.FAILED), self)
+        }
+    }
+
+    private suspend fun teach(teach: Boolean, self: Job) {
+        val microphone = microphone()
+        val failure = CompletableDeferred<Exception>()
+        val engines = open()
+        // The lesson's worker is a child, so that a failure of the recogniser ends the lesson too.
+        coroutineScope {
+            val lesson = try {
+                NameLesson(engines, models(), knowledge.first().name, teach, store, this, context)
+            } catch (e: Throwable) {
+                withContext(NonCancellable + closing) { engines.close() }
+                throw e
+            }
+            try {
+                microphone.start(lesson::accept) { failure.complete(it) }
+                synchronized(this@NameTeacher) {
+                    self.ensureActive()
+                    running = lesson
+                }
+                launch { microphone.silenced.collect(lesson::blocked) }
+                launch { lesson.state.collect { show(it, self) } }
+                throw failure.await()
+            } finally {
+                synchronized(this@NameTeacher) { if (running === lesson) running = null }
+                // The microphone first, because its thread feeds the engines, and the worker before they close.
+                withContext(NonCancellable + closing) {
+                    try {
+                        microphone.stop()
+                    } finally {
+                        lesson.close()
+                        engines.close()
+                    }
+                }
+            }
+        }
+    }
+
+    // A lesson that ended shows nothing any more.
+    private fun show(state: NameLessonState, self: Job) = synchronized(this) { if (self.isActive) current.value = state }
+}
+
+/** Runs every one of [steps], and then throws the first failure. */
+private fun closeAll(steps: List<() -> Unit>) {
+    val errors = steps.mapNotNull { runCatching(it).exceptionOrNull() }
+    val first = errors.firstOrNull() ?: return
+    errors.drop(1).forEach(first::addSuppressed)
+    throw first
+}

@@ -66,7 +66,7 @@ class ListeningService : Service() {
             listening.send(Event.Screen(status.reading.unlocked))
         }
         scope.launch {
-            listening.state.map { it.mode }.distinctUntilChanged().collect { mode ->
+            listening.state.map { it.shownMode }.distinctUntilChanged().collect { mode ->
                 // Off: the notification says that Kestrel is turning off, without actions, until the service stops.
                 if (foreground) notifications.notify(NOTIFICATION_ID, notification(mode))
             }
@@ -81,7 +81,7 @@ class ListeningService : Service() {
         try {
             // "Start listening" turns Kestrel on, so the notification that startForeground() posts, possibly after the
             // collector's update, must not say that Kestrel is turning off.
-            val mode = listening.state.value.mode
+            val mode = listening.state.value.shownMode
             startForeground(
                 NOTIFICATION_ID,
                 notification(if (mode == Mode.OFF && intent?.action == ACTION_START) Mode.LISTENING else mode),
@@ -100,7 +100,7 @@ class ListeningService : Service() {
         // update from the collector in onCreate. One more update a moment later shows the current mode.
         scope.launch {
             delay(REPOST_MILLIS)
-            if (foreground) notifications.notify(NOTIFICATION_ID, notification(listening.state.value.mode))
+            if (foreground) notifications.notify(NOTIFICATION_ID, notification(listening.state.value.shownMode))
         }
         // The problems notification's "Start listening" asks for a start that Listening adopts (section 14.6). Listening
         // names the start ID when it asks the service to stop.
