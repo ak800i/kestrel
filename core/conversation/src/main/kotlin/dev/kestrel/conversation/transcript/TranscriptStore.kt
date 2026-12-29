@@ -61,7 +61,7 @@ sealed interface EventDetails {
  * The transcript of every conversation (spec 22.2; plans 8A and 8B) over [archive]: [append] encodes one conversation's
  * events ([TranscriptCodec]) and stores them in one transaction with its next numbers, within [CONVERSATION_DETAILS_BYTES]
  * of details, and gives their summaries from memory to [appended]; [page] and [before] read the summaries in pages by
- * `seq`, [runs] the runs' starts and ends alone, and [details] one event whole; [closeUnfinished] ends the runs that the
+ * `seq`, [runs] the runs' starts and ends alone, [outline] them with the lines between the steps, and [details] one event whole; [closeUnfinished] ends the runs that the
  * end of an earlier process cut. Each event gets a random 128-bit id from [random]. The conversation's engine is its only
  * writer, through its [TranscriptQueue] and its restore and switch; the conversation screen reads it.
  */
@@ -102,7 +102,15 @@ class TranscriptStore(private val archive: TranscriptArchive, private val random
     suspend fun before(conversation: ConversationId, beforeSeq: Long, limit: Int = PAGE): List<EventSummary> =
         archive.before(conversation.value, beforeSeq, limit).map(::summaryOf)
 
-    /** The starts and ends of [conversation]'s runs, in their order, which the turns' footers and the total read (plan 8B). */
+    /**
+     * What stands between [conversation]'s steps, in its order ([OUTLINE]): the runs' starts and ends, which the turns'
+     * footers and the total read, and every line and suggestion, so that a reader of one page knows where in its task the
+     * page's steps stand (spec 22.2.4).
+     */
+    suspend fun outline(conversation: ConversationId): List<EventSummary> =
+        archive.ofKinds(conversation.value, OUTLINE.mapTo(HashSet()) { it.wire }).map(::summaryOf)
+
+    /** The starts and ends of [conversation]'s runs, in their order (plan 8B). */
     suspend fun runs(conversation: ConversationId): List<EventSummary> =
         archive.ofKinds(conversation.value, RUN_KINDS).map(::summaryOf)
 
@@ -152,6 +160,9 @@ class TranscriptStore(private val archive: TranscriptArchive, private val random
 
         // The appends that a listener of [appended] may fall behind by before it loses the oldest.
         private const val APPENDED_BUFFER = 64
+
+        /** The kinds of the events that [outline] reads. */
+        val OUTLINE: Set<EventKind> = setOf(EventKind.RUN_STARTED, EventKind.RUN_ENDED, EventKind.OWNER_LINE, EventKind.KESTREL_LINE, EventKind.SUGGESTED)
 
         private val RUN_KINDS = setOf(EventKind.RUN_STARTED.wire, EventKind.RUN_ENDED.wire)
     }

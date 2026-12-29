@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- How many fields for a key or a password a window shows (ScreenGuard.kt). -->
+    <item name="secret_fields" type="id" />
+</resources>

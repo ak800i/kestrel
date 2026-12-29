@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -41,6 +43,7 @@ import dev.kestrel.agent.transcript.ThinkingKind
 import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.app.R
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.agent.HeldModel
 import dev.kestrel.app.conversation.screen.CARD_BELOW_TAG
@@ -90,7 +93,7 @@ import java.util.Locale
  * inline and whose rows expand to what the model sent and got back; a typed goal's waiting request and steps as
  * they come, a row that stays open while new rows arrive, a model's link that asks first; the model picker's choice in
  * the run; a conversation of 2,000 steps that pages back to its request within its window; a fully expanded block of
- * 256 KB with Copy marked sensitive; and the screen's `FLAG_SECURE`. Each test reads only its own conversations and prints
+ * 256 KB with Copy marked sensitive; and the owner's switch for screenshots of the screen. Each test reads only its own conversations and prints
  * no event's text and no model's id; `TypedTests.finish` deletes them.
  */
 @RunWith(AndroidJUnit4::class)
@@ -160,7 +163,8 @@ class TranscriptScreenTest {
 
         TypedTests.bringScreen(screen, compose)
         ScreenKeyboard.close(compose, screen)
-        openWork()
+        // His request, two steps, Kestrel's words, the question's step, the question and his answer, two steps, words, the last step.
+        openWork(lines = 4)
         val list = compose.onNodeWithTag(TRANSCRIPT_TAG)
         for (step in 1..6) list.performScrollToNode(hasContentDescription("Step $step,", substring = true))
         val first = hasContentDescription("Step 1,", substring = true)
@@ -209,11 +213,12 @@ class TranscriptScreenTest {
         check(VoiceTests.waitUntil(15_000) { transcript(id).any { it.kind == EventKind.RUN_ENDED } }) { "The run's end was not stored" }
         // The run's last words are its record's answer, which the step that ends the goal stores after the run's end, and
         // which the list shows only once that write has reached its window (spec 22.2.4).
-        // They come below the open row, which is still open and fills the screen, and the list stays where the owner reads.
+        // They come after the open steps, whose row is still open and fills the screen, and the list stays where the owner reads.
         compose.waitUntil(15_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasText("I stop here.", substring = true)) }.isSuccess }
         compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(first)
         compose.onNode(first).assert(endsWith("collapse"))
-        // The model's words as the screen draws them, not its call's arguments, which the open row shows too.
+        // The model's words as the screen draws them after the open steps, not its call's arguments, which the open row shows too.
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasText("Read the guide", substring = true))
         compose.onNodeWithText("Read the guide", substring = true).performFirstLinkClick()
         compose.onNodeWithText(TypedTests.text(R.string.transcript_open_link, "https://example.org/guide")).assertIsDisplayed()
         compose.onNode(hasText(TypedTests.text(R.string.conversation_cancel)) and hasAnyAncestor(isDialog())).performClick()
@@ -266,7 +271,7 @@ class TranscriptScreenTest {
 
         openPast(id)
         openWork()
-        // The steps open below their row, which stays where it is, so the newest are at the list's end.
+        // The steps open below their line, which stays where it is, so the newest are at the list's end.
         val newest = hasContentDescription("Step $STEPS,", substring = true)
         compose.waitUntil(60_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(newest) }.isSuccess }
         compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Step $STEPS,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
@@ -318,11 +323,35 @@ class TranscriptScreenTest {
         }
     }
 
-    // Spec 22.2.4 and D35: Android keeps the conversation screen out of screenshots, recordings, casting and the recent apps.
+    // Spec 22.2.4 and D35: Android keeps the conversation screen and its menu out of screenshots, recordings and casting until
+    // the owner allows them, and his switch works at once for the windows that are open.
     @Test
-    fun theConversationScreensWindowIsSecure() {
-        val flags = compose.activity.window.attributes.flags
-        assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+    fun theOwnersSwitchAllowsAndForbidsScreenshotsOfTheOpenWindowsAtOnce() {
+        val before = runBlocking { graph.settings.get(SettingKeys.ALLOW_SCREENSHOTS) }
+        fun allow(on: Boolean) = runBlocking { graph.settings.set(SettingKeys.ALLOW_SCREENSHOTS, on) }
+
+        // Whether the screen's window and its menu's are secure: Kestrel's overlays live in the same process and are not the screen's.
+        fun windows(): List<Boolean> {
+            var secure = emptyList<Boolean>()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val window = compose.activity.window
+                val own = setOf(window.attributes.token, window.decorView.windowToken)
+                secure = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow }.map { it.layoutParams as WindowManager.LayoutParams }
+                    .filter { it.token in own }.map { it.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+            }
+            return secure
+        }
+        try {
+            allow(false)
+            openMenu()
+            compose.waitUntil(5_000) { windows() == listOf(true, true) }
+            allow(true)
+            compose.waitUntil(5_000) { windows() == listOf(false, false) }
+            allow(false)
+            compose.waitUntil(5_000) { windows() == listOf(true, true) }
+        } finally {
+            allow(before)
+        }
     }
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
@@ -338,12 +367,19 @@ class TranscriptScreenTest {
 
     private fun openMenu() = compose.onNodeWithText(TypedTests.text(R.string.conversation_more)).performClick()
 
-    // A task's steps are in the row below its result (spec 22.2.1), which a tap opens.
-    private fun openWork() {
-        val row = itemTag("worked/1")
+    // The steps of a task stand behind the line of each stretch of its work (spec 22.2.1): the first [lines] closed ones open.
+    private fun openWork(lines: Int = 1) {
+        val closed = SemanticsMatcher("a closed stretch of work") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(itemTag("${TranscriptItems.WORK}/")) == true
+        } and endsWith("expand")
         compose.waitUntil(15_000) { compose.onAllNodesWithTag(TRANSCRIPT_TAG).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasTestTag(row))
-        compose.onNodeWithTag(row).performClick()
+        repeat(lines) {
+            compose.waitUntil(15_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(closed) }.isSuccess }
+            val line = compose.onAllNodes(closed).onFirst().fetchSemanticsNode().config[SemanticsProperties.TestTag]
+            compose.onNodeWithTag(line).performClick()
+            // In a task longer than the window, the page before its steps comes at once and keeps them, not their line, in sight.
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(line) and endsWith("expand")).fetchSemanticsNodes().isEmpty() }
+        }
     }
 
     private fun endsWith(word: String) = SemanticsMatcher("its description ends with $word") { node ->

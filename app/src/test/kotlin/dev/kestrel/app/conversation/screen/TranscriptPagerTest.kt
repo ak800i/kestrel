@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation.screen
 
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
+import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.conversation.transcript.TurnSummary
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,7 +43,7 @@ class TranscriptPagerTest {
             }
         }
 
-        override suspend fun runs(): List<EventSummary> = events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }
+        override suspend fun outline(): List<EventSummary> = events.filter { it.kind in TranscriptStore.OUTLINE }
 
         override val appended: Flow<List<EventSummary>> = arrivals
     }

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.screen.SecretWindow
 import dev.kestrel.app.providers.AndroidLocalNetworkAccess
 import dev.kestrel.app.providers.CheckResult
 import dev.kestrel.app.providers.CustomTabs
@@ -1038,9 +1039,10 @@ private fun TextField(value: String, onChange: (String) -> Unit, label: String, 
     )
 }
 
-/** A field for a key or a secret, which the screen never shows in plain text. */
+/** A field for a key or a secret, which the screen never shows in plain text, and which no screenshot ever holds (D35). */
 @Composable
 private fun SecretField(value: String, onChange: (String) -> Unit, label: String) {
+    SecretWindow()
     OutlinedTextField(
         value,
         onChange,
