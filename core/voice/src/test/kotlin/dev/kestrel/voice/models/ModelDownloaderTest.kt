@@ -131,7 +131,7 @@ class ModelDownloaderTest {
 
         val error = runCatching { downloader(manifest()).download(kokoro = false) }.exceptionOrNull()
 
-        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as ModelDownloadException).failure)
+        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as DownloadException).failure)
         assertFalse(File(root, "vad/a.onnx").exists())
         assertFalse(File(root, ".download/vad/a.onnx.part").exists())
     }
@@ -165,7 +165,7 @@ class ModelDownloaderTest {
             downloader(manifest()).download(kokoro = false, gate = { DownloadFailure.MeteredNetwork() })
         }.exceptionOrNull()
 
-        assertEquals(DownloadFailure.MeteredNetwork(), (error as ModelDownloadException).failure)
+        assertEquals(DownloadFailure.MeteredNetwork(), (error as DownloadException).failure)
         assertEquals(0, server.requestCount)
     }
 
@@ -176,7 +176,7 @@ class ModelDownloaderTest {
 
         val error = runCatching { downloader(manifest()).download(kokoro = false) { progress += it } }.exceptionOrNull()
 
-        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as ModelDownloadException).failure)
+        assertEquals(DownloadFailure.Damaged("vad/a.onnx"), (error as DownloadException).failure)
         assertTrue(progress.all { it.doneBytes <= it.totalBytes })
         assertFalse(File(root, ".download/vad/a.onnx.part").exists())
         assertFalse(File(root, "vad/a.onnx").exists())

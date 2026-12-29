@@ -1,8 +1,8 @@
 package dev.kestrel.app.download
 
+import dev.kestrel.voice.models.DownloadException
 import dev.kestrel.voice.models.DownloadFailure
 import dev.kestrel.voice.models.DownloadProgress
-import dev.kestrel.voice.models.ModelDownloadException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,7 +39,7 @@ class ModelDownloadsTest {
 
     @Test
     fun aDownloadThatStopsSaysWhyAndOnlyAnUnexpectedFailureIsReported() = runTest {
-        val metered = ModelDownloads(this, { _, _, _ -> throw ModelDownloadException(DownloadFailure.MeteredNetwork()) }) { _, error ->
+        val metered = ModelDownloads(this, { _, _, _ -> throw DownloadException(DownloadFailure.MeteredNetwork()) }) { _, error ->
             reported += error
         }
         val broken = ModelDownloads(this, { _, _, _ -> throw IllegalStateException("broken") }) { _, error -> reported += error }

@@ -1,9 +1,9 @@
 package dev.kestrel.app.download
 
 import dev.kestrel.voice.VoiceChoice
+import dev.kestrel.voice.models.DownloadException
 import dev.kestrel.voice.models.DownloadFailure
 import dev.kestrel.voice.models.DownloadProgress
-import dev.kestrel.voice.models.ModelDownloadException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -39,7 +39,7 @@ sealed interface DownloadState {
 /**
  * Runs one download of the models at a time in [scope], which outlives the settings pages (release plan). [download]
  * fetches the files for Kokoro or not and for mobile data or not, and reports its progress; a failure other than
- * [ModelDownloadException] goes to [report], which logs it by its classes only (design spec, section 13.5).
+ * [DownloadException] goes to [report], which logs it by its classes only (design spec, section 13.5).
  */
 class ModelDownloads(
     private val scope: CoroutineScope,
@@ -69,7 +69,7 @@ class ModelDownloads(
             } catch (e: CancellationException) {
                 states.value = DownloadState.Cancelled
                 throw e
-            } catch (e: ModelDownloadException) {
+            } catch (e: DownloadException) {
                 states.value = DownloadState.Failed(e.failure)
             } catch (e: Exception) {
                 report("Downloading the models", e)
