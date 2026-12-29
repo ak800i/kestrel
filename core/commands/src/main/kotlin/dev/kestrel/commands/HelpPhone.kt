@@ -14,9 +14,13 @@ internal object HelpPhone {
         HelpGroup("Wi-Fi and Bluetooth", listOf("turn on Wi-Fi", "turn off Bluetooth")),
         HelpGroup(
             "Volume and media",
-            listOf("volume up", "turn down the alarm volume", "mute", "unmute the ringer", "silence", "media play", "media pause"),
+            listOf(
+                "volume up", "turn down the alarm volume", "volume max", "volume min", "set the volume to 50 percent",
+                "volume up 10 percent", "mute", "unmute the ringer", "sound off", "silence", "media play", "media pause",
+            ),
         ),
-        HelpGroup("Magnification", listOf("zoom in", "pan left", "scroll down", "zoom out", "stop magnification")),
+        HelpGroup("Brightness", listOf("brightness max", "brightness up", "dim the screen", "set the brightness to 50 percent")),
+        HelpGroup("Magnification", listOf("zoom in", "zoom in all the way", "pan left", "scroll down", "zoom out", "stop magnification")),
         HelpGroup("Calls", listOf("call Ana", "call Ana mobile", "call 064 123 4567", "copy this phone number")),
     )
 }

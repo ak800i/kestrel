@@ -55,13 +55,26 @@ internal object GrammarPhone {
         phrases(PhoneCommand.Media(play = true), "media play", "play media", "play the music", "play music", "resume media", "resume the music")
         phrases(PhoneCommand.Media(play = false), "media pause", "pause media", "pause the music", "pause music")
         phrases(
+            PhoneCommand.Brightness(LevelTarget.Change(up = true, BRIGHTNESS_STEP)),
+            "brighten the screen", "brighten the display", "brighten screen", "make the screen brighter",
+        )
+        phrases(
+            PhoneCommand.Brightness(LevelTarget.Change(up = false, BRIGHTNESS_STEP)),
+            "dim the screen", "dim the display", "dim screen", "make the screen darker", "make the screen dimmer",
+        )
+        phrases(
             PhoneCommand.Magnify(MagnifyAction.IN),
             "start magnification", "start zooming", "magnify", "magnify the screen", "zoom in", "enhance", "magnification on",
+        )
+        phrases(
+            PhoneCommand.Magnify(MagnifyAction.IN_FULLY),
+            "zoom in all the way", "zoom all the way in", "maximum zoom", "max zoom", "zoom max", "zoom to the max",
         )
         phrases(PhoneCommand.Magnify(MagnifyAction.OUT), "zoom out")
         phrases(
             PhoneCommand.Magnify(MagnifyAction.STOP),
             "stop magnification", "stop zooming", "cancel zooming", "stop magnifying", "end magnification", "magnification off",
+            "zoom out all the way", "zoom all the way out",
         )
         phrases(PhoneCommand.Pan(Direction.UP), "pan up", "move up", "go up")
         phrases(PhoneCommand.Pan(Direction.DOWN), "pan down", "move down", "go down")
@@ -79,6 +92,7 @@ internal object GrammarPhone {
         openApp(words, text)?.let { return it }
         radio(words)?.let { return it }
         volume(words)?.let { return it }
+        brightness(words)?.let { return it }
         mute(words)?.let { return it }
         call(words, text)?.let { return it }
         return null
@@ -120,21 +134,22 @@ internal object GrammarPhone {
     // "Turn on Wi-Fi", "turn Bluetooth off", "enable Bluetooth", "Wi-Fi off", also with "please" or "now" after them.
     // Normalizer writes "Wi-Fi" as "wi fi", and the recogniser may write "Bluetooth" as "blue tooth".
     private fun radio(said: List<String>): Command? {
-        val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
-        val (on, rest) = when {
-            words.size >= 3 && words[0] in SWITCH_VERBS && words[1] in ON_OFF -> ON_OFF.getValue(words[1]) to words.drop(2)
-            words.size >= 3 && words[0] in SWITCH_VERBS && words.last() in ON_OFF ->
-                ON_OFF.getValue(words.last()) to words.subList(1, words.size - 1)
-            words.size >= 2 && words[0] in ENABLE -> ENABLE.getValue(words[0]) to words.drop(1)
-            words.size >= 2 && words.last() in ON_OFF -> ON_OFF.getValue(words.last()) to words.dropLast(1)
-            else -> return null
-        }
+        val (on, rest) = switched(said.dropLastWhile { it in CommandParser.POLITE_WORDS }) ?: return null
         val radio = when (rest.dropWhile { it == "the" || it == "my" }) {
             listOf("wi", "fi"), listOf("wifi") -> RadioKind.WIFI
             listOf("bluetooth"), listOf("blue", "tooth") -> RadioKind.BLUETOOTH
             else -> return null
         }
         return PhoneCommand.Radio(radio, on)
+    }
+
+    // What "turn on X", "turn X off", "enable X" and "X off" switch, and whether on; null for other words.
+    private fun switched(words: List<String>): Pair<Boolean, List<String>>? = when {
+        words.size >= 3 && words[0] in SWITCH_VERBS && words[1] in ON_OFF -> ON_OFF.getValue(words[1]) to words.drop(2)
+        words.size >= 3 && words[0] in SWITCH_VERBS && words.last() in ON_OFF -> ON_OFF.getValue(words.last()) to words.subList(1, words.size - 1)
+        words.size >= 2 && words[0] in ENABLE -> ENABLE.getValue(words[0]) to words.drop(1)
+        words.size >= 2 && words.last() in ON_OFF -> ON_OFF.getValue(words.last()) to words.dropLast(1)
+        else -> null
     }
 
     private val STREAMS = mapOf(
@@ -144,44 +159,100 @@ internal object GrammarPhone {
     )
     private val UP = setOf("up", "increase", "raise", "louder")
     private val DOWN = setOf("down", "decrease", "lower", "reduce", "quieter")
-    private val VOLUME_WORDS = setOf("turn", "the", "my", "volume", "of", "a", "bit", "little")
+    private val VOLUME_WORDS = setOf("turn", "the", "my", "volume", "of", "a")
+    private val SLIGHTLY = setOf("bit", "little")
+    private val SET_VERBS = setOf("set", "put")
 
-    // "Volume up", "turn the alarm volume down", "increase the ringer volume": "volume", one direction, at most one stream
-    // and no other words, also with "please" or "now" after them. The recogniser may write "up" as "app" right after
-    // "volume" ("phone volume app"), and only there.
+    // "Volume up", "turn the alarm volume down", "volume up 10 percent", "media volume max", "set the volume to 50": "volume",
+    // a target, at most one stream and no other words, also with "please" or "now" after them. The recogniser may write "up"
+    // as "app" right after "volume" ("phone volume app"), and only there.
     private fun volume(said: List<String>): Command? {
-        val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
-        if ("volume" !in words) return null
-        var up: Boolean? = null
+        if ("volume" !in said) return null
         var stream: StreamKind? = null
-        for ((index, word) in words.withIndex()) {
-            when {
-                word in UP || (word == "app" && words.getOrNull(index - 1) == "volume") -> if (up == false) return null else up = true
-                word in DOWN -> if (up == true) return null else up = false
-                word in STREAMS -> stream = oneStream(stream, STREAMS.getValue(word)) ?: return null
-                word in VOLUME_WORDS -> Unit
-                else -> return null
-            }
+        val target = levelTarget(said) { word ->
+            STREAMS[word]?.let { named -> oneStream(stream, named)?.also { stream = it } != null } ?: (word in VOLUME_WORDS)
         }
-        return up?.let { PhoneCommand.Volume(stream, it) }
+        return target?.let { PhoneCommand.Volume(stream, it) }
     }
 
-    private val MUTE_WORDS = setOf("the", "my", "volume", "sound", "audio")
+    private val BRIGHTNESS_WORDS = setOf("turn", "the", "my", "a", "of", "brightness", "screen", "screens", "display", "phone", "phones")
+
+    // How far "brightness up" and "dim the screen" move the slider: Android has no step of its own for it.
+    private const val BRIGHTNESS_STEP = 20
+
+    // "Brightness max", "turn the screen brightness down", "set the brightness to 50 percent": as [volume], without a stream.
+    private fun brightness(said: List<String>): Command? {
+        if ("brightness" !in said) return null
+        val target = levelTarget(said) { it in BRIGHTNESS_WORDS } ?: return null
+        return PhoneCommand.Brightness(if (target is LevelTarget.Step) LevelTarget.Change(target.up, BRIGHTNESS_STEP) else target)
+    }
+
+    // The target in [said], whose other words [takes] must all take; null when one is left, or when the words name no target
+    // or two.
+    private fun levelTarget(said: List<String>, takes: (String) -> Boolean): LevelTarget? {
+        val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
+        if (words.isEmpty()) return null
+        var up: Boolean? = null
+        var level: SpokenLevel? = null
+        var amount = false
+        var fully = false
+        var slightly = false
+        var index = 0
+        while (index < words.size) {
+            val word = words[index]
+            val found = SpokenLevel.at(words, index)
+            when {
+                found != null -> if (level != null) return null else level = found
+                words.drop(index).take(SpokenLevel.ALL_THE_WAY.size) == SpokenLevel.ALL_THE_WAY -> fully = true
+                word in UP || (word == "app" && words.getOrNull(index - 1) == "volume") -> if (up == false) return null else up = true
+                word in DOWN -> if (up == true) return null else up = false
+                word in SLIGHTLY -> slightly = true
+                word == "by" && SpokenLevel.at(words, index + 1)?.amount == true -> amount = true
+                takes(word) || (index == 0 && word in SET_VERBS) -> Unit
+                else -> return null
+            }
+            index = found?.end ?: if (fully && word == SpokenLevel.ALL_THE_WAY[0]) index + SpokenLevel.ALL_THE_WAY.size else index + 1
+        }
+        // "Set the volume up" is no command: "set" needs the place where the volume goes.
+        if (words[0] in SET_VERBS && level == null && !fully) return null
+        if (amount && up == null) return null
+        return targetOf(up, level, fully, slightly)
+    }
+
+    private fun targetOf(up: Boolean?, level: SpokenLevel?, fully: Boolean, slightly: Boolean): LevelTarget? {
+        val end = up?.let { if (it) LevelTarget.HIGHEST else LevelTarget.LOWEST }
+        if (level == null) return if (!fully) up?.let { LevelTarget.Step(it) } else end.takeUnless { slightly }
+        val target = LevelTarget.Level(level.percent)
+        return when {
+            slightly -> null
+            up == null -> target
+            // "Up 10 percent" is an amount, and "up to 10 percent" a level.
+            level.amount -> LevelTarget.Change(up, level.percent).takeUnless { fully || level.percent == 0 }
+            target == end -> target
+            // "Down to the max" contradicts itself.
+            target == LevelTarget.HIGHEST || target == LevelTarget.LOWEST || !level.placed -> null
+            else -> target
+        }
+    }
+
+    private val SOUND_WORDS = setOf("volume", "sound", "sounds", "audio")
+    private val MUTE_WORDS = SOUND_WORDS + setOf("the", "my")
 
     // "Mute the phone" means its ringer, not the call volume.
     private val MUTE_STREAMS = STREAMS + ("phone" to StreamKind.RING)
 
-    // "Mute", "unmute the ringer", "mute the alarm volume", also with "please" or "now" after them.
+    // "Mute", "unmute the ringer", "mute the alarm volume", and "sound off" or "turn on the media volume", which need a word
+    // for the sound, also with "please" or "now" after them.
     private fun mute(said: List<String>): Command? {
         val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
-        val (on, from) = when {
-            words.firstOrNull() == "mute" -> true to 1
-            words.firstOrNull() == "unmute" -> false to 1
-            words.size >= 2 && words[0] == "un" && words[1] == "mute" -> false to 2
-            else -> return null
+        val (on, rest) = when {
+            words.firstOrNull() == "mute" -> true to words.drop(1)
+            words.firstOrNull() == "unmute" -> false to words.drop(1)
+            words.size >= 2 && words[0] == "un" && words[1] == "mute" -> false to words.drop(2)
+            else -> switched(words)?.takeIf { (_, what) -> what.any { it in SOUND_WORDS } }?.let { (sound, what) -> !sound to what } ?: return null
         }
         var stream: StreamKind? = null
-        for (word in words.drop(from)) {
+        for (word in rest) {
             when (word) {
                 in MUTE_STREAMS -> stream = oneStream(stream, MUTE_STREAMS.getValue(word)) ?: return null
                 in MUTE_WORDS -> Unit

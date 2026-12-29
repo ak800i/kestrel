@@ -4,14 +4,16 @@ import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.SentInput
 import dev.kestrel.app.goal.ForegroundState
-import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.app.goal.GoalTexts
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.machine.HoldReason
 import dev.kestrel.conversation.machine.QuietClock
+import dev.kestrel.conversation.model.AppUse
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.ConversationId
+import dev.kestrel.conversation.model.GoalEnding
 import dev.kestrel.conversation.model.GoalHold
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputChannel
@@ -99,17 +101,21 @@ class ConversationScreenRulesTest {
     }
 
     @Test
-    fun theGoalsControlsFollowItsPhaseAndAHeldGoalSaysHowToGoOn() {
+    fun theTasksBarSaysWhatItDoesOrWaitsForAndWhyItIsPaused() {
         fun goal(view: ConversationView) = ConversationScreenRules.ui(ScreenState(), view, null).goal
 
         assertEquals(GoalControls.None, goal(ConversationView(id = id)))
-        assertEquals(GoalControls.Working(), goal(ConversationView(id = id, goal = GoalPhase.ASKING)))
-        assertEquals(GoalControls.Working(), goal(ConversationView(id = id, goal = GoalPhase.HANDED_OVER)))
+        assertEquals(GoalControls.Working("Now: Opening Viber"), goal(ConversationView(id = id, goal = GoalPhase.ACTING, doing = "Opening Viber")))
+        assertEquals(GoalControls.Working("Now: ${TaskWords.NEXT_STEP}"), goal(ConversationView(id = id, goal = GoalPhase.ACTING)))
+        assertEquals(GoalControls.Working(TaskWords.GOES_ON_AFTER_ANSWER), goal(ConversationView(id = id, goal = GoalPhase.ASKING)))
+        assertEquals(GoalControls.Working(TaskWords.GOES_ON_AFTER_CONFIRM), goal(ConversationView(id = id, goal = GoalPhase.ASKING, asking = QuestionKind.CONFIRM)))
+        assertEquals(GoalControls.Working(TaskWords.GOES_ON_AFTER_STEP), goal(ConversationView(id = id, goal = GoalPhase.HANDED_OVER)))
         // Plan 7E: while the round waits behind the owner's instant command, the screen says so where the goal shows.
-        assertEquals(GoalControls.Working(behindCommand = true), goal(ConversationView(id = id, goal = GoalPhase.ACTING, waitsBehindCommand = true)))
-        assertEquals(GoalControls.Held(ConversationTexts.LEAVE_KESTREL), goal(ConversationView(id = id, goal = GoalPhase.INTERRUPTED, hold = GoalHold.KESTREL_SCREEN)))
-        assertEquals(GoalControls.Held(ConversationTexts.held(GoalHold.BACKGROUND_REFUSED)), goal(ConversationView(id = id, goal = GoalPhase.INTERRUPTED, hold = GoalHold.BACKGROUND_REFUSED)))
-        assertEquals(GoalControls.Held(ConversationTexts.GO_ON), goal(ConversationView(id = id, goal = GoalPhase.PAUSED_AT_LIMIT, hold = GoalHold.LIMIT)))
+        assertEquals(GoalControls.Working(GoalTexts.BEHIND_COMMAND), goal(ConversationView(id = id, goal = GoalPhase.ACTING, waitsBehindCommand = true)))
+        // Each cause of a pause says its own why; the two kinds of call are one to the owner.
+        val reasons = GoalHold.entries.associateWith { hold -> (goal(ConversationView(id = id, goal = hold.phase, hold = hold)) as GoalControls.Held).why }
+        assertTrue("$reasons", reasons.values.all { it.startsWith("Paused because") })
+        assertEquals(GoalHold.entries.size - 1, reasons.values.toSet().size)
         assertFalse(ConversationScreenRules.ui(ScreenState(), ConversationView(id = id), null).stopAndNew)
         assertTrue(ConversationScreenRules.ui(ScreenState(), ConversationView(id = id, goal = GoalPhase.ACTING), null).stopAndNew)
     }
@@ -120,13 +126,47 @@ class ConversationScreenRulesTest {
         val going = ConversationView(id = id, goal = GoalPhase.ACTING, asking = QuestionKind.CONTINUE_GOAL)
         val goOn = OwnerCard(5, "Continue the task?", listOf(CardChoice.Stop, CardChoice.Continue), question = 5, kind = QuestionKind.CONTINUE_GOAL)
         assertEquals(GoalControls.None, ConversationScreenRules.ui(ScreenState(), going, goOn).goal)
+        // The card then says why the task was paused, which the bar would have said.
+        val locked = going.copy(goal = GoalPhase.PAUSED, hold = GoalHold.LOCK)
+        assertEquals(TaskWords.paused(GoalHold.LOCK), ConversationScreenRules.ui(ScreenState(), locked, goOn).cardNote.why)
         val atLimit = ConversationView(id = id, goal = GoalPhase.PAUSED_AT_LIMIT, hold = GoalHold.LIMIT, asking = QuestionKind.LIMIT)
         val limit = goOn.copy(key = 6, question = 6, kind = QuestionKind.LIMIT)
         assertEquals(GoalControls.None, ConversationScreenRules.ui(ScreenState(), atLimit, limit).goal)
 
         // Another question's card leaves the goal's buttons where they are.
         val free = OwnerCard(7, "Which Mila?", listOf(CardChoice.Reply), question = 7, kind = QuestionKind.FREE)
-        assertEquals(GoalControls.Working(), ConversationScreenRules.ui(ScreenState(), going.copy(goal = GoalPhase.ASKING, asking = QuestionKind.FREE), free).goal)
+        val asking = ConversationScreenRules.ui(ScreenState(), going.copy(goal = GoalPhase.ASKING, asking = QuestionKind.FREE), free)
+        assertEquals(GoalControls.Working(TaskWords.GOES_ON_AFTER_ANSWER) to null, asking.goal to asking.cardNote.why)
+    }
+
+    // A confirmation is answered over the app in which the task acted last, so the screen names that app.
+    @Test
+    fun theCardsNoteNamesTheAppInWhichTheTaskActedLast() {
+        val record = CommandRecord(2, 0, InputChannel.TEXT, "Write to Mila", apps = listOf(AppUse("Chrome", "a"), AppUse("Viber", "b")))
+        val view = ConversationView(id = id, goal = GoalPhase.ASKING, asking = QuestionKind.CONFIRM, goalRecord = 2, records = listOf(record.copy(number = 1, apps = listOf(AppUse("Clock", "c"))), record))
+
+        assertEquals("Viber", ConversationScreenRules.ui(ScreenState(), view, null).cardNote.app)
+        assertNull(ConversationScreenRules.ui(ScreenState(), view.copy(records = emptyList()), null).cardNote.app)
+    }
+
+    // Design 6.4: the screen says before the owner sends a message what it does, by the conversation's own rules.
+    @Test
+    fun theScreenSaysWhatTheNextMessageDoesInEverySituation() {
+        fun sends(view: ConversationView, ended: Long? = null) = ConversationScreenRules.ui(ScreenState(endedAtWall = ended), view, null).sends
+        val asking = ConversationView(id = id, goal = GoalPhase.ASKING)
+
+        assertEquals(SendMeaning.NEW_TASK, sends(ConversationView()))
+        assertEquals(SendMeaning.NEW_TASK, sends(ConversationView(id = id)))
+        assertEquals(SendMeaning.NEW_CONVERSATION, sends(ConversationView(), ended = 1_000))
+        assertEquals(SendMeaning.ADDS, sends(ConversationView(id = id, goal = GoalPhase.ACTING)))
+        assertEquals(SendMeaning.ANSWERS, sends(asking.copy(asking = QuestionKind.FREE)))
+        assertEquals(SendMeaning.ANSWERS, sends(ConversationView(id = id, asking = QuestionKind.SWITCH)))
+        assertEquals(SendMeaning.DECLINES, sends(asking.copy(asking = QuestionKind.CONFIRM)))
+        assertEquals(SendMeaning.STEP_FIRST, sends(ConversationView(id = id, goal = GoalPhase.HANDED_OVER)))
+        assertEquals(SendMeaning.GOES_ON_FIRST, sends(ConversationView(id = id, goal = GoalPhase.PAUSED, hold = GoalHold.LOCK, asking = QuestionKind.CONTINUE_GOAL)))
+        assertEquals(SendMeaning.CONTINUES, sends(ConversationView(id = id, goal = GoalPhase.INTERRUPTED, hold = GoalHold.TOUCH)))
+        // While "stop" ends the task, a message waits for its end and then starts its own.
+        assertEquals(SendMeaning.NEW_TASK, sends(ConversationView(id = id, goal = GoalPhase.ACTING, goalEnding = GoalEnding.STOPPING)))
     }
 
     @Test

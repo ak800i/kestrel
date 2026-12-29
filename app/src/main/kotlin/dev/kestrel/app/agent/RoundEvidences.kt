@@ -1,7 +1,7 @@
 package dev.kestrel.app.agent
 
-import dev.kestrel.screen.act.OwnActions
 import dev.kestrel.screen.act.Touch
+import dev.kestrel.screen.act.TouchOrigin
 
 /**
  * What the debug hooks read of the newest [MAX] rounds, by the command that started each (plan 6B-basefix; design 14.4
@@ -32,22 +32,24 @@ internal class RoundEvidences {
         private val times = ArrayDeque<String>()
 
         /**
-         * Each touch that the watcher classified, Kestrel's own too, as its decision (`o` the owner's, `c` a credit's, `k`
-         * Kestrel's by another rule, `s` a signal without an input event), the time since Kestrel's last node action
-         * returned, the time from the touch's own event until the watcher got it, and for a credited touch after `@` the
-         * time from its click's return to the touch, in ms (`-` when unknown or still running): the newest [MAX_TIMES]
-         * only, times and kinds only.
+         * Each touch that the watcher classified, Kestrel's own too, as what made it: for the owner's touches `o` (a finger),
+         * `i` (an injected touch), `a` or `g` (a click or a gesture of another accessibility service) or `s` (a signal
+         * without an input event), for Kestrel's own `c` (its click) or `k` (its gesture). Then the time since Kestrel's last node action returned, the
+         * time from the touch's own event until the watcher got it, and for Kestrel's click after `@` the time from its return
+         * to Android's note of it, in ms (`-` when unknown or still running): the newest [MAX_TIMES] only, times and kinds
+         * only.
          */
         @Synchronized
         fun classified(touch: Touch) {
-            val decision = when {
-                touch.deviceId == OwnActions.SIGNAL_DEVICE -> "s"
-                touch.owner -> "o"
-                touch.credited -> "c"
-                else -> "k"
+            val kind = when (touch.origin) {
+                TouchOrigin.FINGER -> "o"
+                TouchOrigin.GESTURE -> if (touch.owner) "g" else "k"
+                TouchOrigin.INJECTED -> "i"
+                TouchOrigin.CLICK_NOTE -> if (touch.owner) "a" else "c"
+                TouchOrigin.SIGNAL -> "s"
             }
-            val afterReturn = if (touch.credited) "@${touch.afterReturnMillis ?: "-"}" else ""
-            times.addLast("$decision${touch.sinceNodeActionMillis ?: "-"}/${touch.lagMillis ?: "-"}$afterReturn")
+            val afterReturn = if (kind == "c") "@${touch.afterReturnMillis ?: "-"}" else ""
+            times.addLast("$kind${touch.sinceNodeActionMillis ?: "-"}/${touch.lagMillis ?: "-"}$afterReturn")
             while (times.size > MAX_TIMES) times.removeFirst()
         }
 

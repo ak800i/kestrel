@@ -37,12 +37,11 @@ class GoalOwnerTest {
     private val goalOwner = GoalOwner(owner, watcher, witness)
 
     @Test
-    fun everyQuestionClearsTheWatchersCreditsFirstAndKestrelsWordsGoToTheWitness() = runTest {
+    fun kestrelsWordsGoToTheWitnessAndAQuestionLeavesTheWatcherAsItIs() = runTest {
         goalOwner.say("Android gave Kestrel only the photos that you selected.")
         goalOwner.ask("Which one?", AnswerKind.FREE)
 
         assertEquals(listOf("Android gave Kestrel only the photos that you selected."), said)
-        assertEquals(1, watcher.forgets)
         assertEquals(0, watcher.watches)
     }
 
@@ -80,12 +79,7 @@ class GoalOwnerTest {
     }
 
     private class CountingWatch : TouchWatch {
-        var forgets = 0
         var watches = 0
-
-        override fun forgetOwnActions() {
-            forgets++
-        }
 
         override suspend fun watch() {
             watches++

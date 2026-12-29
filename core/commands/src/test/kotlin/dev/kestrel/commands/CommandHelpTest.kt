@@ -10,7 +10,7 @@ class CommandHelpTest {
     // The commands that each screen group of the list stands for.
     private val screenKinds: Map<String, Set<Class<out Command>>> = mapOf(
         "Tap and press" to setOf(Command.Tap::class.java, Command.LongPress::class.java),
-        "Switches and sliders" to setOf(Command.Check::class.java, Command.Switch::class.java, Command.Slider::class.java),
+        "Switches and sliders" to setOf(Command.Check::class.java, Command.Switch::class.java, Command.Slider::class.java, Command.SetSlider::class.java),
         "Notifications and lists" to setOf(Command.Expand::class.java, Command.Collapse::class.java, Command.Dismiss::class.java),
         "Scroll and swipe" to setOf(
             Command.Scroll::class.java,

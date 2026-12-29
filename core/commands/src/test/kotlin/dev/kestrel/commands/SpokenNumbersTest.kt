@@ -77,7 +77,7 @@ class SpokenNumbersTest {
     @Test
     fun aCommandThatNamesANumberWithAnyVerbIsNoPlainAnswer() {
         for (said in listOf(
-            "long press 2", "check 2", "uncheck 2", "switch off 2", "dismiss 2", "expand 2", "increment 2", "drag 2 to 5",
+            "long press 2", "check 2", "uncheck 2", "switch off 2", "dismiss 2", "expand 2", "increment 2", "set 2 to 50 percent", "drag 2 to 5",
             "drag Photo to 5", "scroll down on 2", "swipe left on 2", "pinch out 2", "what is 2", "show commands for 2",
         )) {
             assertTrue(said, SpokenNumbers.namesNumber(CommandParser.parse(said)))

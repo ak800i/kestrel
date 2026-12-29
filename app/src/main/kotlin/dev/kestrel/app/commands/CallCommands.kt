@@ -21,6 +21,7 @@ import dev.kestrel.commands.Direction
 import dev.kestrel.commands.Edge
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
+import dev.kestrel.commands.SliderPhrase
 import dev.kestrel.commands.Target
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.phone.ContactMatch
@@ -246,7 +247,7 @@ internal class AndroidDialer(private val context: Context, private val screen: (
 
     // The dial pad of [phoneApp] on the screen now, with the live nodes behind it.
     private fun finder(session: ScreenSession, phoneApp: String): suspend () -> FoundPad = finder(session.snapshots) { live ->
-        DialPad.of(live.snapshot, phoneApp) { LivePart(it, live.node(it.key), session.text::empty) }
+        DialPad.of(live.snapshot, phoneApp) { LivePart(it, live.node(it.key), session::perform, session.text::empty) }
     }
 
     override suspend fun awaitDialPad(): FoundPad {
@@ -427,12 +428,13 @@ internal fun readFields(live: LiveSnapshot, fields: List<ScreenElement>): Map<St
 }
 
 /**
- * A [DialPart] through its accessibility [node], which [empty] empties; a node equals another one of the same view, while the
+ * A [DialPart] through its accessibility [node], which [perform] acts on and [empty] empties; a node equals another one of the same view, while the
  * key of [element] names only a position, which two look-alike fields can swap.
  */
 internal class LivePart(
     override val element: ScreenElement,
     private val node: AccessibilityNodeInfo?,
+    private val perform: (AccessibilityNodeInfo, Int) -> Boolean,
     private val empty: suspend (AccessibilityNodeInfo, String) -> ActionResult,
 ) : DialPart {
     override fun read(): String? = when {
@@ -443,9 +445,9 @@ internal class LivePart(
 
     override fun ready(): Boolean = node != null && node.refresh() && node.isVisibleToUser && node.isEnabled && node.isClickable
 
-    override fun click(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    override fun click(): Boolean = node != null && perform(node, AccessibilityNodeInfo.ACTION_CLICK)
 
-    override fun longClick(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true
+    override fun longClick(): Boolean = node != null && perform(node, AccessibilityNodeInfo.ACTION_LONG_CLICK)
 
     override suspend fun clear(held: String): Boolean = node != null && empty(node, held) is ActionResult.Done
 
@@ -830,13 +832,14 @@ internal class EmergencyGuard(
                 is Command.Bare -> listOf(
                     command.number?.let { Reach.Element(Target.Number(it), TargetKind.BARE, Strictness.NORMAL, cells = true) }
                         ?: Reach.Element(Target.Label(command.text), TargetKind.BARE, Strictness.STRICT, cells = false),
-                )
+                ) + SliderPhrase.read(command.text)?.let { listOf(Reach.Element(it.target, TargetKind.SLIDER, Strictness.STRICT, cells = false)) }.orEmpty()
                 // Without a target, these act on what the screen part's search finds without one, which this search finds too.
                 is Command.Check -> listOf(Reach.Element(command.target, TargetKind.CHECK, Strictness.NORMAL, cells = false))
                 is Command.Switch -> listOf(Reach.Element(command.target, TargetKind.CHECK, Strictness.NORMAL, cells = false))
                 is Command.Expand -> listOf(Reach.Element(command.target, TargetKind.EXPAND, Strictness.NORMAL, cells = false))
                 is Command.Collapse -> listOf(Reach.Element(command.target, TargetKind.COLLAPSE, Strictness.NORMAL, cells = false))
                 is Command.Slider -> listOf(Reach.Element(command.target, TargetKind.SLIDER, Strictness.NORMAL, cells = false))
+                is Command.SetSlider -> element(command.target, TargetKind.SLIDER)
                 is Command.Dismiss -> element(command.target, TargetKind.DISMISS)
                 is Command.Scroll -> command.target?.let { element(it, TargetKind.SCROLL) } ?: scroll
                 is Command.ScrollToEnd -> command.target?.let { element(it, TargetKind.SCROLL) } ?: scroll
@@ -886,6 +889,8 @@ internal class EmergencyGuard(
             is PhoneCommand.Radio, is PhoneCommand.Volume, is PhoneCommand.Mute, PhoneCommand.Silence, is PhoneCommand.Media,
             is PhoneCommand.Magnify, is PhoneCommand.Pan, is PhoneCommand.Call, PhoneCommand.CopyPhoneNumber,
             -> emptyList()
+            // A slider on the screen; Quick Settings' own is outside every app.
+            is PhoneCommand.Brightness -> listOf(Reach.Element(BrightnessCommands.NAME, TargetKind.SLIDER, Strictness.STRICT, cells = false))
         }
 
         private fun screenEdge(edge: Edge): ScreenEdge = when (edge) {

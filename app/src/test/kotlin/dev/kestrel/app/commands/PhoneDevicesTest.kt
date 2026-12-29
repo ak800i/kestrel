@@ -3,6 +3,7 @@ package dev.kestrel.app.commands
 import android.media.AudioManager
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Direction
+import dev.kestrel.commands.LevelTarget
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.RadioKind
 import dev.kestrel.commands.StreamKind
@@ -202,6 +203,37 @@ class PhoneDevicesTest {
         assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.HIGHEST), DeviceCommands.volumeResult(15, 15, 0, 15, up = true))
         assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.LOWEST), DeviceCommands.volumeResult(1, 1, 1, 7, up = false))
         assertEquals(CommandResult(Outcome.FAILED, show = PhoneCommandTexts.VOLUME_NOT_CHANGED), DeviceCommands.volumeResult(5, 5, 0, 15, up = true))
+    }
+
+    @Test
+    fun aLevelIsAShareOfTheStreamsSliderAndOnlyZeroSilencesIt() {
+        val media = 0..15
+        val alarm = 1..7
+        assertEquals(listOf(0, 1, 8, 15), listOf(0, 1, 50, 100).map { DeviceCommands.levelIndex(it, media) })
+        assertEquals(listOf(1, 1, 4, 7), listOf(0, 7, 50, 100).map { DeviceCommands.levelIndex(it, alarm) })
+    }
+
+    @Test
+    fun aChangeMovesByAShareOfTheSliderAtLeastOneLevelAndStaysOnIt() {
+        val alarm = 1..7
+        fun after(before: Int, up: Boolean, percent: Int, range: IntRange) = DeviceCommands.changedIndex(before, LevelTarget.Change(up, percent), range)
+        assertEquals(10, after(8, up = true, percent = 10, range = 0..15))
+        assertEquals(5, after(8, up = false, percent = 20, range = 0..15))
+        assertEquals(5, after(4, up = true, percent = 2, range = alarm))
+        assertEquals(1, after(3, up = false, percent = 50, range = alarm))
+        assertEquals(7, after(6, up = true, percent = 100, range = alarm))
+    }
+
+    @Test
+    fun aLevelIsReadBackAndAnotherOneSaysWhereAndroidStopped() {
+        val range = 1..15
+        fun result(before: Int, after: Int, wanted: Int) = DeviceCommands.levelResult(before, after, wanted, range)
+        assertEquals(CommandResult(Outcome.DONE, repeatable = true), result(3, 15, 15))
+        assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.HIGHEST), result(15, 15, 15))
+        assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.LOWEST), result(1, 1, 1))
+        assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.SAME_LEVEL), result(8, 8, 8))
+        assertEquals(CommandResult(Outcome.FAILED, show = PhoneCommandTexts.VOLUME_NOT_CHANGED), result(8, 8, 15))
+        assertEquals(CommandResult(Outcome.FAILED, show = "Android stopped the volume at 50 percent."), result(3, 8, 15))
     }
 
     @Test

@@ -44,6 +44,7 @@ internal object CommandTexts {
     const val ALREADY_COLLAPSED = "It's already collapsed."
     const val CANT_EXPAND = "It can't expand."
     const val CANT_COLLAPSE = "It can't collapse."
+    const val NO_SUCH_LEVEL = "A slider goes from 0 to 100 percent."
     const val NOT_CHECKABLE = "It isn't a check box or a switch."
     const val CANT_UNCHECK_RADIO = "A radio button turns off only when you check another one."
 

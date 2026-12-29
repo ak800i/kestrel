@@ -872,7 +872,7 @@ class ScreenActions internal constructor(
      * owner's finger (design D19 of sub-project 5), and gives Android's answer.
      */
     private fun AccessibilityNodeInfo.perform(action: Int, arguments: Bundle? = null, kind: OwnActions.Kind = OwnActions.kindOf(action)): Boolean =
-        own.node(kind) { performAction(action, arguments) }
+        own.perform(this, action, arguments, kind)
 
     /**
      * Presses this node with [action], as [perform] does, right after [dispatch]'s step: [tap]'s press as Android gets it.

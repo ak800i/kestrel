@@ -24,6 +24,9 @@
 #   screen         numbers, labels, the grid, taps, a long press, scrolling, "Which one?", a bare label and "Require
 #                  verbs" (6 minutes)
 #   swipes         the edge swipes, swiping the home screen's pages, and a slider (3 minutes)
+#   brightness     whether One UI saves the brightness that Kestrel sets on the slider of the display settings, with
+#                  automatic brightness off and on, and Kestrel's word on the A71 that it needs that slider on the screen; it
+#                  runs only when -Step names it (3 minutes)
 #   notifications  "show notifications", "expand", "collapse" and "dismiss" on Kestrel's notification "Kestrel check"
 #                  (2 minutes)
 #   global         back, home, Quick Settings, recent apps, the previous app, "lock screen" and the unlock with the test
@@ -223,7 +226,7 @@ function Format-AirTotals([string]$Voice, $Totals) {
 
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
-$stepNames = @('install', 'owner', 'screen', 'swipes', 'notifications', 'global', 'profiles', 'radios', 'sound', 'text', 'calls',
+$stepNames = @('install', 'owner', 'screen', 'swipes', 'brightness', 'notifications', 'global', 'profiles', 'radios', 'sound', 'text', 'calls',
     'timing', 'air', 'corpus')
 $Step = Get-SessionSteps -Step $Step -Names $stepNames
 # Before any command reaches a device: a dry run answers for the owner, so it must never reach a phone.
@@ -1164,6 +1167,57 @@ function Invoke-SwipeStep {
     Invoke-Home
 }
 
+# Whether Kestrel's command in $State ended as done and Android saved the $Percent that it set: the setting differs from
+# $Before, and the screen has no temporary brightness, which One UI never saves. On the A71, whose slider is linear, the
+# setting must also be that percent of 255, within 10, so that a change of the room's light never counts as the command's.
+# $Close closes the page first.
+function Test-BrightnessSaved($State, [string]$Before, [int]$Percent, [scriptblock]$Close) {
+    & $Close
+    Start-Sleep -Seconds 1
+    $now = Read-DeviceValue 'settings get system screen_brightness'
+    $temporary = Get-TemporaryBrightness @(Invoke-Checked 'dumpsys display')
+    $adjustment = Read-DeviceValue 'settings get system screen_auto_brightness_adj'
+    $near = $isEmulator -or [math]::Abs([int]$now - $Percent * 2.55) -le 10
+    New-Verdict ($State['outcome'] -eq 'done' -and $now -ne $Before -and $near -and $null -eq $temporary) "setting $Before to $now, temporary $(if ($null -eq $temporary) { 'none' } else { $temporary }), automatic adjustment $adjustment"
+}
+
+function Invoke-BrightnessStep {
+    Start-Kestrel
+    $saved = [ordered]@{}
+    foreach ($key in 'screen_brightness', 'screen_brightness_mode', 'screen_auto_brightness_adj') { $saved[$key] = Read-DeviceValue "settings get system $key" }
+    $light = Register-Restore 'the brightness' 'Set the brightness and "Adaptive brightness" back in Quick Settings.' $saved {
+        param($Data)
+        Assert-TestDevice -Serial $Serial
+        # With automatic brightness on, a write of the brightness also changes the automatic adjustment, so the brightness
+        # comes back with it off, and the adjustment last. A write of another value first ends a temporary brightness, which
+        # a write of the same value would not.
+        Invoke-Checked 'settings put system screen_brightness_mode 0' | Out-Null
+        Invoke-Checked "settings put system screen_brightness $(if ([int]$Data.screen_brightness -ge 255) { 254 } else { [int]$Data.screen_brightness + 1 })" | Out-Null
+        foreach ($key in $Data.Keys) {
+            Invoke-Checked $(if ($Data[$key] -eq 'null') { "settings delete system $key" } else { "settings put system $key $($Data[$key])" }) | Out-Null
+            Start-Sleep -Seconds 1
+        }
+        # Automatic brightness changes the brightness itself.
+        foreach ($key in $Data.Keys) { if (($key -ne 'screen_brightness' -or $Data.screen_brightness_mode -eq '0') -and (Read-DeviceValue "settings get system $key") -ne $Data[$key]) { throw "$key differs from before" } }
+    }
+    $read = { Read-DeviceValue 'settings get system screen_brightness' }
+    foreach ($automatic in 0, 1) {
+        Invoke-Checked "settings put system screen_brightness_mode $automatic" | Out-Null
+        $mode = "automatic brightness $(if ($automatic) { 'on' } else { 'off' })"
+        Test-Command brightness 'set the brightness to 50 percent' '' -Name "without a slider, $mode" -Before $read -Verify {
+            if ($isEmulator) { return Test-BrightnessSaved $args[0] $args[1] 50 {} }
+            New-Verdict ($args[0]['outcome'] -eq 'failed' -and (Test-Said $args[0] 'On this phone, I can only move a brightness slider that''s on the screen. Open the display settings first.')) 'Kestrel said that it needs the slider on the screen'
+        }
+        foreach ($page in @{ Say = 'Brightness max'; Percent = 100 }, @{ Say = 'set Brightness to 40 percent'; Percent = 40 }) {
+            Open-Settings 'android.settings.DISPLAY_SETTINGS'
+            Test-Command brightness $page.Say '' -Name "the display settings, $mode, $($page.Say)" -Before $read -Verify {
+                Test-BrightnessSaved $args[0] $args[1] $page.Percent { Invoke-Home }
+            }
+        }
+    }
+    Complete-Restore $light
+}
+
 function Invoke-NotificationStep {
     Start-Kestrel
     # Kestrel's own notification "Kestrel check" (hook check-notice), which the restore takes away if Kestrel did not.
@@ -1808,6 +1862,7 @@ $plan = @(
     @{ Name = 'owner'; Minutes = 3; Run = 'Invoke-OwnerStep' }
     @{ Name = 'screen'; Minutes = 6; Run = 'Invoke-ScreenStep' }
     @{ Name = 'swipes'; Minutes = 3; Run = 'Invoke-SwipeStep' }
+    @{ Name = 'brightness'; Minutes = 3; Run = 'Invoke-BrightnessStep'; OnlyNamed = $true }
     @{ Name = 'notifications'; Minutes = 2; Run = 'Invoke-NotificationStep' }
     @{ Name = 'global'; Minutes = 5; Run = 'Invoke-GlobalStep' }
     @{ Name = 'profiles'; Minutes = 1; Run = 'Invoke-ProfileStep' }
@@ -1826,7 +1881,7 @@ $how = @(if ($DryRun) { 'as a dry run' }; if ($Unattended) { 'without the owner'
 Add-Result session "started on $(if ($isEmulator) { 'kestrel-api37' } else { 'the Galaxy A71' })$(if ($how) { ", $how" })"
 try {
     foreach ($entry in $plan) {
-        if ($Step -and $entry.Name -notin $Step) { continue }
+        if (($Step -and $entry.Name -notin $Step) -or (-not $Step -and $entry['OnlyNamed'])) { continue }
         # After an unlock that did not work the session tries no more unlocks, and every later step needs an unlocked phone.
         if ($script:unlockFailed) {
             Add-Result $entry.Name 'skipped: the session could not unlock the phone earlier, and this step needs an unlocked phone'

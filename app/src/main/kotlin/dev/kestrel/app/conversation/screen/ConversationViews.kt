@@ -1,10 +1,13 @@
 package dev.kestrel.app.conversation.screen
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,19 +15,25 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,12 +47,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +62,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.kestrel.agent.port.ModelChoice
@@ -61,7 +71,8 @@ import dev.kestrel.app.conversation.CardButton
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.CardWord
 import dev.kestrel.app.conversation.OwnerCard
-import dev.kestrel.app.goal.GoalTexts
+import dev.kestrel.conversation.channel.QuestionKind
+import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.customization.skills.SkillChoice
 import dev.kestrel.safety.Mode
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
@@ -92,12 +103,13 @@ internal class ConversationActions(
 
 /**
  * The conversation screen (design 10.1 of sub-project 7; spec 22.2), drawn from [ui]: the top bar with "New conversation"
- * (or "Stop and start new") and the menu; whether Kestrel listens, which a tap changes as the Quick Settings tile does, with
- * the safety mode and test mode ([talk]); the model picker with the conversation's choice and its [total]; the banner with
+ * and the menu, which holds the model picker with the conversation's [total] and starts or pauses
+ * listening as the Quick Settings tile does; whether Kestrel listens, with the safety mode and test mode ([talk]); the banner with
  * the setup checklist's next step ([nextStep], its title's string) while it is not done; "N changes to review" while [reviewCount] candidates wait (plan 8D); the
  * [transcript], whose last item is the open question's or hand-over's
- * card; the goal's Stop or its hold's way to go on with Continue and Cancel; and the field with Send and Speak. Every
- * button is a Material button with its own label, so that Voice Access and TalkBack can name it.
+ * card; the bar of the open task, with what it does now and Stop, or why it is paused and Stop and Continue; and the field
+ * with Send and Speak, beside which the screen says what the next message does ([ScreenUi.sends]). Every button is a Material
+ * button with its own label, so that Voice Access and TalkBack can name it.
  *
  * The screen owns its field, and with it the one way in which "Reply…" puts the keyboard on the field: the function that
  * it gives the [transcript] for the cards there ([FieldFocus.raiseKeyboard]), which focuses the field and shows the
@@ -140,20 +152,11 @@ internal fun ConversationScreen(
             // The title keeps its width, and the button's label takes a second line when the font is large.
             Text(stringResource(R.string.conversation_title), Modifier.semantics { heading() }, softWrap = false, style = MaterialTheme.typography.titleLarge)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                TextButton(onClick = actions.newConversation) {
-                    Text(
-                        stringResource(if (ui.stopAndNew) R.string.conversation_stop_and_new else R.string.conversation_new),
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                NewConversation(ui.stopAndNew, actions.newConversation)
             }
-            MoreMenu(actions)
+            MoreMenu(ui.model, total, choices, listens(talk), actions)
         }
-        StatusLine(talk, actions.toggleListening)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            ModelPicker(ui.model, choices, actions.openPicker, actions.chooseModel)
-            total?.let { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium) }
-        }
+        StatusLine(talk)
         if (nextStep != null) {
             Card(onClick = actions.setup, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Text(stringResource(R.string.conversation_setup, stringResource(nextStep)), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
@@ -161,21 +164,28 @@ internal fun ConversationScreen(
         }
         ChangesToReview(reviewCount, actions.review)
         transcript(Modifier.weight(1f).fillMaxWidth(), focus.raiseKeyboard)
-        GoalRow(ui.goal, actions)
+        TaskBar(ui.goal, actions)
         SkillList(skills, onSkill)
         waiting?.let { name ->
-            Text(stringResource(R.string.conversation_clear_to_start, "/$name"), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.conversation_clear_to_start, "/$name"), Modifier.padding(top = 4.dp), style = ConversationLook.quiet)
         }
-        FieldAndButtons(
+        Composer(
+            meaning = ui.sends,
             field = { modifier ->
-                OutlinedTextField(
+                TextField(
                     value = shown,
                     onValueChange = { value ->
                         typing = value
                         onField(value.text)
                     },
                     modifier = modifier.focusRequester(focus.requester).onFocusChanged(focus.changed).testTag(FIELD_TAG),
-                    placeholder = { Text(stringResource(R.string.conversation_hint)) },
+                    placeholder = { Text(stringResource(ui.sends.hint), style = ConversationLook.text) },
+                    textStyle = ConversationLook.text,
+                    // The composer's own surface holds the field and its buttons, so the field draws no box and no line.
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                    ),
                     // Up to four lines; Enter sends, as the field's one action.
                     maxLines = MAX_FIELD_LINES,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -183,27 +193,65 @@ internal fun ConversationScreen(
                 )
             },
             buttons = {
-                Button(onClick = actions.send, enabled = field.isNotBlank()) { Text(stringResource(R.string.conversation_send)) }
-                OutlinedButton(onClick = actions.speak) { Text(stringResource(speakLabel(talk.speak))) }
+                TextButton(onClick = actions.speak) {
+                    Glyph(Glyphs.MICROPHONE, Modifier.padding(end = 4.dp), size = 18.sp)
+                    Text(stringResource(speakLabel(talk.speak)))
+                }
+                Button(onClick = actions.send, enabled = field.isNotBlank()) {
+                    Glyph(Glyphs.SEND, Modifier.padding(end = 4.dp), size = 18.sp)
+                    Text(stringResource(R.string.conversation_send))
+                }
             },
         )
     }
 }
 
-// The field with its buttons beside it, or, with large text, below it, so that the field keeps the screen's width.
+/**
+ * "New conversation". While a task is open it stops the task first ([stops]), so it asks: the owner stops a task with the one
+ * Stop beside what the task does, and never by a tap up here. The question goes when the task ends by itself.
+ */
 @Composable
-private fun FieldAndButtons(field: @Composable (Modifier) -> Unit, buttons: @Composable () -> Unit) {
-    val padded = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-    val spaced = Arrangement.spacedBy(8.dp)
-    if (LocalDensity.current.fontScale >= LARGE_TEXT) {
-        Column(padded, verticalArrangement = spaced) {
+private fun NewConversation(stops: Boolean, onNew: () -> Unit) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(stops) { if (!stops) asking = false }
+    TextButton(onClick = { if (stops) asking = true else onNew() }) { Text(stringResource(R.string.conversation_new), textAlign = TextAlign.Center) }
+    if (!asking || !stops) return
+    AlertDialog(
+        onDismissRequest = { asking = false },
+        text = {
+            GuardWindow()
+            Text(stringResource(R.string.conversation_new_question))
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    asking = false
+                    onNew()
+                },
+            ) { Text(stringResource(R.string.conversation_stop_and_new)) }
+        },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.conversation_keep_task)) } },
+    )
+}
+
+/**
+ * The field, and below it what the next message does, right beside the buttons that send it; with large text the sentence
+ * has a line of its own above the buttons.
+ */
+@Composable
+private fun Composer(meaning: SendMeaning, field: @Composable (Modifier) -> Unit, buttons: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxWidth().padding(vertical = 8.dp), RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.padding(bottom = 6.dp)) {
             field(Modifier.fillMaxWidth())
-            Row(horizontalArrangement = spaced) { buttons() }
-        }
-    } else {
-        Row(padded, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spaced) {
-            field(Modifier.weight(1f))
-            buttons()
+            val large = LocalDensity.current.fontScale >= LARGE_TEXT
+            val says: @Composable (Modifier) -> Unit = { modifier ->
+                Text(stringResource(meaning.words), modifier, style = ConversationLook.small, color = ConversationLook.muted)
+            }
+            if (large) says(Modifier.padding(horizontal = 16.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(4.dp, Alignment.End), Alignment.CenterVertically) {
+                if (!large) says(Modifier.weight(1f))
+                buttons()
+            }
         }
     }
 }
@@ -216,9 +264,11 @@ private fun speakLabel(state: SpeakState): Int = when (state) {
     SpeakState.LISTENING -> R.string.conversation_listening
 }
 
-/** "Listening · Safety: Standard · Test mode on" (spec 22.2); a tap starts, pauses or resumes listening, as the tile does. */
+private fun listens(talk: TalkStatus): Boolean = talk.listening == ListeningLine.LISTENING || talk.listening == ListeningLine.STARTING
+
+/** "Listening for "Kestrel" · Safety: Standard · Test mode on" (spec 22.2), which the menu and the settings change. */
 @Composable
-private fun StatusLine(talk: TalkStatus, onToggle: () -> Unit) {
+private fun StatusLine(talk: TalkStatus) {
     val listening = when (talk.listening) {
         ListeningLine.OFF -> R.string.conversation_status_off
         ListeningLine.STARTING -> R.string.conversation_status_starting
@@ -232,16 +282,15 @@ private fun StatusLine(talk: TalkStatus, onToggle: () -> Unit) {
         Mode.RELAXED -> R.string.safety_mode_relaxed
         Mode.FULL_AUTO -> R.string.safety_mode_full_auto
     }
-    val listens = talk.listening == ListeningLine.LISTENING || talk.listening == ListeningLine.STARTING
-    val action = stringResource(if (listens) R.string.conversation_pause_listening else R.string.conversation_start_listening)
     Text(
         listOfNotNull(
             stringResource(listening),
             safety?.let { stringResource(R.string.conversation_status_safety, stringResource(it)) },
             stringResource(R.string.conversation_status_test_mode).takeIf { talk.testMode },
         ).joinToString(" · "),
-        Modifier.fillMaxWidth().clickable(onClickLabel = action, role = Role.Button, onClick = onToggle).padding(vertical = 12.dp),
-        style = MaterialTheme.typography.bodyMedium,
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        style = ConversationLook.small,
+        color = ConversationLook.muted,
     )
 }
 
@@ -277,58 +326,84 @@ private fun rememberFieldFocus(): FieldFocus {
     return focus
 }
 
-/** The top bar's menu (design 10.1 and 9.5 of sub-project 7; spec 22.3.7): "Past conversations", "Customizations" and "Settings". */
+/**
+ * The top bar's menu (design 10.1 and 9.5 of sub-project 7; spec 22.3.7): "Past conversations", "Customizations" and
+ * "Settings"; the conversation's model with what the conversation has cost, which opens the model picker; and the start or
+ * the pause of listening.
+ */
 @Composable
-private fun MoreMenu(actions: ConversationActions) {
+private fun MoreMenu(model: ModelChoice, total: String?, choices: PickerChoices, listens: Boolean, actions: ConversationActions) {
     var open by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    val item: @Composable (Int, () -> Unit) -> Unit = { label, onClick ->
+        DropdownMenuItem(
+            text = { Text(stringResource(label)) },
+            onClick = {
+                open = false
+                onClick()
+            },
+        )
+    }
     Box {
         TextButton(onClick = { open = true }) { Text(stringResource(R.string.conversation_more)) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             // The menu is a window of its own (design 12.2).
             GuardWindow()
+            item(R.string.past_title, actions.past)
+            item(R.string.customizations_title, actions.customizations)
+            item(R.string.conversation_settings, actions.settings)
+            HorizontalDivider()
+            item(if (listens) R.string.conversation_pause_listening else R.string.conversation_start_listening, actions.toggleListening)
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.past_title)) },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.model_picker, modelName(model, choices)))
+                        total?.let { Text(it, style = ConversationLook.small, color = ConversationLook.muted) }
+                    }
+                },
                 onClick = {
                     open = false
-                    actions.past()
+                    actions.openPicker()
+                    picking = true
                 },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.customizations_title)) },
-                onClick = {
-                    open = false
-                    actions.customizations()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.conversation_settings)) },
-                onClick = {
-                    open = false
-                    actions.settings()
-                },
+                modifier = Modifier.testTag(MODEL_PICKER_TAG),
             )
         }
     }
+    if (picking) ModelPicker(model, choices, onDismiss = { picking = false }, actions.chooseModel)
 }
 
 /**
- * Stop while the goal works, with plan 7E's words while its round waits behind the owner's instant command, whose own text
- * the bar shows then; while it is held, how to go on, with Continue and Cancel (design 6.4, 6.5 and 10.1).
+ * The open task in one line above the field, always in reach: what it does now, with Stop, or why it is paused, with Stop and
+ * Continue, as on the goal notification (design 6.4, 6.5 and 10.1). Nothing while no task is open, or while a card carries
+ * the task's buttons.
  */
 @Composable
-private fun GoalRow(goal: GoalControls, actions: ConversationActions) {
-    when (goal) {
-        GoalControls.None -> Unit
-        is GoalControls.Working -> Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            if (goal.behindCommand) Text(GoalTexts.BEHIND_COMMAND, style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = actions.stop, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.conversation_stop)) }
+private fun TaskBar(goal: GoalControls, actions: ConversationActions) {
+    val words = when (goal) {
+        GoalControls.None -> return
+        is GoalControls.Working -> goal.now
+        is GoalControls.Held -> goal.why
+    }
+    val paused = goal is GoalControls.Held
+    val stop: @Composable () -> Unit = {
+        OutlinedButton(onClick = actions.stop) {
+            Glyph(Glyphs.STOP, Modifier.padding(end = 4.dp), size = 18.sp)
+            Text(stringResource(R.string.conversation_stop))
         }
-        is GoalControls.Held -> Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            Text(goal.how, style = MaterialTheme.typography.bodyMedium)
-            // Cancel, then Continue, as on the goal notification (plan 7E).
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = actions.cancel) { Text(stringResource(R.string.conversation_cancel)) }
-                Button(onClick = actions.continueGoal) { Text(stringResource(R.string.conversation_continue)) }
+    }
+    val says: @Composable (Modifier) -> Unit = { Text(words, it, style = ConversationLook.quiet) }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        if (!paused && LocalDensity.current.fontScale < LARGE_TEXT) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                says(Modifier.weight(1f))
+                stop()
+            }
+        } else {
+            says(Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
+                stop()
+                if (paused) Button(onClick = actions.continueGoal) { Text(stringResource(R.string.conversation_continue)) }
             }
         }
     }
@@ -337,12 +412,14 @@ private fun GoalRow(goal: GoalControls, actions: ConversationActions) {
 /**
  * The open question or hand-over (design 10.3), on the conversation and on the past conversations' pages. Its buttons
  * ignore taps for the card's first [CARD_ARMING_MILLIS], as the overlay's do, so that a tap aimed at the card before it
- * never answers it, and each tap names its question (Task A2); "Reply…" calls [onReply], which puts the keyboard on the
- * field (the screen's `raiseKeyboard`). A card that only the overlay answers shows its words and "Show the app", which
- * takes the screen to the back (design 12.2).
+ * never answers it, and each tap names its question (Task A2). With the field right below it ([fieldBelow]), the card has only
+ * the answers that are a tap, because the owner types and speaks his own there; "Edit…" and, elsewhere, "Type an answer" call
+ * [onReply], which puts the keyboard on the field (the screen's `raiseKeyboard`). A card that only the overlay answers shows its words and "Show the app", which
+ * takes the screen to the back (design 12.2), and says where the answer is given ([note]).
  */
 @Composable
-internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: ConversationActions) {
+@OptIn(ExperimentalLayoutApi::class)
+internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: ConversationActions, note: CardNote = CardNote(), fieldBelow: Boolean = true) {
     // Keyed by the card's question number and the screen's visit, so that a new question's card starts unarmed, and so does
     // the card that the owner finds when he comes back to the screen.
     val visit = LocalScreenVisit.current
@@ -351,25 +428,43 @@ internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: Conversation
         delay(CARD_ARMING_MILLIS)
         armed = true
     }
-    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(card.text, style = MaterialTheme.typography.bodyLarge)
+    val colors = MaterialTheme.colorScheme
+    Card(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(colors.primaryContainer, colors.onPrimaryContainer),
+        border = BorderStroke(1.dp, colors.primary),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(card.text, Modifier.semantics { heading() }, style = ConversationLook.text)
+            note.why?.let { Text(it, style = ConversationLook.quiet) }
             if (!card.answersOnScreen) {
-                TextButton(onClick = { if (armed) actions.showApp() }) { Text(stringResource(R.string.conversation_show_app)) }
+                val app = note.app ?: stringResource(R.string.conversation_card_other_app)
+                val where = when (card.kind) {
+                    null -> R.string.conversation_card_step
+                    QuestionKind.CONFIRM -> R.string.conversation_card_in_app
+                    else -> R.string.conversation_card_pick
+                }
+                Text(stringResource(where, app), style = ConversationLook.quiet)
+                Button(onClick = { if (armed) actions.showApp() }) { Text(stringResource(R.string.conversation_show_app, app)) }
                 return@Column
             }
-            for (row in card.choices.chunked(ROW_BUTTONS)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (choice in row) {
-                        TextButton(onClick = {
-                            if (armed) {
-                                if (choice.opensField) onReply()
-                                actions.choose(card, choice)
-                            }
-                        }) { Text(labelOf(card, choice)) }
-                    }
+            val choose: (CardButton) -> Unit = { choice ->
+                if (armed) {
+                    if (choice.opensField) onReply()
+                    actions.choose(card, choice)
                 }
             }
+            // The answers stand out; the other ways to give one, which answer nothing yet, stand below them as plain words.
+            val (answers, others) = card.choices.partition { it.answer != null }
+            val ways = if (fieldBelow) others - setOf(CardChoice.Reply, CardChoice.Speak) else others
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (choice in answers) {
+                    val leads = choice.answer == ChannelAnswer.Yes
+                    if (leads) Button(onClick = { choose(choice) }) { Text(labelOf(card, choice)) } else OutlinedButton(onClick = { choose(choice) }) { Text(labelOf(card, choice)) }
+                }
+            }
+            if (ways.isNotEmpty()) FlowRow { for (choice in ways) TextButton(onClick = { choose(choice) }) { Text(labelOf(card, choice)) } }
         }
     }
 }
@@ -378,6 +473,9 @@ internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: Conversation
 @Composable
 private fun labelOf(card: OwnerCard, choice: CardButton): String = when (choice) {
     is CardChoice.Pick -> card.picks[choice.number - 1]
+    // On this screen, these two say what their tap does here.
+    CardChoice.Reply -> stringResource(R.string.conversation_card_type)
+    CardChoice.Speak -> stringResource(R.string.conversation_card_speak)
     is CardWord -> stringResource(choice.label)
 }
 
@@ -403,8 +501,6 @@ private fun SkillList(skills: List<SkillChoice>, onSkill: (SkillChoice) -> Unit)
 }
 
 private val SKILL_LIST_HEIGHT = 200.dp
-
-private const val ROW_BUTTONS = 3
 
 private const val MAX_FIELD_LINES = 4
 

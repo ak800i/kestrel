@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -85,7 +86,7 @@ class PastConversationsTest {
         compose.onNodeWithTag(PAST_SEARCH_TAG).performTextInput("restaurant")
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(pastRowTag(fixture)).fetchSemanticsNodes().isEmpty() }
         awaitRow(restaurant)
-        compose.onNodeWithText(TypedTests.marked(RESTAURANT)).performClick()
+        openTranscript(RESTAURANT)
         compose.onNodeWithText(TypedTests.text(R.string.past_continue)).performClick()
 
         check(VoiceTests.waitUntil(10_000) { conversations.view.value.id == restaurant }) { "The conversation was not continued" }
@@ -101,13 +102,13 @@ class PastConversationsTest {
 
         openList(TypedTests.marker)
         awaitRow(fixture)
-        compose.onNode(hasText(TypedTests.text(R.string.past_delete)) and hasAnyAncestor(hasTestTag(pastRowTag(fixture)))).performClick()
+        compose.onNode(hasContentDescription(TypedTests.text(R.string.past_delete)) and hasAnyAncestor(hasTestTag(pastRowTag(fixture)))).performClick()
         confirmDelete()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(pastRowTag(fixture)).fetchSemanticsNodes().isEmpty() }
         assertTrue(runBlocking { graph.conversationStore.list() }.none { it.id == fixture })
 
         awaitRow(restaurant)
-        compose.onNodeWithText(TypedTests.marked(RESTAURANT)).performClick()
+        openTranscript(RESTAURANT)
         compose.onNodeWithText(TypedTests.text(R.string.past_continue)).assertIsDisplayed()
         compose.onNodeWithText(TypedTests.text(R.string.past_delete)).performClick()
         confirmDelete()
@@ -147,6 +148,12 @@ class PastConversationsTest {
     }
 
     private fun top(id: ConversationId): Float = compose.onNodeWithTag(pastRowTag(id)).fetchSemanticsNode().boundsInRoot.top
+
+    private fun openTranscript(words: String) {
+        compose.onNodeWithText(TypedTests.marked(words)).performClick()
+        // The bottom buttons move while the list's search keyboard closes.
+        ScreenKeyboard.settle(compose)
+    }
 
     private fun confirmDelete() {
         compose.onNodeWithText(TypedTests.text(R.string.past_delete_question)).assertIsDisplayed()
