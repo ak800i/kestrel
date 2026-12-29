@@ -799,7 +799,7 @@ class ConversationEngine(
         goals.run(scope, goal, plan, owner)
     }
 
-    // Design 7.3: the message waits for the goal's next turn, and "Got it." says so. A goal that has given its final words
+    // Design 7.3: the message waits for the goal's next turn, and "Got it." says so, aloud when he spoke it. A goal that has given its final words
     // takes no more: Kestrel says at once that the message came too late, and the record keeps it as such. The message's
     // record form is made once, here, where it arrives (review of plan 7B: C1).
     private fun steering(effect: ConversationEffect.SteerGoal) {
@@ -807,7 +807,7 @@ class ConversationEngine(
         val message = SteeringMessage.of(effect.text, effect.channel)
         val goal = running
         if (goal != null && steer(id, goal, message)) {
-            emit(ChannelOutput.Shown(ConversationTexts.GOT_IT))
+            emit(if (effect.channel == InputChannel.VOICE) ChannelOutput.Said(ConversationTexts.GOT_IT) else ChannelOutput.Shown(ConversationTexts.GOT_IT))
             return
         }
         state.goal?.let { open -> edit(id, open.record) { RecordBuilder.line(it, LineKind.OWNER_TOO_LATE, message.recorded, message.channel) } }

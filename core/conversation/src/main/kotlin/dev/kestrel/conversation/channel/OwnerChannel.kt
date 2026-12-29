@@ -107,7 +107,7 @@ sealed interface ChannelOutput {
         override fun toString(): String = "Said(${text.length} chars, typedCopy=$typedCopy, question=$question)"
     }
 
-    /** Shown on the bar and in the transcript, never spoken: "Got it." for steering, a replaced goal's report. */
+    /** Shown on the bar and in the transcript, never spoken: "Got it." for typed steering, a replaced goal's report. */
     data class Shown(val text: String) : ChannelOutput {
         override fun toString(): String = "Shown(${text.length} chars)"
     }

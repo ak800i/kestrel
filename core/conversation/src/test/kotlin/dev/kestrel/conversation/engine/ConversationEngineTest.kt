@@ -2162,6 +2162,38 @@ class ConversationEngineTest {
         assertEquals(listOf(EndReason.FINISHED, EndReason.FINISHED), engine.view.value.records.map { it.end })
     }
 
+    // Spec 11.10: a correction by voice is acknowledged by voice; a typed one only on the bar, whatever the talk-back setting.
+    @Test
+    fun aSpokenCorrectionGetsASpokenGotItAndATypedOneOnlyAShownOne() = scope.runTest {
+        for (channel in InputChannel.entries) {
+            voice.shown.clear()
+            text.shown.clear()
+            val engine = engine(environment(say("Looking."), listSms, finish(1)))
+            engine.restore()
+            var steered = false
+            val steer: suspend (ChannelOutput) -> Unit = {
+                if (it == ChannelOutput.Said("Looking.") && !steered) {
+                    steered = true
+                    engine.submit(input(channel, InputIntent.Command("Only from Ana")))
+                }
+            }
+            voice.onShow = steer
+            text.onShow = steer
+
+            engine.submit(input(channel, InputIntent.Command("Read my latest SMS")))
+            runCurrent()
+
+            assertTrue("$channel", steered)
+            val got = (voice.shown + text.shown).filter { it == ChannelOutput.Said(ConversationTexts.GOT_IT) || it is ChannelOutput.Shown }
+            val expected = if (channel == InputChannel.VOICE) ChannelOutput.Said(ConversationTexts.GOT_IT) else ChannelOutput.Shown(ConversationTexts.GOT_IT)
+            assertEquals("$channel", setOf<ChannelOutput>(expected), got.toSet())
+            assertEquals("$channel", listOf(ConversationTexts.GOT_IT), (if (channel == InputChannel.VOICE) voice else text).texts().filter { it == ConversationTexts.GOT_IT })
+            assertFalse("$channel", channel == InputChannel.TEXT && ChannelOutput.Said(ConversationTexts.GOT_IT, typedCopy = true) in voice.shown)
+            engine.endQuietTime()
+            runCurrent()
+        }
+    }
+
     // A message that comes after the round gave its final words, here while its skill offer's report is shown, is named
     // as too late at once; the record keeps it so, and no "Got it." says that a round will take it.
     @Test

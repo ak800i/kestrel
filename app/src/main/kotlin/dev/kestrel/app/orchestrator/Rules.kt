@@ -472,7 +472,7 @@ sealed interface Event {
     /** Follow-up window number [followUp] has lasted its length (design 6.6 of sub-project 7). */
     data class FollowUpEnded(val followUp: Int) : Event
 
-    /** The conversation shows [text] on the bar without speaking it, as "Got it." for steering. */
+    /** The conversation shows [text] on the bar without speaking it, as "Got it." for typed steering. */
     data class ChannelShows(val text: String) : Event {
         override fun toString() = "ChannelShows(${text.length} characters)"
     }
