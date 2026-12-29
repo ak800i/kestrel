@@ -1,6 +1,7 @@
 package dev.kestrel.app.commands
 
 import android.provider.Settings
+import dev.kestrel.app.OneUi
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.LevelTarget
 import dev.kestrel.commands.Outcome
@@ -19,7 +20,7 @@ import kotlin.math.abs
 
 /**
  * The brightness (design spec, Appendix A): the slider named brightness that the screen shows, such as a photo editor's, or
- * else the phone's in Quick Settings, which Kestrel opens and closes. It needs no permission to change system settings,
+ * else the phone's in Quick Settings, which Kestrel opens and closes, but not on One UI ([panelRefusal]). It needs no permission to change system settings,
  * because the slider is moved as a finger moves it.
  */
 internal class BrightnessCommands(environment: CommandEnvironment) {
@@ -34,6 +35,7 @@ internal class BrightnessCommands(environment: CommandEnvironment) {
         }
         if (percent == null || percent !in 0..100) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_SUCH_BRIGHTNESS)
         shown(screen)?.let { return slide(screen, it, target) }
+        panelRefusal(OneUi.here)?.let { return it }
         try {
             val slider = openPanel(screen) ?: return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.NO_BRIGHTNESS_SLIDER)
             return slide(screen, slider, target)
@@ -97,6 +99,13 @@ internal class BrightnessCommands(environment: CommandEnvironment) {
 
         // One UI's slider is linear, so 5 percent is readable there; Android's follows a curve, on which that needs 35.
         private val READABLE_PERCENTS = listOf(5, 20, 35)
+
+        /**
+         * Why Kestrel does not use Quick Settings' slider, or null when it may: on the A71 (One UI 5.1), "brightness max"
+         * there left the brightness as it was in 4 of 4 tries (design spec, Appendix A).
+         */
+        fun panelRefusal(oneUi: Boolean): CommandResult? =
+            if (oneUi) CommandResult(Outcome.FAILED, say = PhoneCommandTexts.ONLY_SHOWN_BRIGHTNESS) else null
 
         /** The percent of the slider that [target] asks for from [from]. */
         fun wanted(from: Int, target: LevelTarget): Int = when (target) {

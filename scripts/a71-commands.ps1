@@ -24,8 +24,9 @@
 #   screen         numbers, labels, the grid, taps, a long press, scrolling, "Which one?", a bare label and "Require
 #                  verbs" (6 minutes)
 #   swipes         the edge swipes, swiping the home screen's pages, and a slider (3 minutes)
-#   brightness     whether One UI saves the brightness that Kestrel sets on the slider of Quick Settings and of the display
-#                  settings, with automatic brightness off and on; it runs only when -Step names it (4 minutes)
+#   brightness     whether One UI saves the brightness that Kestrel sets on the slider of the display settings, with
+#                  automatic brightness off and on, and Kestrel's word on the A71 that it needs that slider on the screen; it
+#                  runs only when -Step names it (3 minutes)
 #   notifications  "show notifications", "expand", "collapse" and "dismiss" on Kestrel's notification "Kestrel check"
 #                  (2 minutes)
 #   global         back, home, Quick Settings, recent apps, the previous app, "lock screen" and the unlock with the test
@@ -1203,10 +1204,9 @@ function Invoke-BrightnessStep {
     foreach ($automatic in 0, 1) {
         Invoke-Checked "settings put system screen_brightness_mode $automatic" | Out-Null
         $mode = "automatic brightness $(if ($automatic) { 'on' } else { 'off' })"
-        foreach ($percent in 30, 70, 100, 50) {
-            Test-Command brightness "set the brightness to $percent percent" '' -Name "Quick Settings, $mode, $percent percent" -Before $read -Verify {
-                Test-BrightnessSaved $args[0] $args[1] $percent {}
-            }
+        Test-Command brightness 'set the brightness to 50 percent' '' -Name "without a slider, $mode" -Before $read -Verify {
+            if ($isEmulator) { return Test-BrightnessSaved $args[0] $args[1] 50 {} }
+            New-Verdict ($args[0]['outcome'] -eq 'failed' -and (Test-Said $args[0] 'On this phone, I can only move a brightness slider that''s on the screen. Open the display settings first.')) 'Kestrel said that it needs the slider on the screen'
         }
         foreach ($page in @{ Say = 'Brightness max'; Percent = 100 }, @{ Say = 'set Brightness to 40 percent'; Percent = 40 }) {
             Open-Settings 'android.settings.DISPLAY_SETTINGS'
@@ -1862,7 +1862,7 @@ $plan = @(
     @{ Name = 'owner'; Minutes = 3; Run = 'Invoke-OwnerStep' }
     @{ Name = 'screen'; Minutes = 6; Run = 'Invoke-ScreenStep' }
     @{ Name = 'swipes'; Minutes = 3; Run = 'Invoke-SwipeStep' }
-    @{ Name = 'brightness'; Minutes = 4; Run = 'Invoke-BrightnessStep'; OnlyNamed = $true }
+    @{ Name = 'brightness'; Minutes = 3; Run = 'Invoke-BrightnessStep'; OnlyNamed = $true }
     @{ Name = 'notifications'; Minutes = 2; Run = 'Invoke-NotificationStep' }
     @{ Name = 'global'; Minutes = 5; Run = 'Invoke-GlobalStep' }
     @{ Name = 'profiles'; Minutes = 1; Run = 'Invoke-ProfileStep' }

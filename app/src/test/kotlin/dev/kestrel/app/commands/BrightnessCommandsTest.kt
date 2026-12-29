@@ -75,6 +75,12 @@ class BrightnessCommandsTest {
     }
 
     @Test
+    fun onOneUiOnlyASliderOnTheScreenMovesAndKestrelSaysSo() {
+        assertEquals(CommandResult(Outcome.FAILED, say = PhoneCommandTexts.ONLY_SHOWN_BRIGHTNESS), BrightnessCommands.panelRefusal(oneUi = true))
+        assertNull(BrightnessCommands.panelRefusal(oneUi = false))
+    }
+
+    @Test
     fun quickSettingsBrightnessSliderIsKnownByItsNameOrTheIdsAroundIt() {
         val panel = WindowSummary(1, WindowKind.SYSTEM, packageName = "com.android.systemui", bounds = IntRect(0, 0, 1080, 2400))
         fun element(key: String, viewId: String, label: String? = null, parent: Int? = null, slider: Boolean = true) = ScreenElement(
