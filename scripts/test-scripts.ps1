@@ -10,6 +10,8 @@
 # need the .NET 8 SDK or newer. ScriptDependencies.psd1 pins the module versions for this script and CI's setup.
 # -Shard <i>/<n> runs only the tests, and of them only the files of shard i of n (scripts\tests\Shards.ps1), so that CI
 # splits each shell's tests over parallel jobs; it runs the analysis and the text check once, in a job of their own.
+# -ShardTimeoutSeconds limits each shard, including discovery. On timeout the gate reports the last file and the worker's
+# process tree and available PowerShell stacks before stopping the tree.
 # -Part Tests -TestFiles <files> runs only those Pester files, for the quick gate (scripts\quick-gate.ps1).
 # Example: scripts\test-scripts.ps1
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', 'Invoke-Pester/Configuration',
@@ -21,6 +23,9 @@ param(
     [string[]]$AnalysisFiles,
     [string[]]$TestFiles,
     [string]$Shard,
+    [ValidateRange(1, 2147483)][int]$ShardTimeoutSeconds = 720,
+    # Only the worker gets the path where it reports file changes to its parent.
+    [string]$ShardProgress,
     [string]$AnalysisRoot = $PSScriptRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +33,19 @@ $dependencies = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'lib/ScriptDe
 . (Join-Path $PSScriptRoot 'lib/Host.ps1')
 
 if ($Shard -and ($TestFiles -or $Part -notin 'All', 'Tests')) { throw '-Shard chooses the Pester files itself: use it without -TestFiles, and only with the part Tests.' }
+
+if ($Shard -and !$ShardProgress) {
+    # PowerShell 7 can stop the entire process tree on both hosts. Keep the requested edition for Pester itself.
+    if ($Part -eq 'Tests') {
+        $Shell = [IO.Path]::GetFileNameWithoutExtension((Get-Process -Id $PID).Path)
+        $Part = 'All'
+    }
+    if ($PSVersionTable.PSVersion.Major -lt 7) {
+        & pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Shell $Shell -Shard $Shard -ShardTimeoutSeconds $ShardTimeoutSeconds
+        exit $LASTEXITCODE
+    }
+    . (Join-Path $PSScriptRoot 'lib/ScriptShard.ps1')
+}
 
 # The parts of the checks, each with the shell that runs it, in their order; with $Shell, only that shell's parts, and with
 # -TestsOnly, only the tests.
@@ -56,11 +74,29 @@ if ($Part -eq 'Tests') {
         'There are no test files to run.'
         exit 1
     }
-    Import-Module Pester -RequiredVersion $dependencies.Pester
+    $pester = Import-Module Pester -RequiredVersion $dependencies.Pester -PassThru
+    # Pester's container callbacks include discovery, before any test setup can report a stalled file. The pinned
+    # module loads reporting plugins from its own additionalPlugins variable.
+    function Write-TestProgress([string]$Action, [string]$File) {
+        $line = "$([datetime]::UtcNow.ToString('o')) $Action $File"
+        if ($ShardProgress) { [IO.File]::AppendAllText($ShardProgress, "$line`n") }
+        [Console]::WriteLine($line)
+    }
+    $steps = @{
+        ContainerDiscoveryStart = { param($Context) Write-TestProgress 'START discovery' $Context.BlockContainer.Item.Name }
+        ContainerDiscoveryEnd = { param($Context) Write-TestProgress 'END discovery' $Context.BlockContainer.Item.Name }
+        ContainerRunStart = { param($Context) Write-TestProgress 'START run' $Context.Block.BlockContainer.Item.Name }
+        ContainerRunEnd = { param($Context) Write-TestProgress 'END run' $Context.Block.BlockContainer.Item.Name }
+    }
+    $reporter = & $pester { param($Steps) New-PluginObject -Name FileTimes @Steps } $steps
     $configuration = New-PesterConfiguration
     $configuration.Run.Path = $TestFiles
     $configuration.Run.PassThru = $true
-    $result = Invoke-Pester -Configuration $configuration
+    $variables = $pester.SessionState.PSVariable
+    $plugins = $variables.GetValue('additionalPlugins', @())
+    $variables.Set('additionalPlugins', @($plugins) + $reporter)
+    try { $result = Invoke-Pester -Configuration $configuration }
+    finally { $variables.Set('additionalPlugins', $plugins) }
     if ([AppDomain]::CurrentDomain.GetData('Kestrel.SoundAttempt')) {
         'A test reached physical sound output.'
         exit 1
@@ -119,14 +155,19 @@ if ($Part -eq 'Text') {
 }
 
 $failed = $false
-$choice = @(if ($Shard) { '-Shard'; $Shard })
 foreach ($run in Get-ScriptCheckRun -Shell $Shell -TestsOnly:([bool]$Shard)) {
     "== $($run.Part) in $($run.Shell)$(if ($Shard) { ", shard $Shard" })"
-    & $run.Shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Part $run.Part @choice
-    if ($LASTEXITCODE -ne 0) { $failed = $true }
+    if ($Shard) {
+        $code = Invoke-ScriptShard -Shell $run.Shell -Runner $PSCommandPath -Shard $Shard -TimeoutSeconds $ShardTimeoutSeconds
+    } else {
+        & $run.Shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Part $run.Part
+        $code = $LASTEXITCODE
+    }
+    if ($code -ne 0) { $failed = $true }
 }
 if ($failed) {
     'The script tests or checks failed.'
     exit 1
 }
 'The script tests and checks passed.'
+exit 0
