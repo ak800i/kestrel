@@ -55,6 +55,14 @@ internal object GrammarPhone {
         phrases(PhoneCommand.Media(play = true), "media play", "play media", "play the music", "play music", "resume media", "resume the music")
         phrases(PhoneCommand.Media(play = false), "media pause", "pause media", "pause the music", "pause music")
         phrases(
+            PhoneCommand.Brightness(LevelTarget.Change(up = true, BRIGHTNESS_STEP)),
+            "brighten the screen", "brighten the display", "brighten screen", "make the screen brighter",
+        )
+        phrases(
+            PhoneCommand.Brightness(LevelTarget.Change(up = false, BRIGHTNESS_STEP)),
+            "dim the screen", "dim the display", "dim screen", "make the screen darker", "make the screen dimmer",
+        )
+        phrases(
             PhoneCommand.Magnify(MagnifyAction.IN),
             "start magnification", "start zooming", "magnify", "magnify the screen", "zoom in", "enhance", "magnification on",
         )
@@ -84,6 +92,7 @@ internal object GrammarPhone {
         openApp(words, text)?.let { return it }
         radio(words)?.let { return it }
         volume(words)?.let { return it }
+        brightness(words)?.let { return it }
         mute(words)?.let { return it }
         call(words, text)?.let { return it }
         return null
@@ -154,14 +163,36 @@ internal object GrammarPhone {
     private val SLIGHTLY = setOf("bit", "little")
     private val SET_VERBS = setOf("set", "put")
 
-    // "Volume up", "turn the alarm volume down", "volume up 10 percent", "media volume max", "set the volume to 50": "volume", a target, at
-    // most one stream and no other words, also with "please" or "now" after them. The recogniser may write "up" as "app"
-    // right after "volume" ("phone volume app"), and only there.
+    // "Volume up", "turn the alarm volume down", "volume up 10 percent", "media volume max", "set the volume to 50": "volume",
+    // a target, at most one stream and no other words, also with "please" or "now" after them. The recogniser may write "up"
+    // as "app" right after "volume" ("phone volume app"), and only there.
     private fun volume(said: List<String>): Command? {
-        val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
-        if ("volume" !in words) return null
-        var up: Boolean? = null
+        if ("volume" !in said) return null
         var stream: StreamKind? = null
+        val target = levelTarget(said) { word ->
+            STREAMS[word]?.let { named -> oneStream(stream, named)?.also { stream = it } != null } ?: (word in VOLUME_WORDS)
+        }
+        return target?.let { PhoneCommand.Volume(stream, it) }
+    }
+
+    private val BRIGHTNESS_WORDS = setOf("turn", "the", "my", "a", "of", "brightness", "screen", "screens", "display", "phone", "phones")
+
+    // How far "brightness up" and "dim the screen" move the slider: Android has no step of its own for it.
+    private const val BRIGHTNESS_STEP = 20
+
+    // "Brightness max", "turn the screen brightness down", "set the brightness to 50 percent": as [volume], without a stream.
+    private fun brightness(said: List<String>): Command? {
+        if ("brightness" !in said) return null
+        val target = levelTarget(said) { it in BRIGHTNESS_WORDS } ?: return null
+        return PhoneCommand.Brightness(if (target is LevelTarget.Step) LevelTarget.Change(target.up, BRIGHTNESS_STEP) else target)
+    }
+
+    // The target in [said], whose other words [takes] must all take; null when one is left, or when the words name no target
+    // or two.
+    private fun levelTarget(said: List<String>, takes: (String) -> Boolean): LevelTarget? {
+        val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
+        if (words.isEmpty()) return null
+        var up: Boolean? = null
         var level: SpokenLevel? = null
         var amount = false
         var fully = false
@@ -175,10 +206,9 @@ internal object GrammarPhone {
                 words.drop(index).take(SpokenLevel.ALL_THE_WAY.size) == SpokenLevel.ALL_THE_WAY -> fully = true
                 word in UP || (word == "app" && words.getOrNull(index - 1) == "volume") -> if (up == false) return null else up = true
                 word in DOWN -> if (up == true) return null else up = false
-                word in STREAMS -> stream = oneStream(stream, STREAMS.getValue(word)) ?: return null
                 word in SLIGHTLY -> slightly = true
                 word == "by" && SpokenLevel.at(words, index + 1)?.amount == true -> amount = true
-                word in VOLUME_WORDS || (index == 0 && word in SET_VERBS) -> Unit
+                takes(word) || (index == 0 && word in SET_VERBS) -> Unit
                 else -> return null
             }
             index = found?.end ?: if (fully && word == SpokenLevel.ALL_THE_WAY[0]) index + SpokenLevel.ALL_THE_WAY.size else index + 1
@@ -186,21 +216,21 @@ internal object GrammarPhone {
         // "Set the volume up" is no command: "set" needs the place where the volume goes.
         if (words[0] in SET_VERBS && level == null && !fully) return null
         if (amount && up == null) return null
-        return volumeTarget(up, level, fully, slightly)?.let { PhoneCommand.Volume(stream, it) }
+        return targetOf(up, level, fully, slightly)
     }
 
-    private fun volumeTarget(up: Boolean?, level: SpokenLevel?, fully: Boolean, slightly: Boolean): VolumeTarget? {
-        val end = up?.let { if (it) VolumeTarget.HIGHEST else VolumeTarget.LOWEST }
-        if (level == null) return if (!fully) up?.let { VolumeTarget.Step(it) } else end.takeUnless { slightly }
-        val target = VolumeTarget.Level(level.percent)
+    private fun targetOf(up: Boolean?, level: SpokenLevel?, fully: Boolean, slightly: Boolean): LevelTarget? {
+        val end = up?.let { if (it) LevelTarget.HIGHEST else LevelTarget.LOWEST }
+        if (level == null) return if (!fully) up?.let { LevelTarget.Step(it) } else end.takeUnless { slightly }
+        val target = LevelTarget.Level(level.percent)
         return when {
             slightly -> null
             up == null -> target
             // "Up 10 percent" is an amount, and "up to 10 percent" a level.
-            level.amount -> VolumeTarget.Change(up, level.percent).takeUnless { fully || level.percent == 0 }
+            level.amount -> LevelTarget.Change(up, level.percent).takeUnless { fully || level.percent == 0 }
             target == end -> target
             // "Down to the max" contradicts itself.
-            target == VolumeTarget.HIGHEST || target == VolumeTarget.LOWEST || !level.placed -> null
+            target == LevelTarget.HIGHEST || target == LevelTarget.LOWEST || !level.placed -> null
             else -> target
         }
     }

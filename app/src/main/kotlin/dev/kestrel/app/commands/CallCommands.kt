@@ -888,6 +888,8 @@ internal class EmergencyGuard(
             is PhoneCommand.Radio, is PhoneCommand.Volume, is PhoneCommand.Mute, PhoneCommand.Silence, is PhoneCommand.Media,
             is PhoneCommand.Magnify, is PhoneCommand.Pan, is PhoneCommand.Call, PhoneCommand.CopyPhoneNumber,
             -> emptyList()
+            // A slider on the screen; Quick Settings' own is outside every app.
+            is PhoneCommand.Brightness -> listOf(Reach.Element(BrightnessCommands.NAME, TargetKind.SLIDER, Strictness.STRICT, cells = false))
         }
 
         private fun screenEdge(edge: Edge): ScreenEdge = when (edge) {

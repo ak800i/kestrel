@@ -2,9 +2,9 @@ package dev.kestrel.app.commands
 
 import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandResult
+import dev.kestrel.commands.LevelTarget
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
-import dev.kestrel.commands.VolumeTarget
 import dev.kestrel.screen.read.QuietBudget
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.test.runTest
@@ -38,7 +38,7 @@ class InstantCommandsTest {
     fun allThePartsOfACommandShareOneQuietBudgetAndTheNextCommandGetsANewOne() = runTest {
         val budgets = mutableListOf<QuietBudget?>()
         val commands = InstantCommands({ null }, Part(budgets), Part(budgets), Part(budgets))
-        val volume = PhoneCommand.Volume(stream = null, target = VolumeTarget.Step(up = true))
+        val volume = PhoneCommand.Volume(stream = null, target = LevelTarget.Step(up = true))
 
         assertEquals(Outcome.IGNORED, commands.run(volume, "volume up", Silent).outcome)
         // The text, phone and screen parts, and the screen part again with the bare label.

@@ -19,6 +19,7 @@ internal object HelpPhone {
                 "volume up 10 percent", "mute", "unmute the ringer", "sound off", "silence", "media play", "media pause",
             ),
         ),
+        HelpGroup("Brightness", listOf("brightness max", "brightness up", "dim the screen", "set the brightness to 50 percent")),
         HelpGroup("Magnification", listOf("zoom in", "zoom in all the way", "pan left", "scroll down", "zoom out", "stop magnification")),
         HelpGroup("Calls", listOf("call Ana", "call Ana mobile", "call 064 123 4567", "copy this phone number")),
     )

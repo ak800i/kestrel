@@ -4,7 +4,7 @@ package dev.kestrel.commands
 internal object HelpScreen {
     val groups: List<HelpGroup> = listOf(
         HelpGroup("Tap and press", listOf("tap Send", "tap 5", "long press Send", "press and hold 3")),
-        HelpGroup("Switches and sliders", listOf("check Remember me", "uncheck 4", "turn on Dark theme", "increase 6", "decrease 6", "set Brightness to 50 percent")),
+        HelpGroup("Switches and sliders", listOf("check Remember me", "uncheck 4", "turn on Dark theme", "increase 6", "decrease 6", "set Contrast to 50 percent")),
         HelpGroup("Notifications and lists", listOf("expand 2", "collapse 2", "dismiss 3")),
         HelpGroup(
             "Scroll and swipe",

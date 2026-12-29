@@ -221,6 +221,36 @@ class DeviceCommandsTest {
         assertEquals(audio.getStreamMinVolume(music), audio.getStreamVolume(music))
     }
 
+    /** From Home, through Quick Settings' slider, which closes again. It puts the brightness and its mode back. */
+    @Test
+    fun theBrightnessMovesFromAnywhereAndStaysReadable() = runBlocking<Unit> {
+        fun setting(name: String) = screen.shell("settings get system $name").trim()
+        fun level() = setting("screen_brightness").toInt()
+        val mode = setting("screen_brightness_mode")
+        val before = setting("screen_brightness")
+        try {
+            screen.shell("settings put system screen_brightness_mode 0")
+            screen.shell("settings put system screen_brightness 60")
+
+            assertEquals(Outcome.DONE, CommandTests.say("brightness max", timeoutMillis = 30_000).outcome)
+            assertEquals(255, level())
+            assertEquals(Outcome.DONE, CommandTests.say("dim the screen", timeoutMillis = 30_000).outcome)
+            val dimmed = level()
+            assertTrue("The brightness is $dimmed", dimmed in 60..150)
+            assertEquals(Outcome.DONE, CommandTests.say("brightness up", timeoutMillis = 30_000).outcome)
+            assertTrue(level() > dimmed)
+            assertEquals(Outcome.DONE, CommandTests.say("set the brightness to 50 percent", timeoutMillis = 30_000).outcome)
+            assertTrue("50 percent gave ${level()}", level() in 19..26)
+            assertEquals(Outcome.DONE, CommandTests.say("brightness min", timeoutMillis = 30_000).outcome)
+            awaitBar(PhoneCommandTexts.LOWEST_BRIGHTNESS)
+            assertTrue("The lowest gave ${level()}", level() in 10..15)
+            awaitGone { it.packageName == PhoneTests.SYSTEM_UI && it.slider }
+        } finally {
+            screen.shell("settings put system screen_brightness $before")
+            screen.shell("settings put system screen_brightness_mode $mode")
+        }
+    }
+
     @Test
     fun muteAndUnmuteTheMusicButNeverTheAlarm() {
         screen.shell("cmd media_session volume --stream 3 --set ${audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2}")

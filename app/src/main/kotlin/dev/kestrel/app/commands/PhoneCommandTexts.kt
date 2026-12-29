@@ -52,6 +52,11 @@ internal object PhoneCommandTexts {
 
     const val VOLUME_NOT_CHANGED = "Android didn't change the volume."
     const val RINGER_WHILE_SILENT = "Android doesn't let me change the ringer while the phone is silent."
+    const val NO_BRIGHTNESS_SLIDER = "I can't find the brightness slider."
+    const val NO_SUCH_BRIGHTNESS = "The brightness goes from 0 to 100 percent."
+    const val SAME_BRIGHTNESS = "The brightness is already there."
+    const val LOWEST_BRIGHTNESS = "That's the lowest brightness that stays readable."
+    const val BRIGHTNESS_NOT_KEPT = "Android didn't keep the brightness."
     const val MUTE_ALARM = "Android doesn't let me mute the alarm volume."
     const val MUTE_CALL = "Android doesn't let me mute the call volume."
     const val ALREADY_MUTED = "It's already muted."

@@ -3,10 +3,10 @@ package dev.kestrel.app.commands
 import android.media.AudioManager
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Direction
+import dev.kestrel.commands.LevelTarget
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.RadioKind
 import dev.kestrel.commands.StreamKind
-import dev.kestrel.commands.VolumeTarget
 import dev.kestrel.screen.act.ActionMethod
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.model.ElementAction
@@ -216,7 +216,7 @@ class PhoneDevicesTest {
     @Test
     fun aChangeMovesByAShareOfTheSliderAtLeastOneLevelAndStaysOnIt() {
         val alarm = 1..7
-        fun after(before: Int, up: Boolean, percent: Int, range: IntRange) = DeviceCommands.changedIndex(before, VolumeTarget.Change(up, percent), range)
+        fun after(before: Int, up: Boolean, percent: Int, range: IntRange) = DeviceCommands.changedIndex(before, LevelTarget.Change(up, percent), range)
         assertEquals(10, after(8, up = true, percent = 10, range = 0..15))
         assertEquals(5, after(8, up = false, percent = 20, range = 0..15))
         assertEquals(5, after(4, up = true, percent = 2, range = alarm))

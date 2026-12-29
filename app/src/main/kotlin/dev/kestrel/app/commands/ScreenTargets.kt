@@ -16,8 +16,10 @@ import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.overlay.Badge
 import dev.kestrel.screen.overlay.Grid
+import dev.kestrel.screen.read.Labels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -166,6 +168,13 @@ internal class ScreenTargets(private val screen: () -> ScreenSession?) {
                 null -> only(preferred(candidates, kind))
                 is Target.Number -> number(view, target.number, candidates, cells)
                 is Target.Label -> label(view.snapshot, target.spoken, candidates, strictness)
+            }
+        }
+
+        /** The brightness slider of SystemUI's Quick Settings in [snapshot], by its name or by the view IDs around it, or null. */
+        fun brightnessSlider(snapshot: ScreenSnapshot): ScreenElement? = candidates(snapshot, TargetKind.SLIDER).firstOrNull { element ->
+            element.packageName == SystemUiIds.PACKAGE && generateSequence(element) { it.parent?.let(snapshot.elements::getOrNull) }.take(MAX_DEPTH).any {
+                "brightness" in it.viewId.orEmpty().lowercase() || (it == element && ownNames(it).any { name -> "brightness" in Normalizer.words(name) })
             }
         }
 
@@ -389,9 +398,10 @@ internal class ScreenTargets(private val screen: () -> ScreenSession?) {
         private fun matchNames(snapshot: ScreenSnapshot, element: ScreenElement): List<String> =
             (names(snapshot, element) + listOfNotNull(title(snapshot, element)) + if (element.slider) shortNames(element) else emptyList()).distinct()
 
-        // The first and the last words of a slider's own names: Android calls the slider "Display brightness", and One UI
-        // "Brightness seekbar", that the owner calls "brightness".
-        private fun shortNames(element: ScreenElement): List<String> = ownNames(element).flatMap { name ->
+        // The first and the last words of a slider's own names: Android calls the slider "Display brightness" that the owner
+        // calls "brightness".
+        // The name in its view ID counts beside its own too: the slider of One UI's display settings is named "134217728".
+        private fun shortNames(element: ScreenElement): List<String> = (ownNames(element) + listOfNotNull(Labels.suggestedName(element.viewId))).flatMap { name ->
             val words = Normalizer.words(name)
             (1 until words.size).flatMap { listOf(words.take(it), words.drop(it)) }.map { it.joinToString(" ") }
         }

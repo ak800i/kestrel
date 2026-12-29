@@ -71,7 +71,7 @@ sealed interface Command {
 
     data class Slider(val increase: Boolean, val target: Target?) : Command
 
-    /** "Set Brightness to 50 percent": the slider goes to [percent] of its range, as the owner said it, also above 100. */
+    /** "Set Contrast to 50 percent": the slider goes to [percent] of its range, as the owner said it, also above 100. */
     data class SetSlider(val target: Target, val percent: Int) : Command
 
     data object ShowNumbers : Command

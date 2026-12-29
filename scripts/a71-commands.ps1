@@ -24,6 +24,8 @@
 #   screen         numbers, labels, the grid, taps, a long press, scrolling, "Which one?", a bare label and "Require
 #                  verbs" (6 minutes)
 #   swipes         the edge swipes, swiping the home screen's pages, and a slider (3 minutes)
+#   brightness     whether One UI saves the brightness that Kestrel sets on the slider of Quick Settings and of the display
+#                  settings, with automatic brightness off and on; it runs only when -Step names it (4 minutes)
 #   notifications  "show notifications", "expand", "collapse" and "dismiss" on Kestrel's notification "Kestrel check"
 #                  (2 minutes)
 #   global         back, home, Quick Settings, recent apps, the previous app, "lock screen" and the unlock with the test
@@ -223,7 +225,7 @@ function Format-AirTotals([string]$Voice, $Totals) {
 
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
-$stepNames = @('install', 'owner', 'screen', 'swipes', 'notifications', 'global', 'profiles', 'radios', 'sound', 'text', 'calls',
+$stepNames = @('install', 'owner', 'screen', 'swipes', 'brightness', 'notifications', 'global', 'profiles', 'radios', 'sound', 'text', 'calls',
     'timing', 'air', 'corpus')
 $Step = Get-SessionSteps -Step $Step -Names $stepNames
 # Before any command reaches a device: a dry run answers for the owner, so it must never reach a phone.
@@ -1164,6 +1166,53 @@ function Invoke-SwipeStep {
     Invoke-Home
 }
 
+# Whether Android saved the brightness that a command set: the setting differs from $Before, and the screen has no temporary
+# brightness, which One UI never saves. $Close closes the panel or the page first.
+function Test-BrightnessSaved([string]$Before, [scriptblock]$Close) {
+    & $Close
+    Start-Sleep -Seconds 1
+    $now = Read-DeviceValue 'settings get system screen_brightness'
+    $temporary = Get-TemporaryBrightness @(Invoke-Checked 'dumpsys display')
+    $adjustment = Read-DeviceValue 'settings get system screen_auto_brightness_adj'
+    New-Verdict ($now -ne $Before -and $null -eq $temporary) "setting $Before to $now, temporary $(if ($null -eq $temporary) { 'none' } else { $temporary }), automatic adjustment $adjustment"
+}
+
+function Invoke-BrightnessStep {
+    Start-Kestrel
+    $saved = [ordered]@{}
+    foreach ($key in 'screen_brightness', 'screen_brightness_mode', 'screen_auto_brightness_adj') { $saved[$key] = Read-DeviceValue "settings get system $key" }
+    $light = Register-Restore 'the brightness' 'Set the brightness and "Adaptive brightness" back in Quick Settings.' $saved {
+        param($Data)
+        Assert-TestDevice -Serial $Serial
+        # With automatic brightness on, a write of the brightness also changes the automatic adjustment, so the brightness
+        # comes back with it off, and the adjustment last. A write of another value first ends a temporary brightness, which
+        # a write of the same value would not.
+        Invoke-Checked 'settings put system screen_brightness_mode 0' | Out-Null
+        Invoke-Checked "settings put system screen_brightness $(if ([int]$Data.screen_brightness -ge 255) { 254 } else { [int]$Data.screen_brightness + 1 })" | Out-Null
+        foreach ($key in $Data.Keys) {
+            Invoke-Checked $(if ($Data[$key] -eq 'null') { "settings delete system $key" } else { "settings put system $key $($Data[$key])" }) | Out-Null
+            Start-Sleep -Seconds 1
+        }
+        # Automatic brightness changes the brightness itself.
+        foreach ($key in $Data.Keys) { if (($key -ne 'screen_brightness' -or $Data.screen_brightness_mode -eq '0') -and (Read-DeviceValue "settings get system $key") -ne $Data[$key]) { throw "$key differs from before" } }
+    }
+    $read = { Read-DeviceValue 'settings get system screen_brightness' }
+    foreach ($automatic in 0, 1) {
+        Invoke-Checked "settings put system screen_brightness_mode $automatic" | Out-Null
+        $mode = "automatic brightness $(if ($automatic) { 'on' } else { 'off' })"
+        foreach ($percent in 30, 70, 100, 50) {
+            Test-Command brightness "set the brightness to $percent percent" '' -Name "Quick Settings, $mode, $percent percent" -Before $read -Verify {
+                Test-BrightnessSaved $args[1] {}
+            }
+        }
+        foreach ($say in 'Brightness max', 'set Brightness to 40 percent') {
+            Open-Settings 'android.settings.DISPLAY_SETTINGS'
+            Test-Command brightness $say '' -Name "the display settings, $mode, $say" -Before $read -Verify { Test-BrightnessSaved $args[1] { Invoke-Home } }
+        }
+    }
+    Complete-Restore $light
+}
+
 function Invoke-NotificationStep {
     Start-Kestrel
     # Kestrel's own notification "Kestrel check" (hook check-notice), which the restore takes away if Kestrel did not.
@@ -1808,6 +1857,7 @@ $plan = @(
     @{ Name = 'owner'; Minutes = 3; Run = 'Invoke-OwnerStep' }
     @{ Name = 'screen'; Minutes = 6; Run = 'Invoke-ScreenStep' }
     @{ Name = 'swipes'; Minutes = 3; Run = 'Invoke-SwipeStep' }
+    @{ Name = 'brightness'; Minutes = 4; Run = 'Invoke-BrightnessStep'; OnlyNamed = $true }
     @{ Name = 'notifications'; Minutes = 2; Run = 'Invoke-NotificationStep' }
     @{ Name = 'global'; Minutes = 5; Run = 'Invoke-GlobalStep' }
     @{ Name = 'profiles'; Minutes = 1; Run = 'Invoke-ProfileStep' }
@@ -1826,7 +1876,7 @@ $how = @(if ($DryRun) { 'as a dry run' }; if ($Unattended) { 'without the owner'
 Add-Result session "started on $(if ($isEmulator) { 'kestrel-api37' } else { 'the Galaxy A71' })$(if ($how) { ", $how" })"
 try {
     foreach ($entry in $plan) {
-        if ($Step -and $entry.Name -notin $Step) { continue }
+        if (($Step -and $entry.Name -notin $Step) -or (-not $Step -and $entry['OnlyNamed'])) { continue }
         # After an unlock that did not work the session tries no more unlocks, and every later step needs an unlocked phone.
         if ($script:unlockFailed) {
             Add-Result $entry.Name 'skipped: the session could not unlock the phone earlier, and this step needs an unlocked phone'

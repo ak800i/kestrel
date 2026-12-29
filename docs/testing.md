@@ -131,7 +131,7 @@ By the owner's decision of 2026-12-23, the A71 checks only behaviour that is spe
 |---|---|
 | Samsung Clock and its alarms | The tasks `alarm` and `timer`, and the multi-turn tasks `alarm-date`, `list-alarms` and `meetings-alarms` |
 | One UI's Settings and Quick Settings tiles | The tasks `dark-mode`, `screen-timeout`, `dnd`, `bluetooth-off`, `font-size` and `wifi-settings`; `scripts\a71-commands.ps1 -Step radios`, whose commands go through the tiles |
-| Samsung's sliders | `scripts\a71-commands.ps1 -Step swipes`, whose slider case sets the brightness slider in Quick Settings; `font-size`, whose slider One UI takes only at the end of a touch; `brightness` and `two-settings` are untestable on the A71 (One UI's brightness curve) |
+| Samsung's sliders | `scripts\a71-commands.ps1 -Step swipes`, whose slider case sets the brightness slider in Quick Settings; `-Step brightness`, which checks that One UI saves the brightness that Kestrel sets; `font-size`, whose slider One UI takes only at the end of a touch; `brightness` and `two-settings` are untestable on the A71 (One UI's brightness curve) |
 | Samsung Gallery | The task `photo-latest`, in Samsung Gallery's own viewer |
 | One UI's battery | The task `battery-level`, on One UI's battery page |
 | Touch mode after the PIN typed with keys | `scripts\a71-agent.ps1 -Serial R58N66RVD7Z -PhoneOnly -Sitting 2 -NewRecord -CreditCeiling 6 -Step look-closer`, after the unlock with the test PIN, which leaves the display out of touch mode (plan 9C, B20) |
