@@ -437,7 +437,7 @@ object Tools {
             ),
             listOf("summary", "evidence"),
         ),
-        tool(FAIL, "End the task because it cannot be done.", listOf("reason" to string("Why; at most $FAIL_LIMIT characters.")), listOf("reason")),
+        tool(FAIL, "End the task because it cannot be done.", listOf("reason" to string("Why; at most $FAIL_LIMIT characters. Name an access that is off in Kestrel's settings when it would have helped.")), listOf("reason")),
         // Spec 22.5.5 (plan 8E): one tool for the owner's memory, in place of remember and forget.
         tool(
             MEMORY,
