@@ -1,6 +1,7 @@
 package dev.kestrel.app.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -60,6 +61,7 @@ enum class SetupAction {
     EARBUDS_PERMISSION_ONCE,
     ALL_FILES_ACCESS,
     INSTALLER_ACCESS,
+    CUSTOMIZATIONS,
 }
 
 /**
@@ -117,7 +119,7 @@ fun SettingsApp(
     val home = { page = SettingsPage.HOME }
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         when (page) {
-            SettingsPage.HOME -> ScrollingPage { HomePage(states, status, data) { page = it } }
+            SettingsPage.HOME -> ScrollingPage { HomePage(states, status, data, onAction) { page = it } }
             SettingsPage.CHECKLIST -> ScrollingPage {
                 ChecklistPage(
                     states,
@@ -163,8 +165,15 @@ private fun ScrollingPage(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), content = content)
 }
 
+/** The home page (spec 15): the setup first, and then the pages in groups, what the owner uses most in each group first. */
 @Composable
-private fun HomePage(states: Map<SetupStep, StepState>, status: SetupStatus, data: SettingsData, onOpen: (SettingsPage) -> Unit) {
+internal fun HomePage(
+    states: Map<SetupStep, StepState>,
+    status: SetupStatus,
+    data: SettingsData,
+    onAction: (SetupAction) -> Unit,
+    onOpen: (SettingsPage) -> Unit,
+) {
     val done = states.values.count { it == StepState.DONE }
     val safety by data.safety.collectAsState(initial = null)
     val voice by data.voiceOptions.collectAsState(initial = null)
@@ -175,16 +184,25 @@ private fun HomePage(states: Map<SetupStep, StepState>, status: SetupStatus, dat
         stringResource(R.string.settings_checklist),
         pluralStringResource(R.plurals.settings_checklist_progress, states.size, done, states.size),
     ) { onOpen(SettingsPage.CHECKLIST) }
+    GroupTitle(R.string.settings_group_talking)
     PageEntry(stringResource(R.string.settings_listening), stringResource(R.string.settings_listening_summary)) {
         onOpen(SettingsPage.LISTENING)
     }
     PageEntry(stringResource(R.string.settings_voice), voiceSummary(voice)) { onOpen(SettingsPage.VOICE) }
+    PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
+        onOpen(SettingsPage.CONVERSATIONS)
+    }
     PageEntry(stringResource(R.string.settings_commands), stringResource(R.string.settings_commands_summary)) {
         onOpen(SettingsPage.COMMANDS)
     }
+    GroupTitle(R.string.settings_group_ai)
     PageEntry(stringResource(R.string.providers_title), stringResource(R.string.providers_summary)) {
         onOpen(SettingsPage.PROVIDERS)
     }
+    PageEntry(stringResource(R.string.customizations_title), stringResource(R.string.settings_customizations_summary)) {
+        onAction(SetupAction.CUSTOMIZATIONS)
+    }
+    GroupTitle(R.string.settings_group_safety)
     PageEntry(stringResource(R.string.settings_safety), safetySummary(safety)) { onOpen(SettingsPage.SAFETY) }
     PageEntry(stringResource(R.string.settings_network_access), network?.let { stringResource(networkTitle(it)) }.orEmpty()) {
         onOpen(SettingsPage.NETWORK_ACCESS)
@@ -192,16 +210,23 @@ private fun HomePage(states: Map<SetupStep, StepState>, status: SetupStatus, dat
     PageEntry(stringResource(R.string.settings_files), stringResource(if (status.allFiles) R.string.files_on else R.string.files_off)) {
         onOpen(SettingsPage.FILES)
     }
-    PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
-        onOpen(SettingsPage.CONVERSATIONS)
-    }
     PageEntry(stringResource(R.string.settings_activity_log), logsSummary) { onOpen(SettingsPage.ACTIVITY_LOG) }
     PageEntry(stringResource(R.string.settings_network_log), logsSummary) { onOpen(SettingsPage.NETWORK_LOG) }
     PageEntry(stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_summary)) { onOpen(SettingsPage.ADVANCED) }
+    GroupTitle(R.string.settings_group_about)
     PageEntry(stringResource(R.string.settings_about), stringResource(R.string.settings_about_summary, data.version)) {
         onOpen(SettingsPage.ABOUT)
     }
 }
+
+// Quieter than the entries' own titles, so that a group reads as their frame.
+@Composable
+private fun GroupTitle(@StringRes title: Int) = Text(
+    stringResource(title),
+    Modifier.padding(top = 20.dp, bottom = 4.dp).semantics { heading() },
+    color = MaterialTheme.colorScheme.primary,
+    style = MaterialTheme.typography.titleSmall,
+)
 
 @Composable
 private fun voiceSummary(options: VoiceOptionsSetting?): String {

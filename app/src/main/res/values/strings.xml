@@ -16,7 +16,12 @@
     <string name="settings_activity_log">Activity log</string>
     <string name="settings_network_log">Network log</string>
     <string name="settings_logs_summary">Encrypted, and kept for 7 days</string>
-    <string name="settings_about">About</string>
+    <string name="settings_group_talking">Talking</string>
+    <string name="settings_group_ai">AI</string>
+    <string name="settings_group_safety">Safety and privacy</string>
+    <string name="settings_group_about">About</string>
+    <string name="settings_customizations_summary">Your instructions, Kestrel\'s memory, and its skills</string>
+    <string name="settings_about">About Kestrel</string>
     <string name="settings_about_summary">Version %1$s, and the licences</string>
 
     <string name="about_version">Kestrel %1$s</string>
