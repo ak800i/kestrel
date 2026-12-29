@@ -10,6 +10,14 @@ BeforeAll {
 }
 
 Describe 'The upgrade test' {
+    It 'reads a routine confirmation below the question and answer, not the question alone' {
+        $first = '<hierarchy><node text="Save that as Upgrade views"/><node text="Your answer"/><node text="yes"/></hierarchy>'
+        $last = '<hierarchy><node text="Saved the routine &apos;Upgrade views&apos;."/></hierarchy>'
+        $saved = "Saved the routine 'Upgrade views'."
+        Test-UiTextHeld $first $saved | Should -BeFalse
+        Test-UiTextHeld @($first, $last) $saved | Should -BeTrue
+    }
+
     It 'requires the file access status itself to be off, not just the installer' {
         $page = '<hierarchy><node text="Files on this phone"/><node text="Off: Kestrel has no file tools."/><node text="Off: While this is on, Kestrel can open the installer."/></hierarchy>'
         Test-UpgradeFilesOff $page | Should -BeTrue
