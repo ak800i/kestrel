@@ -106,8 +106,11 @@ internal object TranscriptItems {
     /** Whether [key] is an open card's item's. */
     fun isCardKey(key: String): Boolean = key.startsWith("$CARD/")
 
-    /** What a task's key begins with, before its command's number. */
-    const val TASK = "worked"
+    /** What the key of a task's state begins with, before its command's number. */
+    const val TASK = "task"
+
+    /** What the key of a task's work begins with, before its command's number. */
+    const val WORK = "worked"
 
     private const val CARD = "card"
 
@@ -176,9 +179,9 @@ private class Builder(private val source: TranscriptSource) {
         class Items(val items: List<TranscriptItem>, override val command: Int, val place: Place) : Piece
     }
 
-    // Where a piece stands in its task's story: among what the owner and Kestrel said, in the work that the row of the task's
-    // state opens into, or in what came of it, below that row.
-    private enum class Place { TALK, WORK, RESULT }
+    // Where a piece stands in its task's story: among what the owner and Kestrel said, in what came of it, below the task's
+    // state, or in the work that the row below the result opens into.
+    private enum class Place { TALK, RESULT, WORK }
 
     // The events of one step: its request, its response or failure, and its calls' results in their order; [key] is its
     // own identity (`stepKey`), which its rows' keys begin with, and [anchor] the seq of its first event in the window,
@@ -215,6 +218,7 @@ private class Builder(private val source: TranscriptSource) {
         if (source.atStart) source.records.filter { it.number < (source.firstEventCommand ?: Int.MAX_VALUE) }.forEach(::record)
         group()
         for (event in source.events) event(event)
+        if (!source.atEnd) answersBehindTheWindow()
         items += folded()
         if (source.atEnd) {
             val continued = source.continuedAtWall
@@ -225,6 +229,15 @@ private class Builder(private val source: TranscriptSource) {
             items += TranscriptItem.Edge(TranscriptItems.EDGE_AFTER, source.events.lastOrNull()?.seq)
         }
         return TranscriptPage(items, reads)
+    }
+
+    // The owner who scrolls up through a long task's steps still reads its answer below its state, when the page with the
+    // answer's event has left the window.
+    private fun answersBehindTheWindow() {
+        val answered = source.events.filter { it.summary?.kestrelLine == KestrelLineKind.ANSWER }.map { it.command }.toSet()
+        for (command in pieces.map { it.command }.distinct() - answered) {
+            records[command]?.answer?.let { add(answer("answer/$command", it, command), command, Place.RESULT) }
+        }
     }
 
     private fun add(item: TranscriptItem, command: Int, place: Place = Place.TALK) = add(listOf(item), command, place)
@@ -577,23 +590,24 @@ private class Builder(private val source: TranscriptSource) {
     private val Piece.inWork: Boolean get() = at == Place.WORK
 
     // Spec 22.2.1: each task's pieces in the order of its story, whatever order their events came in, also when the last
-    // events of one task came after the next one's request. Its work shows only while its row is open.
+    // events of one task came after the next one's request.
     private fun tasks(): List<Piece> = pieces.groupBy { it.command }.flatMap { (command, own) ->
         val places = own.groupBy { it.at }
-        val row = Piece.Items(listOf(task(command)), command, Place.WORK)
-        val work = places[Place.WORK].orEmpty().takeIf { taskKey(command) in source.expanded }.orEmpty()
-        places[Place.TALK].orEmpty() + row + work + places[Place.RESULT].orEmpty()
+        val state = TranscriptItem.Task("${TranscriptItems.TASK}/$command", state(command))
+        places[Place.TALK].orEmpty() + Piece.Items(listOf(state), command, Place.RESULT) + places[Place.RESULT].orEmpty() + steps(state, command, places[Place.WORK].orEmpty())
     }
 
-    private fun task(command: Int): TranscriptItem.Task {
-        val key = taskKey(command)
-        val state = state(command)
-        val work = work(command, state)
-        val open = work != null && key in source.expanded
-        return TranscriptItem.Task(key, state, work, open, TranscriptWords.described(state, work, open))
+    // The row of what Kestrel did for [task], with [work] below it while the row is open. The steps of a task that works
+    // arrive at their end, which the list follows, so only those of one that does not have an end to close them from.
+    private fun steps(task: TranscriptItem.Task, command: Int, work: List<Piece>): List<Piece> {
+        val text = work(command, task.state) ?: return emptyList()
+        val key = "${TranscriptItems.WORK}/$command"
+        val open = key in source.expanded
+        val row = Piece.Items(listOf(TranscriptItem.Work(key, text, open, TranscriptWords.described(null, text, null, open))), command, Place.WORK)
+        if (!open) return listOf(row)
+        val end = Piece.Items(listOf(TranscriptItem.WorkEnd("$key/end", key, task.key)), command, Place.WORK)
+        return listOf(row) + work + listOfNotNull(end.takeIf { task.state != TaskState.WORKING })
     }
-
-    private fun taskKey(command: Int): String = "${TranscriptItems.TASK}/$command"
 
     private fun chunks(key: String, text: String): List<TranscriptItem> =
         Chunks.of(text).mapIndexed { index, chunk -> TranscriptItem.Chunk("$key/$index", chunk, mono = false, words = true) }

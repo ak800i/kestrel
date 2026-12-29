@@ -94,7 +94,7 @@ class LargeFontTest {
         show { ConversationScreen(ui, "", {}, null, 0, null, PickerChoices(), actions, null, {}) { _, _ -> } }
 
         assertFalse("the title is cut", cut(layout(text(R.string.conversation_title))))
-        compose.onNodeWithText(text(R.string.conversation_stop_and_new)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.conversation_new)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_more)).assertIsDisplayed()
     }
 
@@ -103,15 +103,16 @@ class LargeFontTest {
     fun aTasksStateAndItsButtonsAreWhole() {
         val actions = ConversationActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, {})
         val ui = ScreenUi(null, emptyList(), null, null, GoalControls.Held(TaskWords.paused(GoalHold.TOUCH)), true, null, ModelChoice.Auto, sends = SendMeaning.CONTINUES)
-        val task = TranscriptItem.Task("worked/1", TaskState.NOT_CHECKED, TranscriptWords.worked(124, 754_000), expanded = false, description = "")
+        val work = TranscriptItem.Work("worked/1", TranscriptWords.worked(124, 754_000), expanded = false, description = "")
+        val task = listOf(TranscriptItem.Task("task/1", TaskState.NOT_CHECKED), work)
         val nothing = TranscriptActions({}, {}, {}, {}, {}, { _, _ -> null }, {}, { 0 }, {})
         show {
             ConversationScreen(ui, "", {}, null, 0, null, PickerChoices(), actions, null, {}) { modifier, _ ->
-                TranscriptList(listOf(task), atConversationEnd = true, ZoneId.of("UTC"), nothing, {}, modifier)
+                TranscriptList(task, atConversationEnd = true, ZoneId.of("UTC"), nothing, {}, modifier)
             }
         }
 
-        for (label in listOf(TaskState.NOT_CHECKED.words, checkNotNull(task.work))) compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+        for (label in listOf(TaskState.NOT_CHECKED.words, work.text)) compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
         for (label in listOf(R.string.conversation_stop, R.string.conversation_continue, R.string.conversation_send, R.string.conversation_speak)) {
             compose.onNodeWithText(text(label)).assertIsDisplayed()
             assertFalse(text(label), cut(layout(text(label))))

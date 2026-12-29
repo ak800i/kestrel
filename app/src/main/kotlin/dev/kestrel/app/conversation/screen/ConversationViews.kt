@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -102,7 +103,7 @@ internal class ConversationActions(
 
 /**
  * The conversation screen (design 10.1 of sub-project 7; spec 22.2), drawn from [ui]: the top bar with "New conversation"
- * (or "Stop and start new") and the menu, which holds the model picker with the conversation's [total] and starts or pauses
+ * and the menu, which holds the model picker with the conversation's [total] and starts or pauses
  * listening as the Quick Settings tile does; whether Kestrel listens, with the safety mode and test mode ([talk]); the banner with
  * the setup checklist's next step ([nextStep], its title's string) while it is not done; "N changes to review" while [reviewCount] candidates wait (plan 8D); the
  * [transcript], whose last item is the open question's or hand-over's
@@ -151,12 +152,7 @@ internal fun ConversationScreen(
             // The title keeps its width, and the button's label takes a second line when the font is large.
             Text(stringResource(R.string.conversation_title), Modifier.semantics { heading() }, softWrap = false, style = MaterialTheme.typography.titleLarge)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                TextButton(onClick = actions.newConversation) {
-                    Text(
-                        stringResource(if (ui.stopAndNew) R.string.conversation_stop_and_new else R.string.conversation_new),
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                NewConversation(ui.stopAndNew, actions.newConversation)
             }
             MoreMenu(ui.model, total, choices, listens(talk), actions)
         }
@@ -208,6 +204,34 @@ internal fun ConversationScreen(
             },
         )
     }
+}
+
+/**
+ * "New conversation". While a task is open it stops the task first ([stops]), so it asks: the owner stops a task with the one
+ * Stop beside what the task does, and never by a tap up here. The question goes when the task ends by itself.
+ */
+@Composable
+private fun NewConversation(stops: Boolean, onNew: () -> Unit) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(stops) { if (!stops) asking = false }
+    TextButton(onClick = { if (stops) asking = true else onNew() }) { Text(stringResource(R.string.conversation_new), textAlign = TextAlign.Center) }
+    if (!asking || !stops) return
+    AlertDialog(
+        onDismissRequest = { asking = false },
+        text = {
+            GuardWindow()
+            Text(stringResource(R.string.conversation_new_question))
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    asking = false
+                    onNew()
+                },
+            ) { Text(stringResource(R.string.conversation_stop_and_new)) }
+        },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.conversation_keep_task)) } },
+    )
 }
 
 /**
@@ -388,13 +412,14 @@ private fun TaskBar(goal: GoalControls, actions: ConversationActions) {
 /**
  * The open question or hand-over (design 10.3), on the conversation and on the past conversations' pages. Its buttons
  * ignore taps for the card's first [CARD_ARMING_MILLIS], as the overlay's do, so that a tap aimed at the card before it
- * never answers it, and each tap names its question (Task A2); "Reply…" calls [onReply], which puts the keyboard on the
- * field (the screen's `raiseKeyboard`). A card that only the overlay answers shows its words and "Show the app", which
+ * never answers it, and each tap names its question (Task A2). With the field right below it ([fieldBelow]), the card has only
+ * the answers that are a tap, because the owner types and speaks his own there; "Edit…" and, elsewhere, "Type an answer" call
+ * [onReply], which puts the keyboard on the field (the screen's `raiseKeyboard`). A card that only the overlay answers shows its words and "Show the app", which
  * takes the screen to the back (design 12.2), and says where the answer is given ([note]).
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: ConversationActions, note: CardNote = CardNote()) {
+internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: ConversationActions, note: CardNote = CardNote(), fieldBelow: Boolean = true) {
     // Keyed by the card's question number and the screen's visit, so that a new question's card starts unarmed, and so does
     // the card that the owner finds when he comes back to the screen.
     val visit = LocalScreenVisit.current
@@ -431,7 +456,8 @@ internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: Conversation
                 }
             }
             // The answers stand out; the other ways to give one, which answer nothing yet, stand below them as plain words.
-            val (answers, ways) = card.choices.partition { it.answer != null }
+            val (answers, others) = card.choices.partition { it.answer != null }
+            val ways = if (fieldBelow) others - setOf(CardChoice.Reply, CardChoice.Speak) else others
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (choice in answers) {
                     val leads = choice.answer == ChannelAnswer.Yes
@@ -447,7 +473,7 @@ internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: Conversation
 @Composable
 private fun labelOf(card: OwnerCard, choice: CardButton): String = when (choice) {
     is CardChoice.Pick -> card.picks[choice.number - 1]
-    // On this screen the field is right below, so these two say what their tap does here.
+    // On this screen, these two say what their tap does here.
     CardChoice.Reply -> stringResource(R.string.conversation_card_type)
     CardChoice.Speak -> stringResource(R.string.conversation_card_speak)
     is CardWord -> stringResource(choice.label)

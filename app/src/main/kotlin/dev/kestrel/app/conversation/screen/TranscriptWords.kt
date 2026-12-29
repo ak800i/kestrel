@@ -151,10 +151,6 @@ internal object TranscriptWords {
     /** What Kestrel did for a paused task: "So far: I opened Viber." */
     fun soFar(report: String): String = "So far: $report"
 
-    /** A task's state for TalkBack and Voice Access: "Done and checked, 14 steps, 2 min 4 s, expand". */
-    fun described(state: TaskState, work: String?, expanded: Boolean): String =
-        listOfNotNull(state.words, work, work?.let { if (expanded) "collapse" else "expand" }).joinToString(", ")
-
     /** The first line of an open step: "Step 4 · done · 2.3 s · 0.31 credits". */
     fun about(step: Int?, status: RowStatus, millis: Long?, cost: String?): String =
         listOfNotNull(step?.let { "Step $it" }, status(status), millis?.let(::time), cost).joinToString(" · ")

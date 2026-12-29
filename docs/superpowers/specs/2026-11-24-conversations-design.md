@@ -1054,7 +1054,7 @@ No other match.
 
 ### 10.1 Screens
 
-Release 1.6.1 changed how the screen looks and groups the conversation: the design spec's sections 12.5 and 22.2.1 describe it as it is now.
+Release 1.6.1 changed how the screen looks and groups the conversation, what the question's card has on it, how "New conversation" stops a task, and how the past conversations are listed: the design spec's sections 12.5, 22.2.1 and 22.2.4 describe them as they are now.
 
 - `ConversationActivity` (new, Compose, `singleTask`) becomes the launcher activity (D20). `MainActivity` stays the settings app, leaves the launcher, and opens from the conversation screen's gear button, from "Kestrel, open settings" and from the intents that name a page, as today. While the setup checklist is not done, the conversation screen shows a banner "Finish setting up Kestrel" that opens it.
 - The conversation screen shows:

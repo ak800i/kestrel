@@ -75,7 +75,6 @@ import dev.kestrel.conversation.transcript.TranscriptEvent
 import dev.kestrel.devicetest.OwnerOnly
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.profiles.ModelRole
-import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -119,10 +118,8 @@ class TranscriptScreenTest {
         }
     }
 
-    // Spec 22.9.4: a typed goal of 6 steps whose question the owner answers inline in the transcript, through the card's
-    // own path (`CardDesk` and the text channel), and whose rows expand to what the model sent and what it got back. The
-    // owner closed the keyboard with Back after his command, so the field kept its focus, and "Reply…" puts the keyboard
-    // up again (review I1 of plan 8B). The observation that the row shows is exactly the stored one, which the model got
+    // Spec 22.9.4: a typed goal of 6 steps whose question the owner answers in the field below its card, and whose rows
+    // expand to what the model sent and what it got back. The observation that the row shows is exactly the stored one, which the model got
     // after redaction and marking (review M7).
     @Test
     fun aSixStepGoalsQuestionIsAnsweredInlineAndItsRowsExpandToWhatTheModelSentAndGotBack() {
@@ -139,12 +136,8 @@ class TranscriptScreenTest {
         // field's focus brought back with the screen: below the transcript, or as its last item where the list has room for it.
         TypedTests.bringScreen(screen, compose)
         ScreenKeyboard.close(compose, screen)
-        val reply = hasText(TypedTests.text(R.string.conversation_card_type)) and hasAnyAncestor(hasTestTag(CARD_BELOW_TAG) or hasTestTag(TRANSCRIPT_TAG))
-        compose.waitUntil(10_000) { compose.onAllNodes(reply).fetchSemanticsNodes().isNotEmpty() }
-        // A card ignores taps for its first 600 ms (design D32 item 21 of sub-project 5).
-        compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
-        compose.onNode(reply).performClick()
-        ScreenKeyboard.awaitShown(compose)
+        val question = hasText("Which time?") and hasAnyAncestor(hasTestTag(CARD_BELOW_TAG) or hasTestTag(TRANSCRIPT_TAG))
+        compose.waitUntil(10_000) { compose.onAllNodes(question).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithTag(FIELD_TAG).performTextInput("Half past seven")
         TypedTests.tapSend(compose)
 

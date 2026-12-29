@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.markdown.MarkdownView
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +61,28 @@ internal fun WorkItem(item: TranscriptItem, actions: TranscriptActions, onLink: 
         }
         is TranscriptItem.Screenshot -> ScreenshotView(item, actions.screenshot, inside)
         else -> error("Not an item of a task's work: $item")
+    }
+}
+
+/** What Kestrel did for a task, in brief and quietly below its result; a tap opens the steps right under it. */
+@Composable
+internal fun WorkRow(work: TranscriptItem.Work, onToggle: (String) -> Unit, modifier: Modifier) {
+    Row(
+        modifier.clickable(role = Role.Button) { onToggle(work.key) }.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = work.description },
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(work.text, Modifier.weight(1f, fill = false), style = ConversationLook.quiet, color = ConversationLook.muted)
+        Glyph(if (work.expanded) Glyphs.UP else Glyphs.DOWN, tint = ConversationLook.muted)
+    }
+}
+
+/** Closes a task's open steps from their end, so that the owner never scrolls back over them to do it. */
+@Composable
+internal fun WorkEndRow(modifier: Modifier, onClose: () -> Unit) = Box(modifier) {
+    TextButton(onClick = onClose) {
+        Glyph(Glyphs.UP, Modifier.padding(end = 4.dp), size = 18.sp)
+        Text(stringResource(R.string.transcript_close_work))
     }
 }
 

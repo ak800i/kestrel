@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -70,6 +71,7 @@ import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -258,7 +260,7 @@ internal fun TranscriptList(
         snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.key as String } }.distinctUntilChanged().collect { acts.shown(it) }
     }
     val edges = remember { EdgeWatch() }
-    var anchor by remember { mutableStateOf<ListAnchor?>(null) }
+    var inSight by remember { mutableStateOf<List<SeenItem>>(emptyList()) }
     LaunchedEffect(list) {
         // Everything from one layout, because the list's own first index moves before the layout that a jump leads to.
         snapshotFlow { list.layoutInfo.run { ListView(visibleItemsInfo.firstOrNull()?.index ?: 0, visibleItemsInfo.lastOrNull()?.index ?: -1, totalItemsCount) } to current }
@@ -268,8 +270,7 @@ internal fun TranscriptList(
                 if (view.count != shown.size) return@collect
                 when (edges.seen(view, edge(shown.firstOrNull(), TranscriptItems.EDGE_BEFORE), edge(shown.lastOrNull(), TranscriptItems.EDGE_AFTER), fullNow)) {
                     WindowEdge.START -> {
-                        anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { shown[it.index].keepsItsPlace }
-                            ?.let { ListAnchor(it.key as String, it.index, maxOf(0, -it.offset)) }
+                        inSight = list.layoutInfo.visibleItemsInfo.map { SeenItem(it.key as String, it.index, it.offset) }
                         acts.nearStart()
                     }
                     WindowEdge.END -> acts.nearEnd()
@@ -277,14 +278,24 @@ internal fun TranscriptList(
                 }
             }
     }
-    // A page came before the item that the owner was reading: that item stays where he saw it, so that the edge, which
-    // keeps its key at the top, does not ask for the page before at once.
+    // A page came before what the owner was reading: the first item in his sight that the page moved stays where he saw it.
+    // That is not always the list's first, because the edge, and the state and the result of a task whose steps the window
+    // cuts, keep their place above the steps that come.
     LaunchedEffect(items) {
-        val held = anchor ?: return@LaunchedEffect
-        val index = items.indexOfFirst { it.key == held.key }
-        if (index == held.index) return@LaunchedEffect
-        anchor = null
-        if (index > held.index) list.requestScrollToItem(index, held.offset)
+        if (inSight.isEmpty()) return@LaunchedEffect
+        val places = items.withIndex().associate { (index, item) -> item.key to index }
+        val moved = inSight.firstOrNull { (places[it.key] ?: it.index) != it.index } ?: return@LaunchedEffect
+        inSight = emptyList()
+        val index = places.getValue(moved.key)
+        if (index > moved.index) list.requestScrollToItem(index, -moved.offset)
+    }
+    val scope = rememberCoroutineScope()
+    val closeWork: (TranscriptItem.WorkEnd) -> Unit = { end ->
+        scope.launch {
+            val task = current.indexOfFirst { it.key == end.task }
+            if (task >= 0) list.scrollToItem(task)
+            acts.toggle(end.work)
+        }
     }
     if (items.isEmpty()) {
         Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
@@ -295,7 +306,7 @@ internal fun TranscriptList(
         val onLink: (String) -> Unit = remember { { address -> asking = address } }
         LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
             items(items.size, key = { items[it].key }, contentType = { items[it]::class }) { index ->
-                Item(items[index], index == 0, zone, actions, cardRow, onLink) { cardInView }
+                Item(items[index], index == 0, zone, actions, cardRow, onLink, closeWork) { cardInView }
             }
         }
     }
@@ -322,13 +333,9 @@ private class HeldFlag(var value: Boolean)
 @Composable
 private fun timeOf(wall: Long, zone: ZoneId): String = LocalContext.current.clockForm.time(Instant.ofEpochMilli(wall).atZone(zone))
 
-// Whether a page before the window comes before this item. The edge stays the list's first, and the row of a task's state stays
-// above the steps of it that the window holds (spec 22.2.1).
-private val TranscriptItem.keepsItsPlace: Boolean get() = this !is TranscriptItem.Edge && this !is TranscriptItem.Task
-
-// The item that the owner was reading when the list asked for the page before: its key, its index then, and how far it
-// was scrolled past the list's top.
-private class ListAnchor(val key: String, val index: Int, val offset: Int)
+// An item in the owner's sight when the list asked for the page before: its key, its index then, and how far below the
+// list's top it began.
+private class SeenItem(val key: String, val index: Int, val offset: Int)
 
 @Composable
 private fun Item(
@@ -338,6 +345,7 @@ private fun Item(
     actions: TranscriptActions,
     cardRow: @Composable (OwnerCard) -> Unit,
     onLink: (String) -> Unit,
+    closeWork: (TranscriptItem.WorkEnd) -> Unit,
     cardInView: () -> Boolean,
 ) {
     val tagged = Modifier.fillMaxWidth().testTag(itemTag(item.key))
@@ -346,7 +354,9 @@ private fun Item(
         is TranscriptItem.Continued -> Aside(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged.padding(top = 24.dp))
         is TranscriptItem.Ended -> Aside(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged.padding(top = 24.dp))
         is TranscriptItem.OwnerWords -> OwnerWords(item, zone, if (item.kind == OwnerLine.COMMAND) tagged.padding(top = if (first) 4.dp else 28.dp) else tagged.padding(vertical = 6.dp))
-        is TranscriptItem.Task -> TaskRow(item, actions.toggle, tagged)
+        is TranscriptItem.Task -> TaskRow(item.state, tagged)
+        is TranscriptItem.Work -> WorkRow(item, actions.toggle, tagged)
+        is TranscriptItem.WorkEnd -> WorkEndRow(tagged) { closeWork(item) }
         is TranscriptItem.KestrelWords -> Box(tagged.padding(vertical = 6.dp).kestrelSays()) { MarkdownView(item.words.blocks, onLink, Modifier.fillMaxWidth()) }
         is TranscriptItem.KestrelQuestion -> Column(tagged.padding(vertical = 6.dp)) {
             Text(stringResource(R.string.conversation_kestrel_asked), style = ConversationLook.small, color = ConversationLook.muted)
@@ -372,30 +382,18 @@ private fun Item(
 private fun Aside(text: String, modifier: Modifier) =
     Text(text, modifier.padding(vertical = 8.dp), style = ConversationLook.small, color = ConversationLook.muted, textAlign = TextAlign.Center)
 
-// How a task stands (spec 22.2.1), at one place for every task, with what Kestrel did for it, which a tap opens. The state is
-// said by its icon and its words, never by the colour alone.
+// How a task stands (spec 22.2.1), at one place for every task, right above its result. The state is said by its icon and its
+// words, never by the colour alone.
 @Composable
-private fun TaskRow(task: TranscriptItem.Task, onToggle: (String) -> Unit, modifier: Modifier) {
-    val color = stateColor(task.state)
-    val opens = if (task.work != null) Modifier.clickable(role = Role.Button) { onToggle(task.key) } else Modifier
-    Row(
-        modifier.then(opens).heightIn(min = 48.dp).semantics(mergeDescendants = true) {
-            contentDescription = task.description
-            heading()
-        },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (task.state == TaskState.WORKING) {
+private fun TaskRow(state: TaskState, modifier: Modifier) {
+    val color = stateColor(state)
+    Row(modifier.padding(top = 14.dp, bottom = 6.dp).semantics(mergeDescendants = true) { heading() }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (state == TaskState.WORKING) {
             CircularProgressIndicator(Modifier.padding(2.dp).size(16.dp), color, strokeWidth = 2.dp)
         } else {
-            Glyph(stateGlyph(task.state), tint = color)
+            Glyph(stateGlyph(state), tint = color)
         }
-        Text(task.state.words, Modifier.weight(1f, fill = false), color = color, style = ConversationLook.quiet, fontWeight = FontWeight.Medium)
-        task.work?.let {
-            Text(it, style = ConversationLook.quiet, color = ConversationLook.muted)
-            Glyph(if (task.expanded) Glyphs.UP else Glyphs.DOWN, tint = ConversationLook.muted)
-        }
+        Text(state.words, color = color, style = ConversationLook.quiet, fontWeight = FontWeight.Medium)
     }
 }
 

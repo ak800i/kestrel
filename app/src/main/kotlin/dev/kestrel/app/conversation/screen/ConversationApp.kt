@@ -135,7 +135,7 @@ internal fun ConversationApp(
             )
             // "Reply…" on the card asks the conversation's screen for its field and its keyboard.
             PastPages(shown, screen.pastConversations, pastPage, host, screen.zone, screen.nowWall, past) {
-                card?.let { asking -> CardRow(asking, onReply = { asking.question?.let(screen::reply) }, actions = actions, note = ConversationScreenRules.ui(state, view, asking).cardNote) }
+                card?.let { asking -> CardRow(asking, onReply = { asking.question?.let(screen::reply) }, actions = actions, note = ConversationScreenRules.ui(state, view, asking).cardNote, fieldBelow = false) }
             }
         } else {
             val ui = ConversationScreenRules.ui(state, view, card)

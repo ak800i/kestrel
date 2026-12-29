@@ -304,7 +304,6 @@ class ConversationViewsTest {
 
         compose.onNodeWithText(GoalTexts.BEHIND_COMMAND).assertIsDisplayed()
 
-        compose.onNodeWithText(text(R.string.conversation_stop_and_new)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_stop)).performClick()
         ui.value = ui(GoalControls.Held(TaskWords.paused(GoalHold.TOUCH)), stopAndNew = true)
         compose.onNodeWithText(TaskWords.paused(GoalHold.TOUCH)).assertIsDisplayed()
@@ -317,23 +316,23 @@ class ConversationViewsTest {
     }
 
     @Test
-    fun theOpenQuestionShowsItsButtonsInlineAndReplyPutsTheKeyboardOnTheField() {
-        val card = OwnerCard(4, "Send it to Mila?", listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), question = 4, kind = QuestionKind.YES_NO)
+    fun theOpenQuestionShowsItsButtonsInlineAndEditPutsTheKeyboardOnTheField() {
+        val card = OwnerCard(4, "Remember this?", listOf(CardChoice.Yes, CardChoice.No, CardChoice.Edit), question = 4, kind = QuestionKind.MEMORY)
         // A tap in the card's first 600 ms may have been aimed at the card before it (design D32 item 21 of sub-project 5),
         // so the test's clock stands still until that tap is done.
         compose.mainClock.autoAdvance = false
         show(mutableStateOf(ui(GoalControls.Working(TaskWords.GOES_ON_AFTER_ANSWER), stopAndNew = true, card = card)), inline(card))
         compose.mainClock.advanceTimeByFrame()
 
-        compose.onNodeWithText("Send it to Mila?").assertIsDisplayed()
+        compose.onNodeWithText("Remember this?").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.card_no)).performClick()
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
         compose.mainClock.autoAdvance = true
         compose.onNodeWithText(text(R.string.card_yes)).performClick()
-        compose.onNodeWithText(text(R.string.conversation_card_type)).performClick()
+        compose.onNodeWithText(text(R.string.card_edit)).performClick()
 
         compose.onNodeWithTag(FIELD_TAG).assertIsFocused()
-        assertEquals(listOf("choose 4 Yes", "choose 4 Reply"), done)
+        assertEquals(listOf("choose 4 Yes", "choose 4 Edit"), done)
     }
 
     // Review M4 of Task 8 of plan 7F: the card's buttons arm again on each visit of the screen, so that a tap that the owner

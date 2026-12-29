@@ -130,7 +130,7 @@ class QuestionFlowTest {
         val command = typedGoal(model, "Set a reminder") { screen.open("ViewsActivity", "Views fixture") }
         tapCard(TypedTests.text(R.string.card_reply))
         check(VoiceTests.waitUntil(10_000) { TypedTests.screenInFront(screen) }) { "Reply… did not open the conversation screen" }
-        compose.onNodeWithText(TypedTests.text(R.string.conversation_card_type)).assertIsDisplayed()
+        compose.onNodeWithText(TypedTests.text(R.string.conversation_sends_answer)).assertIsDisplayed()
         compose.onNodeWithTag(FIELD_TAG).assertIsFocused()
         // A screen that Android makes again, as after a rotation, keeps the field's focus and its keyboard.
         compose.activityRule.scenario.recreate()

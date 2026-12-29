@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -41,11 +42,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
+import dev.kestrel.app.clockForm
 import dev.kestrel.conversation.model.ConversationId
 import kotlinx.coroutines.delay
+import java.time.Instant
 import java.time.ZoneId
 
 /** The list's search field, by which the device tests find it. */
@@ -98,7 +102,7 @@ internal fun PastPages(
     }
     val shown = state.opened
     if (shown == null) {
-        PastListPage(past, state, actions.query, notice, openCard, onOpen = actions.open, onDelete = actions.askDelete, onBack = actions.back)
+        PastListPage(past, state, zone, nowWall, actions.query, notice, openCard, onOpen = actions.open, onDelete = actions.askDelete, onBack = actions.back)
     } else {
         PastTranscriptPage(
             page, host, zone, nowWall, notice, openCard,
@@ -136,6 +140,8 @@ private sealed interface Loaded<out T> {
 private fun PastListPage(
     past: PastConversations,
     state: PastPagesState,
+    zone: ZoneId,
+    nowWall: () -> Long,
     onQuery: (String) -> Unit,
     @StringRes notice: Int?,
     openCard: @Composable () -> Unit,
@@ -171,7 +177,10 @@ private fun PastListPage(
                     Note(if (query.isBlank()) R.string.past_empty else R.string.past_none_found)
                 } else {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
-                        items(listing.rows, key = { it.id.value }) { row -> PastRowCard(row, deletable = !reading && state.deletable(row.id), onOpen, onDelete) }
+                        for (day in PastList.days(listing.rows, zone, nowWall())) {
+                            item(key = "day ${day.rows.first().id.value}") { DayTitle(day.title) }
+                            items(day.rows, key = { it.id.value }) { row -> PastRowCard(row, zone, deletable = !reading && state.deletable(row.id), onOpen, onDelete) }
+                        }
                     }
                 }
             }
@@ -179,10 +188,15 @@ private fun PastListPage(
     }
 }
 
+@Composable
+internal fun DayTitle(title: String) = Text(
+    title, Modifier.padding(top = 20.dp, bottom = 4.dp).semantics { heading() }, style = ConversationLook.quiet, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium,
+)
+
 // A row's Delete waits while its deletion runs and while the list is read again (review B-N2 of plan 7F): a row that stays
 // on the screen during the read may be one that the owner has just deleted.
 @Composable
-internal fun PastRowCard(row: PastRow, deletable: Boolean, onOpen: (ConversationId) -> Unit, onDelete: (ConversationId) -> Unit) {
+internal fun PastRowCard(row: PastRow, zone: ZoneId, deletable: Boolean, onOpen: (ConversationId) -> Unit, onDelete: (ConversationId) -> Unit) {
     Row(
         Modifier.fillMaxWidth().testTag(pastRowTag(row.id)).clickable(role = Role.Button) { onOpen(row.id) }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -190,7 +204,7 @@ internal fun PastRowCard(row: PastRow, deletable: Boolean, onOpen: (Conversation
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.request, style = ConversationLook.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                "${row.date} · ${pluralStringResource(R.plurals.past_commands, row.commands, row.commands)}",
+                "${LocalContext.current.clockForm.time(Instant.ofEpochMilli(row.atWall).atZone(zone))} · ${pluralStringResource(R.plurals.past_commands, row.commands, row.commands)}",
                 style = ConversationLook.small,
                 color = ConversationLook.muted,
             )
