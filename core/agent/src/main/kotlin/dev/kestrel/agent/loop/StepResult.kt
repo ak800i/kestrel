@@ -200,7 +200,7 @@ data class StepResult(
      * "Result (step 3): tapped "Send" (Button) → another screen: "Ana Petrović"."; it names its step, which a checklist
      * item done by the step and `finish`'s evidence of a data step cite ([line]).
      */
-    fun resultLine(): String = line(step, "${action()} → ${outcome.words(quoting)}.")
+    fun resultLine(): String = line(step, "${action()}$ARROW${outcome.words(quoting)}.")
 
     /** "Step 3: tapped "Send" (Button) in Viber → another screen: "Ana Petrović"."; at most 160 characters. */
     fun summary(): String {
@@ -242,6 +242,26 @@ data class StepResult(
          * 22.2.1; plan 8B); any other [text] as it is.
          */
         fun words(text: String): String = LINE_START.find(text)?.let { text.substring(it.range.last + 1) } ?: text
+
+        /**
+         * What [text], a result line as the model got it, says for the owner's eyes: the line alone, without what follows
+         * it for the model, without datamarking's marks and without its step ([words]), cut at the arrow between what the
+         * step did and its outcome (`tapped "Send" (Button)` and `another screen`); a line without an arrow has no outcome.
+         */
+        fun parts(text: String): Pair<String, String?> {
+            val line = words(text.lineSequence().first()).replace(Quoting.MARK, ' ').trimEnd('.')
+            val arrow = arrow(line) ?: return line to null
+            return line.substring(0, arrow) to line.substring(arrow + ARROW.length)
+        }
+
+        // The arrow after the action, which is no arrow inside a quoted label.
+        private fun arrow(line: String): Int? {
+            var index = line.indexOf(ARROW)
+            while (index >= 0 && openQuote(line.substring(0, index))) index = line.indexOf(ARROW, index + 1)
+            return index.takeIf { it >= 0 }
+        }
+
+        private const val ARROW = " → "
 
         // The line's parts around its step's number, one source for [line] and [words].
         private const val LINE_PREFIX = "Result (step "
