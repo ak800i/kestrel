@@ -3,6 +3,7 @@ package dev.kestrel.app.listen
 import android.content.Context
 import android.os.SystemClock
 import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.commands.CommandVocabulary
 import dev.kestrel.voice.CheckedModels
 import dev.kestrel.voice.KeywordSpotter
@@ -46,6 +47,7 @@ internal class VoiceSession private constructor(
     private val microphone: Microphone,
     private val listener: SessionListener,
     private val screenWords: suspend () -> List<String>,
+    private val nameWords: Set<String>,
 ) : Session {
     /**
      * A session with engines that have all loaded, as the device tests build it: it speaks with [voice], and its boost
@@ -65,6 +67,7 @@ internal class VoiceSession private constructor(
         microphone,
         listener,
         screenWords = { emptyList() },
+        nameWords = emptySet(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -165,7 +168,8 @@ internal class VoiceSession private constructor(
     private fun forward(event: VoiceEvent) {
         when (event) {
             is VoiceEvent.Heard -> listener.send(
-                Event.Heard(event.text, event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted),
+                // What the recogniser writes for this owner's "Kestrel" goes on as the name itself (section 8.3).
+                Event.Heard(Requests.withName(event.text, nameWords), event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted),
             )
             is VoiceEvent.Spotted -> listener.send(Event.Spotted(event.keyword))
             VoiceEvent.SpeechStarted -> {
@@ -198,7 +202,7 @@ internal class VoiceSession private constructor(
          * caller is cancelled, also during a native load that cannot stop half-way, [EngineLoads.start] closes the engines
          * that had loaded and throws, so no session reaches a cancelled caller. The session keeps the words, so that a
          * change of the installed apps counts from the next time that Kestrel turns on. [screenWords] gives the labels on
-         * the screen before each utterance. The other loaders are parameters only for the tests.
+         * the screen before each utterance, and [learnedName] how the owner says the name. The other loaders are parameters only for the tests.
          */
         suspend fun open(
             context: Context,
@@ -207,9 +211,10 @@ internal class VoiceSession private constructor(
             listener: SessionListener,
             boostWords: suspend () -> List<String> = { listOf(BoostWordSource.NAME) },
             screenWords: suspend () -> List<String> = { emptyList() },
+            learnedName: LearnedName = LearnedName(),
             check: suspend () -> CheckedModels = { engines.check() },
             loadSpeechDetector: suspend (CheckedModels) -> SpeechDetector = { engines.speechDetector(it) },
-            loadKeywordSpotter: suspend (CheckedModels) -> KeywordSpotter = { engines.keywordSpotter(it) },
+            loadKeywordSpotter: suspend (CheckedModels) -> KeywordSpotter = { engines.keywordSpotter(it, learnedName.spoken) },
             loadVoice: suspend (CheckedModels, Job) -> LoadedVoice = { checked, _ ->
                 VoiceOptions().let { LoadedVoice(engines.synthesizer(it, checked), it) }
             },
@@ -224,7 +229,7 @@ internal class VoiceSession private constructor(
                 words = boostWords,
             )
             try {
-                return VoiceSession(context, loads, microphone, listener, screenWords)
+                return VoiceSession(context, loads, microphone, listener, screenWords, learnedName.words)
             } catch (e: Throwable) {
                 withContext(NonCancellable + Dispatchers.IO) { loads.close().forEach(e::addSuppressed) }
                 throw e

@@ -1,0 +1,88 @@
+package dev.kestrel.app.voice
+
+import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
+import dev.kestrel.app.MainActivity
+import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.debug.ClipMicrophone
+import dev.kestrel.app.listen.LearnedName
+import dev.kestrel.app.listen.NameLessonState
+import dev.kestrel.app.listen.NamePhase
+import dev.kestrel.app.listen.NamePrompts
+import dev.kestrel.app.orchestrator.Work
+import dev.kestrel.voice.models.Engine
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * A lesson of the page "Teach Kestrel your voice" with the real engines (design spec, section 8.3). Kestrel's own voice says
+ * "Kess till" for the name, which Kestrel's defaults never hear in the keyword spotter, through a stand-in microphone. It logs
+ * counts and times only, and puts back what the device had learned.
+ */
+class NameTeachingTest {
+    private val graph = VoiceTests.graph
+    private val teacher = graph.nameTeacher
+    private val clip = ClipMicrophone()
+    private lateinit var learned: LearnedName
+
+    @Before
+    fun setUp() {
+        VoiceTests.assumeModels(Engine.VAD, Engine.KWS, Engine.ASR, Engine.TTS)
+        VoiceTests.grantListeningPermissions()
+        learned = runBlocking { graph.settings.get(SettingKeys.LEARNED_NAME) }
+        runBlocking { graph.settings.set(SettingKeys.LEARNED_NAME, LearnedName()) }
+        VoiceTests.useMicrophone(clip)
+    }
+
+    @After
+    fun tearDown() {
+        teacher.end()
+        VoiceTests.stopListening()
+        runBlocking { graph.settings.set(SettingKeys.LEARNED_NAME, learned) }
+    }
+
+    @Test
+    fun aLessonTeachesKestrelAPronunciationThatItMissed() {
+        // Synthesised first, so that the voice's model does not load beside the lesson's.
+        val clips = NamePrompts.ALL.map { VoiceTests.speech(it.text.replace("Kestrel", MISSED)) }
+        teacher.start(teach = true)
+        await("the engines", 60_000) { it.phase == NamePhase.TEACHING }
+        for ((index, audio) in clips.withIndex()) {
+            clip.play(audio)
+            await("answer ${index + 1}", 30_000) { it.answers.size > index }
+        }
+        val said = SystemClock.elapsedRealtime()
+        val state = await("the result", 180_000) { it.phase == NamePhase.CHECKING }
+        val result = checkNotNull(state.result)
+        VoiceTests.log(
+            "name lesson: listening ${result.before.listening} to ${result.after.listening}, paused ${result.before.paused} to " +
+                "${result.after.paused} of ${result.after.tries}; learned in ${SystemClock.elapsedRealtime() - said} ms",
+        )
+
+        assertEquals(0, result.before.paused)
+        assertTrue("$result", result.after.paused >= result.after.tries - 1)
+        assertEquals(0, result.falseAlarms)
+
+        clip.play(clips.first())
+        assertEquals(true, await("the check", 30_000) { it.check != null }.check?.paused)
+        teacher.end()
+
+        // The voice session takes it: "Kess till" on its own makes Kestrel answer "Yes?" and wait for a task.
+        ActivityScenario.launch(MainActivity::class.java).use { VoiceTests.startListening(clip) }
+        clip.play(clips.first())
+        assertTrue("Kestrel did not answer the learned name", VoiceTests.waitUntil(20_000) { graph.listening.state.value.work == Work.AWAITING_TASK })
+    }
+
+    private fun await(what: String, millis: Long, condition: (NameLessonState) -> Boolean): NameLessonState {
+        assertTrue("No $what: ${teacher.lesson.value}", VoiceTests.waitUntil(millis) { condition(teacher.lesson.value) })
+        return teacher.lesson.value
+    }
+
+    private companion object {
+        const val MISSED = "Kess till"
+    }
+}

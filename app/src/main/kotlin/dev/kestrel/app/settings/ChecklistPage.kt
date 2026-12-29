@@ -28,7 +28,8 @@ import dev.kestrel.app.R
  * The setup checklist (design spec, section 15). [models] is what Kestrel knows about the model files. [samsung]: the
  * battery step also names Samsung's "Never sleeping apps". [onOpenProviders] opens the page "Providers and profiles"
  * from the provider step (design D18 of sub-project 4). [onOpenSafety] opens the Safety page, whose suggestions the step
- * of the agent-free apps reviews (design D26 of sub-project 5). The model step downloads the models with [data], and
+ * of the agent-free apps reviews (design D26 of sub-project 5), and [onOpenName] the page that teaches Kestrel the owner's
+ * voice. The model step downloads the models with [data], and
  * [onCheckModels] checks them again when a download ends (release plan). A done step is one line.
  */
 @Composable
@@ -41,6 +42,7 @@ internal fun ChecklistPage(
     onCheckModels: () -> Unit,
     onOpenProviders: () -> Unit,
     onOpenSafety: () -> Unit,
+    onOpenName: () -> Unit,
     onBack: () -> Unit,
 ) {
     PageHeader(stringResource(R.string.settings_checklist), onBack)
@@ -61,6 +63,10 @@ internal fun ChecklistPage(
             }
             if (step == SetupStep.AGENT_FREE_APPS && state in NEEDS_ACTION) {
                 Button(onClick = onOpenSafety) { Text(stringResource(R.string.setup_open_agent_free)) }
+            }
+            // Also once it is done, because a lesson in the wrong room may be worth another.
+            if (step == SetupStep.TEACH_NAME) {
+                Button(onClick = onOpenName) { Text(stringResource(R.string.setup_open_name)) }
             }
         }
     }
@@ -198,6 +204,7 @@ private fun texts(step: SetupStep, samsung: Boolean): StepTexts = when (step) {
         R.string.setup_voice_access_warning,
     )
     SetupStep.FOLDER -> StepTexts(R.string.setup_folder_title, R.string.setup_folder_detail, SetupAction.CHOOSE_FOLDER, R.string.setup_choose_folder)
+    SetupStep.TEACH_NAME -> StepTexts(R.string.settings_name, R.string.setup_name_detail)
 }
 
 @StringRes

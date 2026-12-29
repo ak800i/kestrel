@@ -93,17 +93,24 @@ import dev.kestrel.app.listen.AndroidCallMonitor
 import dev.kestrel.app.listen.AndroidCallScreen
 import dev.kestrel.app.listen.AndroidExitRecords
 import dev.kestrel.app.listen.AndroidListeningConditions
+import dev.kestrel.app.listen.BoostWordBudget
 import dev.kestrel.app.listen.BoostWordSource
 import dev.kestrel.app.listen.CallActions
 import dev.kestrel.app.listen.EngineMemory
 import dev.kestrel.app.listen.FeedbackBar
 import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.LauncherAppLabels
+import dev.kestrel.app.listen.LearnedName
 import dev.kestrel.app.listen.Listening
 import dev.kestrel.app.listen.ListeningOptions
+import dev.kestrel.app.listen.ListeningQuiet
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningSetting
 import dev.kestrel.app.listen.ModeMemory
+import dev.kestrel.app.listen.NameEngines
+import dev.kestrel.app.listen.NameKnowledge
+import dev.kestrel.app.listen.NameTeacher
+import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.OtherAudioWatch
 import dev.kestrel.app.listen.OwnedBar
 import dev.kestrel.app.listen.PhoneStateGrant
@@ -123,6 +130,7 @@ import dev.kestrel.app.listen.VoiceSession
 import dev.kestrel.app.listen.VoiceSessions
 import dev.kestrel.app.listen.loadStoredVoice
 import dev.kestrel.app.listen.measuredTooSlow
+import dev.kestrel.app.listen.name
 import dev.kestrel.app.listen.realTimeFactor
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
@@ -133,6 +141,7 @@ import dev.kestrel.app.providers.BundledCatalog
 import dev.kestrel.app.providers.ProviderAllowlist
 import dev.kestrel.app.providers.StoredCredentials
 import dev.kestrel.app.settings.AdvancedSettings
+import dev.kestrel.commands.CommandVocabulary
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.ConversationEngine
 import dev.kestrel.conversation.engine.ConversationView
@@ -199,6 +208,7 @@ import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.MicCapture
 import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.models.DownloadProgress
+import dev.kestrel.voice.models.Engine
 import dev.kestrel.voice.models.ModelFiles
 import dev.kestrel.voice.models.ModelManifest
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -220,7 +230,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -237,6 +249,9 @@ object SettingKeys {
 
     /** The owner's voice and speed (design spec, sections 8.2 and 15). */
     val VOICE = SettingKey("voice", VoiceOptionsSetting.serializer(), VoiceOptionsSetting())
+
+    /** How the owner says "Kestrel", as the page "Teach Kestrel your voice" learned it (design spec, section 8.3). */
+    val LEARNED_NAME = SettingKey("learned-name", LearnedName.serializer(), LearnedName())
 
     /** Kokoro's speed on this phone, measured at its first load for each model and install (sections 5.3 and 8.2). */
     val KOKORO_SPEED = SettingKey("kokoro-speed", KokoroSpeed.serializer(), KokoroSpeed())
@@ -1173,7 +1188,9 @@ class AppGraph(context: Context) {
                 override suspend fun open(microphone: Microphone, listener: SessionListener): Session {
                     // "Kestrel", the owner's names and the names of the apps that the launcher shows, read once in the
                     // background while the engines load (sections 8.3 and 8.5).
-                    val names = BoostWordSource(LauncherAppLabels(appContext), ownerNames, reportFailure)
+                    val names = boostWordSource()
+                    // Read at each start, so that a lesson counts from the next one.
+                    val learned = nameKnowledge.first().name
                     return VoiceSession.open(
                         appContext,
                         voice,
@@ -1184,6 +1201,7 @@ class AppGraph(context: Context) {
                         boostWords = names::words,
                         // The labels on the screen before each utterance, from the newest snapshot (section 8.3).
                         screenWords = { screenLabels.words() },
+                        learnedName = learned,
                         // The owner's voice, read at each start, so that a change counts from the next one, and his speed at
                         // each reply.
                         // The page "Voice and speech" says when Kokoro did not load or was too slow.
@@ -1247,6 +1265,33 @@ class AppGraph(context: Context) {
             // Section 22.7.4: the offers' counts in the activity log, without words.
             noteOffer = { note -> logs.post(ActivityEvent(ActivityKind.NOTE, note.text), scope) },
         ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers)
+    }
+
+    private fun boostWordSource() = BoostWordSource(LauncherAppLabels(appContext), ownerNames, reportFailure)
+
+    /** What Kestrel learned of how its owner says its name, while the speech models are those that learned it (section 8.3). */
+    internal val nameKnowledge: Flow<NameKnowledge> = settings.observe(SettingKeys.LEARNED_NAME)
+        .map { NameKnowledge.of(it, nameModels()) }
+        .flowOn(Dispatchers.IO)
+
+    // Kestrel learns with the keyword spotter's model and the recogniser's.
+    private fun nameModels(): String = models.manifest.fingerprint(setOf(Engine.KWS, Engine.ASR))
+
+    /** The lessons of the page "Teach Kestrel your voice" (sections 8.3 and 15). */
+    internal val nameTeacher: NameTeaching by lazy {
+        NameTeacher(
+            scope = scope,
+            knowledge = nameKnowledge,
+            models = { withContext(Dispatchers.IO) { nameModels() } },
+            store = { settings.set(SettingKeys.LEARNED_NAME, it) },
+            quiet = ListeningQuiet(listening),
+            open = {
+                NameEngines.open(voice) { BoostWordBudget.combine(boostWordSource().words(), emptyList(), CommandVocabulary.BOOST) }
+            },
+            microphone = { listening.microphones() },
+            releasing = { block -> engineMemory.releasing(block) },
+            report = reportFailure,
+        )
     }
 
     /**

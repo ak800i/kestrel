@@ -35,7 +35,10 @@ import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
 
 /** The pages of the settings app (design spec, section 15). Later sub-projects add their own pages. */
-enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS, FILES }
+enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS, FILES, NAME }
+
+/** The pages that show how the model files stand: the voice page offers Kokoro, and the name page its lesson, only with them. */
+private val MODEL_PAGES = setOf(SettingsPage.CHECKLIST, SettingsPage.ABOUT, SettingsPage.VOICE, SettingsPage.NAME)
 
 /**
  * A request to show [page], from an intent that opened the settings app, such as "What can I say?" (design spec, section
@@ -95,8 +98,7 @@ fun SettingsApp(
     }
     // Keyed on the licence too, so that the About page checks again when the owner comes back from a licence text.
     LaunchedEffect(page, licence, briefing) {
-        // The voice page offers Kokoro only while its files are ready.
-        if (licence == null && !briefing && (page == SettingsPage.CHECKLIST || page == SettingsPage.ABOUT || page == SettingsPage.VOICE)) {
+        if (licence == null && !briefing && (page == SettingsPage.CHECKLIST || page in MODEL_PAGES)) {
             onCheckModels()
         }
     }
@@ -115,7 +117,8 @@ fun SettingsApp(
     val folderChosen by data.folderChosen.collectAsState(initial = false)
     // Release plan: the model step waits for Kokoro's files when the owner chose Kokoro for the download.
     val downloadChoice by data.downloadChoice.collectAsState(initial = null)
-    val states = SetupChecklist.states(SetupState.stored(status, providerReady, agentFreeReviewed, downloadChoice, folderChosen))
+    val nameTaught by data.nameTaught.collectAsState(initial = false)
+    val states = SetupChecklist.states(SetupState.stored(status, providerReady, agentFreeReviewed, downloadChoice, folderChosen, nameTaught))
     val home = { page = SettingsPage.HOME }
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         when (page) {
@@ -130,6 +133,7 @@ fun SettingsApp(
                     onCheckModels,
                     { page = SettingsPage.PROVIDERS },
                     { page = SettingsPage.SAFETY },
+                    { page = SettingsPage.NAME },
                     home,
                 )
             }
@@ -139,6 +143,10 @@ fun SettingsApp(
             }
             SettingsPage.LISTENING -> ScrollingPage { ListeningPage(data, status, onAction, home) }
             SettingsPage.VOICE -> ScrollingPage { VoicePage(data, status, onAction, home) }
+            SettingsPage.NAME -> ScrollingPage {
+                val teaching = data.nameTeaching
+                if (teaching != null) NamePage(teaching, status, onAction, home) else PageHeader(stringResource(R.string.settings_name), home)
+            }
             SettingsPage.COMMANDS -> ScrollingPage { CommandsPage(data, home) }
             SettingsPage.SAFETY -> ScrollingPage { SafetyPage(data, home) }
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }
@@ -189,6 +197,7 @@ internal fun HomePage(
         onOpen(SettingsPage.LISTENING)
     }
     PageEntry(stringResource(R.string.settings_voice), voiceSummary(voice)) { onOpen(SettingsPage.VOICE) }
+    data.nameTeaching?.let { NameEntry(it) { onOpen(SettingsPage.NAME) } }
     PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
         onOpen(SettingsPage.CONVERSATIONS)
     }

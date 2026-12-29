@@ -16,6 +16,8 @@ import dev.kestrel.app.download.VoiceSuggestion
 import dev.kestrel.app.download.readHardware
 import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.ListeningOptions
+import dev.kestrel.app.listen.NameKnowledge
+import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.listen.forgetsKokoroSpeed
 import dev.kestrel.conversation.engine.AllPastDeletion
@@ -62,6 +64,12 @@ interface SettingsData {
      * refuses Kestrel the audio, for example during a call.
      */
     suspend fun tryVoice(options: VoiceOptionsSetting)
+
+    /** The lessons of the page "Teach Kestrel your voice" (sections 8.3 and 15), or null for a fake without them. */
+    val nameTeaching: NameTeaching? get() = null
+
+    /** Whether the owner taught Kestrel his voice with the present speech models, for the checklist. */
+    val nameTaught: Flow<Boolean> get() = nameTeaching?.knowledge?.map { it is NameKnowledge.Learned } ?: flowOf(false)
 
     /** Whether the owner chose Kokoro and Piper spoke instead the last time that Kestrel turned on (section 14). */
     val kokoroFailed: Flow<Boolean>
@@ -255,6 +263,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     }
 
     override val kokoroFailed: Flow<Boolean> = graph.kokoroFailed
+
+    override val nameTeaching: NameTeaching get() = graph.nameTeacher
 
     override val providerReady: Flow<Boolean> get() = graph.providers.providerReady
 

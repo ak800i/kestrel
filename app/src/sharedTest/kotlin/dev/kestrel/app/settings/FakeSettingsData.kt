@@ -6,6 +6,7 @@ import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.download.DownloadChoice
 import dev.kestrel.app.download.DownloadState
 import dev.kestrel.app.listen.ListeningOptions
+import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
@@ -29,6 +30,7 @@ internal class FakeSettingsData : SettingsData {
     override val commandOptions = MutableStateFlow(CommandOptions())
     override val version = "9.9.9 (99)"
     override var providers: ProviderData? = null
+    override var nameTeaching: NameTeaching? = null
 
     // sub-project 5B: fake safety
     override val agentFreeReviewed = MutableStateFlow(false)
