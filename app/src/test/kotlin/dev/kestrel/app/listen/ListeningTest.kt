@@ -2053,6 +2053,189 @@ class ListeningTest {
         assertEquals(Mode.OFF, memory.stored)
     }
 
+    // The lesson of "Teach Kestrel your voice" (section 8.3) uses the microphone and the engines while Kestrel lends them.
+
+    /** A borrower that uses the microphone until [done], and needs [cleanup] to give it back. */
+    private inner class Borrower {
+        val done = CompletableDeferred<Unit>()
+        var cleanup: CompletableDeferred<Unit>? = null
+        var result: Boolean? = null
+
+        fun TestScope.borrow(listening: Listening): Job = backgroundScope.launch {
+            result = listening.lend {
+                log += "borrowed"
+                try {
+                    done.await()
+                } finally {
+                    withContext(NonCancellable) { cleanup?.await() }
+                    log += "returned"
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aLessonTakesOnlyTheSessionAndKestrelListensAgainAfterIt() = runTest {
+        for (mode in listOf(Mode.LISTENING, Mode.PAUSED)) {
+            val listening = listeningWithSession()
+            if (mode == Mode.PAUSED) listening.send(Event.Pause)
+            runCurrent()
+            log.clear()
+            val borrower = Borrower()
+            with(borrower) { borrow(listening) }
+            runCurrent()
+
+            assertEquals(listOf("microphone off", "close", "closed", "borrowed"), log)
+            assertEquals("His mode stays, and so does its service", mode, listening.state.value.mode)
+            assertEquals("A process that ends now finds his mode", mode, memory.stored)
+            assertFalse(listening.state.value.microphone)
+            log.clear()
+            borrower.done.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("returned", "open"), log.take(2))
+            assertEquals(1, log.count { it == "microphone on" })
+            assertEquals(mode, listening.state.value.mode)
+            assertEquals(true, borrower.result)
+            listening.send(Event.TurnOff)
+            runCurrent()
+            log.clear()
+        }
+    }
+
+    @Test
+    fun kestrelListensAgainAfterALessonThatWasLeftOrFailed() = runTest {
+        val listening = listeningWithSession()
+        log.clear()
+        val borrower = Borrower()
+        val left = with(borrower) { borrow(listening) }
+        runCurrent()
+        left.cancel()
+        runCurrent()
+        assertEquals(listOf("returned", "open"), log.filter { it == "returned" || it == "open" })
+        assertEquals(Mode.LISTENING, listening.state.value.mode)
+        log.clear()
+
+        val failure = backgroundScope.async { runCatching { listening.lend { throw IOException("No microphone") } }.exceptionOrNull() }
+        runCurrent()
+
+        assertTrue(failure.await() is IOException)
+        assertEquals(1, log.count { it == "open" })
+        assertEquals(1, log.count { it == "microphone on" })
+        assertEquals(Mode.LISTENING, listening.state.value.mode)
+    }
+
+    @Test
+    fun aLessonThatStartsWhileTheEnginesLoadStillKeepsHisModeForTheNextProcess() = runTest {
+        sessions.engines = CompletableDeferred()
+        val listening = listeningWithSession()
+        assertEquals("Only loaded engines count for a start", Mode.OFF, memory.stored)
+        with(Borrower()) { borrow(listening) }
+        runCurrent()
+
+        assertEquals(Mode.LISTENING, memory.stored)
+    }
+
+    // The tile, the shortcut and the notification's Resume, in either mode, and the assistant button.
+    @Test
+    fun startingKestrelEndsTheLessonAndWaitsForItsCleanup() = runTest {
+        val starts = listOf<(Listening) -> Unit>(
+            { it.send(Event.Toggle) }, { it.send(Event.Resume) }, { it.send(Event.Start()) }, { it.assist() },
+        )
+        for ((index, start) in starts.withIndex()) {
+            val listening = listeningWithSession()
+            log.clear()
+            val borrower = Borrower().apply { cleanup = CompletableDeferred() }
+            with(borrower) { borrow(listening) }
+            runCurrent()
+            assertEquals("The tile offers to listen", Mode.PAUSED, listening.state.value.shownMode)
+            start(listening)
+            runCurrent()
+
+            assertFalse("Start $index opened a second session beside the lesson", "open" in log)
+            borrower.cleanup!!.complete(Unit)
+            runCurrent()
+
+            assertEquals("Start $index", listOf("returned", "open"), log.filter { it == "returned" || it == "open" })
+            assertEquals("Start $index", Mode.LISTENING, listening.state.value.mode)
+            assertEquals("Start $index", 1, log.count { it == "microphone on" })
+            assertEquals(true, borrower.result)
+            listening.send(Event.TurnOff)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun aLessonWhileKestrelIsOffEndsWhenHeStartsItAndLeavesItOffOtherwise() = runTest {
+        val listening = listening()
+        val first = Borrower()
+        with(first) { borrow(listening) }
+        runCurrent()
+        first.done.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("borrowed", "returned"), log)
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        log.clear()
+
+        val second = Borrower().apply { cleanup = CompletableDeferred() }
+        with(second) { borrow(listening) }
+        runCurrent()
+        listening.send(Event.Toggle)
+        runCurrent()
+        listening.onForeground(service)
+        runCurrent()
+        assertFalse("A session opened beside the lesson", "open" in log)
+        second.cleanup!!.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("returned", "open"), log.filter { it == "returned" || it == "open" })
+        assertEquals(1, log.count { it == "microphone on" })
+    }
+
+    @Test
+    fun turningKestrelOffEndsTheLessonAndStaysOff() = runTest {
+        val listening = listeningWithSession()
+        log.clear()
+        with(Borrower()) { borrow(listening) }
+        runCurrent()
+        listening.send(Event.TurnOff)
+        runCurrent()
+
+        assertEquals(listOf("returned", "stop"), log.filter { it in setOf("returned", "stop", "open") })
+        assertEquals(Mode.OFF, memory.stored)
+    }
+
+    @Test
+    fun aPauseDuringTheLessonIsTheModeAfterItAndInTheNextProcess() = runTest {
+        val listening = listeningWithSession()
+        val borrower = Borrower()
+        with(borrower) { borrow(listening) }
+        runCurrent()
+        listening.send(Event.Pause)
+        runCurrent()
+
+        assertEquals(Mode.PAUSED, memory.stored)
+        assertFalse("A pause starts nothing", "returned" in log)
+        borrower.done.complete(Unit)
+        runCurrent()
+        assertEquals(Mode.PAUSED, listening.state.value.mode)
+    }
+
+    @Test
+    fun nothingIsLentDuringACallOrATask() = runTest {
+        val listening = listeningWithSession()
+        listening.send(Event.CallState(CallState.RINGING))
+        runCurrent()
+        log.clear()
+        val borrower = Borrower()
+        with(borrower) { borrow(listening) }
+        runCurrent()
+
+        assertEquals(false, borrower.result)
+        assertFalse("borrowed" in log || "close" in log)
+        assertEquals(Mode.RINGING, listening.state.value.mode)
+    }
+
     @Test
     fun theAccessibilityServiceBringsListeningBack() = runTest {
         memory.stored = Mode.LISTENING

@@ -33,8 +33,8 @@ data class NameResult(
  * 1. Spellings for the keyword spotter: what its own model writes for each try, when it sounds like the name. A spelling
  *    stays only when it makes the spotter hear a try that it missed, and none of his sentences without the name.
  * 2. The most careful tuning: Kestrel's own, unless a more eager one hears more tries and still none of those sentences.
- * 3. The words that the recogniser writes for the name, unless one is an ordinary word or makes one of those sentences start
- *    with the name.
+ * 3. The words that the recogniser writes for the name in at least [ENOUGH] tries, unless one is an ordinary word or makes one
+ *    of those sentences start with the name. They count only together with the spotter's hit (`Requests.withName`).
  */
 internal class NameLearner(private val ear: NameEar) {
     /**
@@ -49,8 +49,9 @@ internal class NameLearner(private val ear: NameEar) {
         }
         val spoken = tuned(SpokenName(spellings), named, others)
         val parts = named.map { it.transcript }.filterNot { Requests.startsWithName(it, spotted = false) }.map { namePart(Requests.nameWords(it)) }
-        val words = parts.filter { NameSound.learnable(it) == Learnable.YES }.map { it.joinToString("") }.toSet()
-            .filter { word -> others.none { Requests.startsWithName(Requests.withName(it.transcript, setOf(word)), spotted = false) } }
+        val words = parts.filter { NameSound.learnable(it) == Learnable.YES }.groupingBy { it.joinToString("") }.eachCount()
+            .filterValues { it >= ENOUGH }.keys
+            .filter { word -> others.none { Requests.startsWithName(Requests.withName(it.transcript, setOf(word), spotted = true), spotted = false) } }
             .toSet()
         val taught = LearnedName(models, spoken.spellings, spoken.tuning?.boost, spoken.tuning?.threshold, words)
         val before = count(named, active)
@@ -91,7 +92,7 @@ internal class NameLearner(private val ear: NameEar) {
     /** What Kestrel makes of [tried] with [name]. */
     fun hearing(tried: NameTry, name: LearnedName): NameHearing {
         val spotted = hears(tried, name.spoken)
-        return NameHearing(spotted, Requests.startsWithName(Requests.withName(tried.transcript, name.words), spotted))
+        return NameHearing(spotted, Requests.startsWithName(Requests.withName(tried.transcript, name.words, spotted), spotted))
     }
 
     private fun hears(tried: NameTry, spoken: SpokenName): Boolean = ear.hearsName(tried.speech, spoken)
@@ -105,6 +106,9 @@ internal class NameLearner(private val ear: NameEar) {
 
         // Spellings two sounds away, such as "kissal", fired on ordinary speech in the same two hours, and nearer ones never.
         private const val SPELLING_DISTANCE = 1
+
+        // The recogniser may write anything once, so a word needs to come back before it is his.
+        const val ENOUGH = 3
 
         private const val WORD_START = '▁'
 

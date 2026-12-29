@@ -103,7 +103,6 @@ import dev.kestrel.app.listen.LauncherAppLabels
 import dev.kestrel.app.listen.LearnedName
 import dev.kestrel.app.listen.Listening
 import dev.kestrel.app.listen.ListeningOptions
-import dev.kestrel.app.listen.ListeningQuiet
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningSetting
 import dev.kestrel.app.listen.ModeMemory
@@ -1283,7 +1282,7 @@ class AppGraph(context: Context) {
             knowledge = nameKnowledge,
             models = { withContext(Dispatchers.IO) { nameModels() } },
             store = { settings.set(SettingKeys.LEARNED_NAME, it) },
-            quiet = ListeningQuiet(listening),
+            lend = listening::lend,
             open = {
                 NameEngines.open(voice) { BoostWordBudget.combine(boostWordSource().words(), emptyList(), CommandVocabulary.BOOST) }
             },

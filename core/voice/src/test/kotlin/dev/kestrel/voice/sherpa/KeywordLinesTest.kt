@@ -8,7 +8,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeywordLinesTest {
-    private val lines = KeywordLines.text().lines().filter { it.isNotEmpty() }
+    private val lines = lines()
+
+    /** Every line that the spotter gets: those of its stream, and those of its file. */
+    private fun lines(tuning: KeywordTuning = KeywordTuning(), name: SpokenName = SpokenName()): List<String> =
+        KeywordLines.name(tuning, name).split('/') + KeywordLines.others(tuning).lines().filter { it.isNotEmpty() }
 
     @Test
     fun everyLineNamesAKeywordAndEveryKeywordHasALine() {
@@ -19,7 +23,7 @@ class KeywordLinesTest {
 
     @Test
     fun theTuningGoesOnEveryLine() {
-        val tuned = KeywordLines.text(KeywordTuning(boost = 3.5f, threshold = 0.05f)).lines().filter { it.isNotEmpty() }
+        val tuned = lines(KeywordTuning(boost = 3.5f, threshold = 0.05f))
 
         assertEquals(lines.size, tuned.size)
         assertTrue(tuned.all { " :3.5 #0.05 @" in it })
@@ -30,14 +34,14 @@ class KeywordLinesTest {
     @Test
     fun theOwnersSpellingsAddToKestrelsOwnAndOnlyTheNameTakesHisTuning() {
         val his = SpokenName(listOf("▁K IS S TE LL"), KeywordTuning(boost = 3f, threshold = 0.07f))
-        val taught = KeywordLines.text(name = his).lines().filter { it.isNotEmpty() }
+        val taught = lines(name = his)
         val (name, others) = taught.partition { it.endsWith("@kestrel") }
 
         assertEquals(lines.size + 1, taught.size)
         assertTrue("▁K IS S TE LL :3.0 #0.07 @kestrel" in name)
         assertTrue(name.all { " :3.0 #0.07 @" in it })
         assertEquals(lines.filterNot { it.endsWith("@kestrel") }, others)
-        assertEquals(KeywordLines.text(), KeywordLines.text(name = SpokenName(listOf("▁K EST RE L"))))
+        assertEquals(lines, lines(name = SpokenName(listOf("▁K EST RE L"))))
     }
 
     // One unknown piece ends the process while the spotter loads.

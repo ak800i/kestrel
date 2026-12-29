@@ -21,19 +21,16 @@ internal object KeywordLines {
     private const val STOP = "▁ST O P"
     private const val CANCEL = "▁CAN CE L"
 
-    /**
-     * The text of the spotter's keywords file, with [tuning]'s boost and threshold on every line; [name] adds the owner's
-     * spellings of the name and may tune the name's lines.
-     */
-    fun text(tuning: KeywordTuning = KeywordTuning(), name: SpokenName = SpokenName()): String =
-        name(tuning, name) + others(tuning)
-
-    /** The lines of the keywords other than the name. */
+    /** The text of the spotter's keywords file: the lines of the keywords other than the name, with [tuning]. */
     fun others(tuning: KeywordTuning = KeywordTuning()): String = "$STOP ${suffix(tuning)} @stop\n$CANCEL ${suffix(tuning)} @cancel\n"
 
-    /** The lines of the name alone, with [spoken]'s tuning or else [tuning]. */
-    fun name(tuning: KeywordTuning, spoken: SpokenName): String =
-        (KESTREL + spoken.spellings).distinct().joinToString("") { "$it ${suffix(spoken.tuning ?: tuning)} @kestrel\n" }
+    /**
+     * The lines of the name as a stream of the spotter takes them, separated by "/": Kestrel's spellings and the owner's of
+     * [spoken], with its tuning or else [tuning]. They go to sherpa-onnx in memory and never into a file, because the owner's
+     * are stored encrypted (section 13.4); sherpa-onnx searches them together with the file's.
+     */
+    fun name(tuning: KeywordTuning = KeywordTuning(), spoken: SpokenName = SpokenName()): String =
+        (KESTREL + spoken.spellings).distinct().joinToString("/") { "$it ${suffix(spoken.tuning ?: tuning)} @kestrel" }
 
     /** [name] without the spellings that have a word piece outside [pieces], the model's, which would end the process. */
     fun spellable(name: SpokenName, pieces: Set<String>): SpokenName =

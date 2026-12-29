@@ -26,7 +26,7 @@ object NameSound {
     private val ORDINARY: Set<String> = """
         coastal gastric astral nostril nostrils mistrial costal mistral austral
         ancestral ashtray astray astro bestial boastful cassette casserole castaway caste caster castes casting castle castles castor casual causal
-        caustic chaste chestnut coaster coasters contrast costa costly costume countries custard custer custodial custody custom customer cystic
+        caustic chaste chestnut coaster coasters contrast controls costa costly costume countries custard custer custodial custody custom customer cystic
         destroy destroyed destroyer destroys distal distill distress equestrian fastball fistful gastronomy gesture gestured gestures ghastly
         ghosted ghostly gospel gusto gusty hostel lustful lustre lustrous maestro menstrual minstrel mistress orchestral ostrich pastel pastoral
         pastries pastry pistol postal postural question questions restful restrain restroom rostrum scoundrel stroll vestal wistful crystal

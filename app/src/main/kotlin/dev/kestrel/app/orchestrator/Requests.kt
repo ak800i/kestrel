@@ -241,11 +241,13 @@ object Requests {
      * [transcript] with "Kestrel" in place of the words that the recogniser writes when this owner says it ([learned], as
      * [nameWords] gives them), so that everything after this reads one name (section 8.3). It does so only where the name can
      * stand: at the start, after one short word such as "hey" or "stop", and right after one of Kestrel's own phrases that
-     * the name may follow, as in "Wake up, Kestrel". Anywhere else a learned word stays what the owner said.
+     * the name may follow, as in "Wake up, Kestrel". Anywhere else a learned word stays what the owner said, and so it does
+     * without the keyword spotter's hit ([spotted]): the recogniser may write such a word for ordinary speech, as "guest room",
+     * and must not start a task by that alone.
      */
-    fun withName(transcript: String, learned: Set<String>): String {
+    fun withName(transcript: String, learned: Set<String>, spotted: Boolean): String {
         val words = words(transcript)
-        if (learned.isEmpty() || words.isEmpty()) return transcript
+        if (!spotted || learned.isEmpty() || words.isEmpty()) return transcript
         fun lengthAt(start: Int): Int = (1..2).firstOrNull { start + it <= words.size && joined(words.subList(start, start + it)) in learned } ?: 0
         val start = (0..1).firstOrNull { (it == 0 || words[0].text in BEFORE_NAME) && lengthAt(it) > 0 }
             ?: (words.size - 1 downTo maxOf(1, words.size - 2)).firstOrNull { it + lengthAt(it) == words.size && takesName(words.take(it)) }

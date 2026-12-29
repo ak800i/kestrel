@@ -2,6 +2,7 @@ package dev.kestrel.app.voice
 
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.MainActivity
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.debug.ClipMicrophone
@@ -9,6 +10,9 @@ import dev.kestrel.app.listen.LearnedName
 import dev.kestrel.app.listen.NameLessonState
 import dev.kestrel.app.listen.NamePhase
 import dev.kestrel.app.listen.NamePrompts
+import dev.kestrel.app.listen.SessionPhase
+import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.Work
 import dev.kestrel.voice.models.Engine
 import kotlinx.coroutines.runBlocking
@@ -17,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 
 /**
  * A lesson of the page "Teach Kestrel your voice" with the real engines (design spec, section 8.3). Kestrel's own voice says
@@ -75,6 +80,39 @@ class NameTeachingTest {
         ActivityScenario.launch(MainActivity::class.java).use { VoiceTests.startListening(clip) }
         clip.play(clips.first())
         assertTrue("Kestrel did not answer the learned name", VoiceTests.waitUntil(20_000) { graph.listening.state.value.work == Work.AWAITING_TASK })
+        // The spotter has loaded with the learned spellings, which stand in no file of Kestrel's but the encrypted database.
+        val spellings = runBlocking { graph.settings.get(SettingKeys.LEARNED_NAME) }.spellings
+        assertTrue(spellings.isNotEmpty())
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val holding = listOf(context.noBackupFilesDir, context.filesDir, context.cacheDir).flatMap { it.walk().filter(File::isFile) }
+            .filter { file -> file.length() < SMALL && file.readText().let { text -> spellings.any { it in text } } }
+        assertEquals("Files that hold the learned spellings", emptyList<String>(), holding.map { it.name })
+    }
+
+    // Section 8.3: the lesson borrows the microphone and the engines, and Kestrel's own session waits for its cleanup.
+    @Test
+    fun aLessonBorrowsTheMicrophoneOfAKestrelThatListens() {
+        val listening = graph.listening
+        ActivityScenario.launch(MainActivity::class.java).use {
+            VoiceTests.startListening(clip)
+            teacher.start(teach = true)
+            await("the engines", 60_000) { it.phase == NamePhase.TEACHING }
+            assertEquals(Mode.LISTENING, listening.state.value.mode)
+            assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
+            assertTrue(clip.recording)
+            assertEquals(Mode.LISTENING, runBlocking { graph.settings.get(SettingKeys.LISTENING) }.mode)
+
+            // Leaving the page.
+            teacher.end()
+            assertTrue("Kestrel did not listen again", VoiceTests.waitUntil(60_000) { listening.sessionPhase.value == SessionPhase.READY && clip.recording })
+
+            teacher.start(teach = false)
+            await("the engines", 60_000) { it.phase == NamePhase.CHECKING }
+            listening.send(Event.Toggle)
+            assertTrue("The tile did not end the lesson", VoiceTests.waitUntil(20_000) { teacher.lesson.value.phase == NamePhase.OFF })
+            assertTrue("Kestrel did not listen again", VoiceTests.waitUntil(60_000) { listening.sessionPhase.value == SessionPhase.READY && clip.recording })
+            assertEquals(Mode.LISTENING, listening.state.value.mode)
+        }
     }
 
     private fun await(what: String, millis: Long, condition: (NameLessonState) -> Boolean): NameLessonState {
@@ -84,5 +122,8 @@ class NameTeachingTest {
 
     private companion object {
         const val MISSED = "Kess till"
+
+        // The database and the models are larger; the models hold every word piece.
+        const val SMALL = 200_000L
     }
 }

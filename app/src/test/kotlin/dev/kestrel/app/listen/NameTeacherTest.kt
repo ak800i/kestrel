@@ -8,8 +8,10 @@ import dev.kestrel.voice.listen.Microphone
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -30,24 +32,31 @@ class NameTeacherTest {
     private val log = mutableListOf<String>()
     private val turnedOn = CompletableDeferred<Unit>()
     private var busy = false
-    private var stuck = false
 
-    private val quiet = object : NameQuiet {
-        override fun busy() = busy
-
-        override suspend fun begin(): () -> Unit {
-            check(!stuck) { "The session did not close" }
-            log += "off"
-            return { log += "on" }
+    // As Listening.lend(): the owner's start cancels the borrower, whose cleanup it waits for.
+    private suspend fun lend(use: suspend () -> Unit): Boolean {
+        if (busy) return false
+        log += "off"
+        try {
+            coroutineScope {
+                val borrower = launch { use() }
+                val start = launch {
+                    turnedOn.await()
+                    borrower.cancel()
+                }
+                borrower.join()
+                start.cancel()
+            }
+        } finally {
+            log += "on"
         }
-
-        override suspend fun ended() = turnedOn.await()
+        return true
     }
 
     private fun TestScope.teacher(open: suspend () -> NameEngines = { NameEngines(detector, ear, recognizer, listOf("Kestrel")) }): NameTeacher {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         return NameTeacher(
-            backgroundScope, stored.map { NameKnowledge.of(it, MODELS) }, { MODELS }, { stored.value = it }, quiet, open, { microphone },
+            backgroundScope, stored.map { NameKnowledge.of(it, MODELS) }, { MODELS }, { stored.value = it }, ::lend, open, { microphone },
             { block -> block().also { log += "released" } }, { what, _ -> log += what }, dispatcher, dispatcher,
         )
     }
@@ -132,15 +141,15 @@ class NameTeacherTest {
 
     @Test
     fun theDefaultsComeBackAlsoDuringALesson() = runTest(UnconfinedTestDispatcher()) {
-        stored.value = LearnedName(MODELS, words = setOf("castro"))
+        stored.value = LearnedName(MODELS, listOf("▁GU ES S ▁TH ROW"), words = setOf("castro"))
         val teacher = teacher()
         teacher.start(teach = false)
-        say("Castro.")
+        say("Castro.", "▁GU ES S ▁TH ROW")
         assertEquals(true, teacher.now.check?.heard)
 
         teacher.forget()
         assertNull(teacher.now.check)
-        say("Castro.")
+        say("Castro.", "▁GU ES S ▁TH ROW")
 
         assertEquals(false, teacher.now.check?.heard)
         assertEquals(LearnedName(), stored.value)
@@ -196,17 +205,6 @@ class NameTeacherTest {
     }
 
     @Test
-    fun aVoiceSessionThatDoesNotCloseFailsTheLessonAndNotTheApp() = runTest(UnconfinedTestDispatcher()) {
-        stuck = true
-        val teacher = teacher()
-        teacher.start(teach = true)
-        assertEquals(NameFailure.FAILED, teacher.now.failure)
-
-        teacher.forget()
-        assertEquals(2, log.size)
-    }
-
-    @Test
     fun aMicrophoneThatDoesNotStartFailsTheLesson() = runTest(UnconfinedTestDispatcher()) {
         microphone.refuses = true
         val teacher = teacher()
@@ -236,6 +234,7 @@ class NameTeacherTest {
 
         assertEquals(NameLessonState(), teacher.now)
         assertFalse(microphone.recording)
+        assertEquals("on", log.last())
     }
 
     private class FakeDetector : SpeechDetector {

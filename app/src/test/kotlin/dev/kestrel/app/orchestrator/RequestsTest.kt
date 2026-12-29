@@ -45,18 +45,29 @@ class RequestsTest {
     fun theOwnersLearnedWordBecomesTheNameOnlyWhereTheNameCanStand() {
         val learned = setOf("castro", "guesstrue")
 
-        assertEquals("Kestrel, open the settings.", Requests.withName("Castro, open the settings.", learned))
-        assertEquals("Kestrel, wake up", Requests.withName("Guess true, wake up", learned))
-        assertEquals("Hey Kestrel!", Requests.withName("Hey Castro!", learned))
-        assertEquals("Stop, Kestrel.", Requests.withName("Stop, Castro.", learned))
-        assertEquals("Wake up, Kestrel.", Requests.withName("Wake up, Castro.", learned))
-        assertEquals("Turn off, please, Kestrel.", Requests.withName("Turn off, please, Guess true.", learned))
-        assertEquals("Never mind, Kestrel", Requests.withName("Never mind, Castro", learned))
-        assertEquals("Stop it, Kestrel", Requests.withName("Stop it, Castro", learned))
+        assertEquals("Kestrel, open the settings.", Requests.withName("Castro, open the settings.", learned, spotted = true))
+        assertEquals("Kestrel, wake up", Requests.withName("Guess true, wake up", learned, spotted = true))
+        assertEquals("Hey Kestrel!", Requests.withName("Hey Castro!", learned, spotted = true))
+        assertEquals("Stop, Kestrel.", Requests.withName("Stop, Castro.", learned, spotted = true))
+        assertEquals("Wake up, Kestrel.", Requests.withName("Wake up, Castro.", learned, spotted = true))
+        assertEquals("Turn off, please, Kestrel.", Requests.withName("Turn off, please, Guess true.", learned, spotted = true))
+        assertEquals("Never mind, Kestrel", Requests.withName("Never mind, Castro", learned, spotted = true))
+        assertEquals("Stop it, Kestrel", Requests.withName("Stop it, Castro", learned, spotted = true))
         for (text in listOf("Call Castro.", "Read about Castro and Cuba.", "Open the page of Castro", "I guess true love wins.", "", "...")) {
-            assertEquals(text, Requests.withName(text, learned))
+            assertEquals(text, Requests.withName(text, learned, spotted = true))
         }
-        assertEquals("Castro, open the settings.", Requests.withName("Castro, open the settings.", emptySet()))
+        assertEquals("Castro, open the settings.", Requests.withName("Castro, open the settings.", emptySet(), spotted = true))
+    }
+
+    // One misrecognition such as "guest room" must never start a task by itself: the spotter has to have heard the name too.
+    @Test
+    fun aLearnedWordCountsOnlyTogetherWithTheSpotter() {
+        val learned = setOf("guestroom", "controls", "castro")
+
+        for (text in listOf("Guest room, turn off the lights.", "Controls are on the left.", "Castro, open the settings.", "Wake up, Castro.")) {
+            assertEquals(text, Requests.withName(text, learned, spotted = false))
+        }
+        assertEquals("Kestrel, open the settings.", Requests.withName("Castro, open the settings.", learned, spotted = true))
     }
 
     @Test

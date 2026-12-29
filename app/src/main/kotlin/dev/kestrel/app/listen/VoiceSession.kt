@@ -169,7 +169,7 @@ internal class VoiceSession private constructor(
         when (event) {
             is VoiceEvent.Heard -> listener.send(
                 // What the recogniser writes for this owner's "Kestrel" goes on as the name itself (section 8.3).
-                Event.Heard(Requests.withName(event.text, nameWords), event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted),
+                Event.Heard(Requests.withName(event.text, nameWords, event.named), event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted),
             )
             is VoiceEvent.Spotted -> listener.send(Event.Spotted(event.keyword))
             VoiceEvent.SpeechStarted -> {

@@ -27,16 +27,20 @@ class NameLearnerTest {
         val named = listOf(
             tried("Kestrel.", "▁K ES T RE L", spotted = true),
             tried("Castro.", "▁GU ES S ▁TH ROW"),
-            tried("Guess true, open the settings.", "▁GU ES S ▁TH ROW ▁O PE N"),
+            tried("Castro.", "▁GU ES S ▁TH ROW"),
+            tried("Castro, open the settings.", "▁GU ES S ▁TH ROW ▁O PE N"),
+            tried("Guess true.", "▁GU ES S ▁TH ROW"),
+            tried("Guess true.", "▁GU ES S ▁TH ROW"),
         )
 
         val result = learner.learn(named, listOf(tried("Open the door.", "▁O PE N ▁THE")), LearnedName(), MODELS)
 
         assertEquals(listOf("▁GU ES S ▁TH ROW"), result.name.spellings)
-        assertEquals(setOf("castro", "guesstrue"), result.name.words)
+        // Two of his tries are no proof that the recogniser writes that for his name.
+        assertEquals(setOf("castro"), result.name.words)
         assertEquals(null, result.name.boost)
-        assertEquals(NameCounts(3, 1, 1), result.before)
-        assertEquals(NameCounts(3, 3, 3), result.after)
+        assertEquals(NameCounts(6, 1, 1), result.before)
+        assertEquals(NameCounts(6, 6, 6), result.after)
         assertEquals(MODELS, result.name.models)
     }
 
@@ -90,7 +94,7 @@ class NameLearnerTest {
 
     @Test
     fun aWordThatStartsOneOfHisOtherSentencesIsNotLearned() {
-        val result = learner.learn(listOf(tried("Castro.")), listOf(tried("Castro was in Cuba.")), LearnedName(), MODELS)
+        val result = learner.learn(List(3) { tried("Castro.") }, listOf(tried("Castro was in Cuba.")), LearnedName(), MODELS)
 
         assertEquals(emptySet<String>(), result.name.words)
         assertEquals(0, result.falseAlarms)
@@ -98,11 +102,11 @@ class NameLearnerTest {
 
     @Test
     fun anEarlierLessonStaysUnlessTheNewOneHearsMore() {
-        val earlier = LearnedName(MODELS, words = setOf("castro", "kesto"))
-        val named = listOf(tried("Castro."), tried("Kesto."))
+        val earlier = LearnedName(MODELS, listOf("▁GU ES S ▁TH ROW"))
+        fun lesson(pieces: String) = learner.learn(List(3) { tried("Castro.", pieces) }, emptyList(), earlier, MODELS).name.spellings
 
-        assertEquals(setOf("castro", "kesto"), learner.learn(named, emptyList(), earlier, MODELS).name.words)
-        assertEquals(setOf("gastro"), learner.learn(listOf(tried("Gastro.")), emptyList(), earlier, MODELS).name.words)
+        assertEquals(earlier.spellings, lesson("▁GU ES S ▁TH ROW ▁O PE N"))
+        assertEquals(listOf("▁K IS S TE LL"), lesson("▁K IS S TE LL"))
     }
 
     @Test

@@ -14,8 +14,8 @@ import com.k2fsa.sherpa.onnx.KeywordSpotter as SherpaSpotter
 
 /**
  * [NameEar] with sherpa-onnx's keyword model, loaded once as the spotter and once as a plain recogniser of its word pieces.
- * The spotter's file, [others], holds the keywords other than the name, and each trial adds the name's lines to a stream of
- * its own, which sherpa-onnx searches together with the file's, so that a trial hears what the voice session's spotter would.
+ * Each trial gives the name's lines to a stream of its own, as [SherpaKeywordSpotter] does, so that a trial hears what the
+ * voice session's spotter would.
  */
 internal class SherpaNameEar(
     encoder: File,
@@ -47,9 +47,7 @@ internal class SherpaNameEar(
 
     override fun hearsName(speech: Utterance, name: SpokenName): Boolean = synchronized(this) {
         check(!closed) { "The name's ear is closed" }
-        // "/" separates the keywords of a stream.
-        val lines = KeywordLines.name(tuning, KeywordLines.spellable(name, known)).trim().replace('\n', '/')
-        val stream = spotter.createStream(lines)
+        val stream = spotter.createStream(KeywordLines.name(tuning, KeywordLines.spellable(name, known)))
         try {
             var seen = 0
             for (frame in frames(speech)) {
