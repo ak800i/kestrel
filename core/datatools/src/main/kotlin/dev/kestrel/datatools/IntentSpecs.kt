@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.AlarmClock
 import dev.kestrel.agent.port.IntentExtra
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.datatools.files.FileOffer
 
 /**
  * Turns the agent's plain [IntentSpec] (the `open_*` tools' links and pages, and the app screens of the data tools) into
@@ -36,16 +37,17 @@ object IntentSpecs {
 
     /**
      * Each intent opens its screen in a task, and an intent that opens a screen for a new item (an event to insert, a
-     * message to compose, an item to share, an alarm or a timer to set) opens it in a fresh task each time. Android finds
-     * an app's task by its root intent compared without extras, so a second insert or compose, whose item is only in its
-     * extras or equals the first one's, would only bring back the first one's task, which by then shows something else,
-     * such as the calendar's agenda after the first event was saved. Screens that show what exists keep their task.
+     * message to compose, an item to share, an alarm or a timer to set, an APK to install) opens it in a fresh task each
+     * time. Android finds an app's task by its root intent compared without extras, so a second insert or compose, whose
+     * item is only in its extras or equals the first one's, would only bring back the first one's task, which by then
+     * shows something else, such as the calendar's agenda after the first event was saved, or "App updated" after the first
+     * installation. Screens that show what exists keep their task.
      */
     fun launchFlags(spec: IntentSpec): Int =
         if (opensNewItem(spec)) Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK else Intent.FLAG_ACTIVITY_NEW_TASK
 
     private fun opensNewItem(spec: IntentSpec): Boolean =
-        spec.action in NEW_ITEM_ACTIONS || (spec.isLink && spec.data.orEmpty().substringBefore(':').lowercase() in COMPOSE_SCHEMES)
+        spec.action in NEW_ITEM_ACTIONS || spec.type == FileOffer.APK || (spec.isLink && spec.data.orEmpty().substringBefore(':').lowercase() in COMPOSE_SCHEMES)
 
     private val NEW_ITEM_ACTIONS = setOf(
         Intent.ACTION_INSERT,
