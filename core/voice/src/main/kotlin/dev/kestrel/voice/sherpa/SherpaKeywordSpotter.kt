@@ -16,20 +16,7 @@ import com.k2fsa.sherpa.onnx.KeywordSpotter as SherpaSpotter
  * returned.
  */
 internal class SherpaKeywordSpotter(encoder: File, decoder: File, joiner: File, tokens: File, keywords: File) : KeywordSpotter {
-    private val spotter = SherpaSpotter(
-        config = KeywordSpotterConfig(
-            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-            modelConfig = OnlineModelConfig(
-                transducer = OnlineTransducerModelConfig(encoder = encoder.path, decoder = decoder.path, joiner = joiner.path),
-                tokens = tokens.path,
-                modelType = "zipformer2",
-                numThreads = 1,
-            ),
-            // With 4 active paths, the spotter missed "Kestrel" inside a sentence.
-            maxActivePaths = 8,
-            keywordsFile = keywords.path,
-        ),
-    )
+    private val spotter = SherpaSpotter(config = config(keywordModel(encoder, decoder, joiner, tokens), keywords))
     private val stream = spotter.createStream()
     private var samplesSeen = 0L
     private var closed = false
@@ -56,5 +43,22 @@ internal class SherpaKeywordSpotter(encoder: File, decoder: File, joiner: File, 
             stream.release()
             spotter.release()
         }
+    }
+
+    companion object {
+        val FEATURES = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80)
+
+        // With 4 active paths, the spotter missed "Kestrel" inside a sentence.
+        const val PATHS = 8
+
+        fun keywordModel(encoder: File, decoder: File, joiner: File, tokens: File) = OnlineModelConfig(
+            transducer = OnlineTransducerModelConfig(encoder = encoder.path, decoder = decoder.path, joiner = joiner.path),
+            tokens = tokens.path,
+            modelType = "zipformer2",
+            numThreads = 1,
+        )
+
+        fun config(model: OnlineModelConfig, keywords: File) =
+            KeywordSpotterConfig(featConfig = FEATURES, modelConfig = model, maxActivePaths = PATHS, keywordsFile = keywords.path)
     }
 }

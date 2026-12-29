@@ -15,7 +15,7 @@ internal object BoostWords {
     const val MAX_LENGTH = 40
 
     /** The word-start marker of SentencePiece, which begins a piece at the start of a word. */
-    private const val WORD_START = '▁'
+    const val WORD_START = '▁'
 
     /** Formats [phrases], keeping only those whose characters are all in [spelling] (see [characters]). */
     fun format(phrases: List<String>, spelling: Set<Char>): String = phrases.asSequence()

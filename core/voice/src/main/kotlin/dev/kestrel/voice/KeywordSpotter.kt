@@ -24,6 +24,16 @@ data class KeywordTuning(val boost: Float = 2.0f, val threshold: Float = 0.15f) 
 }
 
 /**
+ * How Kestrel's owner says its name, as the page "Teach Kestrel your voice" learned it (design spec, section 8.2):
+ * [spellings] in the keyword model's word pieces, which add to Kestrel's own, and the [tuning] of every spelling of the
+ * name, or null for the tuning of the other keywords.
+ */
+data class SpokenName(val spellings: List<String> = emptyList(), val tuning: KeywordTuning? = null) {
+    // The spellings say how the owner speaks, which must not reach a log (design spec, section 13.5).
+    override fun toString() = "SpokenName(${spellings.size} spellings, tuning=$tuning)"
+}
+
+/**
  * Listens for "Kestrel", "stop" and "cancel" in a stream of 16 kHz audio (design spec, sections 8.2–8.4). Not
  * thread-safe: feed it from one thread. Close it when it is no longer needed, and only after the last call has returned;
  * Kestrel's spotter throws [IllegalStateException] when it is called after [close].

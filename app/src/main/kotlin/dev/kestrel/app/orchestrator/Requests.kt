@@ -107,18 +107,18 @@ sealed interface Request {
 
 /**
  * Reads what a transcript asks of Kestrel (design spec, section 8.3). The recogniser may misspell the name, for example
- * as "Kestral", "Castrel" or "Kes trel", so a word, or two words together, count as the name when they have at least
- * five letters, start with "k" or "c" and are at most two letters away from "kestrel". When the keyword spotter heard
- * the name at the start of the utterance, three letters are allowed.
+ * as "Castrol", "Castrel" or "Kes trel", so a word, or two words together, count as the name when they sound like it
+ * ([NameSound]). When the keyword spotter heard the name at the start of the utterance, one sound more may differ.
  *
  * The checks run in this order:
  * 1. "Stop Kestrel", maybe followed by "please" or "now", turns Kestrel off. When the spotter heard "stop" at the start
- *    of the utterance, the first word may be one letter away from "stop", and the name three letters away (plan 4E).
+ *    of the utterance, the first word may be one letter away from "stop", and the name as far away as after the spotter's
+ *    "Kestrel" (plan 4E).
  * 2. "Stop" or "cancel" with only filler words, such as "No, stop!" or "Cancel the task", is a stop. The name may come
  *    anywhere among them, as in "Stop it, Kestrel"; then the stop is named.
- * 3. The name starts the utterance, or, when the spotter heard it, comes after one short word such as "hey", "okay" or
- *    "stop". Further names right after it are dropped. Then the rest is nothing (the name on its own), a stop,
- *    "wake up", "stop listening", "turn off" or "switch off", "open settings", "open your settings" or "settings",
+ * 3. The name starts the utterance or comes after one greeting such as "hey" or "okay", or, when the spotter heard it,
+ *    after one short word such as "well" or "stop". Further names right after it are dropped. Then the rest is nothing
+ *    (the name on its own), a stop, "wake up", "stop listening", "turn off" or "switch off", "open settings", "open your settings" or "settings",
  *    "continue", "delete history", "new conversation", "continue the conversation [about <topic>]", "remember that <key>
  *    is <value>", "forget <key>", "save that as <name>", or a task.
  *    In an answer to "Yes?", "never mind", "forget it" and "nothing" are a named stop, which ends the wait. Any request
@@ -141,8 +141,6 @@ sealed interface Request {
  */
 object Requests {
     private const val NAME = "kestrel"
-    private const val HEARD_LIMIT = 2
-    private const val SPOTTED_LIMIT = 3
     private val WORD = Regex("""[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*""")
     private val STOP_WORDS = setOf("stop", "cancel")
 
@@ -152,14 +150,18 @@ object Requests {
         "everything", "the", "task",
     )
 
-    // The words that may come before the name when the spotter heard it, as in "Hey Kestrel" or "Stop. Kestrel, ...".
-    private val BEFORE_NAME = setOf("hey", "hi", "hello", "ok", "okay", "oh", "so", "um", "uh", "well", "yo") + STOP_WORDS
+    // The words that may come before the name also when only the recogniser heard it, which writes "Hey" as "Hay" too.
+    private val GREETINGS = setOf("hey", "hay", "hi", "hello", "ok", "okay")
+
+    // The words that may come before the name when the spotter heard it, as in "Um, Kestrel" or "Stop. Kestrel, ...".
+    private val BEFORE_NAME = GREETINGS + setOf("oh", "so", "um", "uh", "well", "yo") + STOP_WORDS
 
     // Words that Kestrel's own phrases may come with, as in "Kestrel, wake up, please".
     private val POLITE = setOf("please", "now", "ok", "okay")
 
     // Kestrel's own phrases after the name, as phrase() gives them (Appendix A).
     private val TURN_OFF = setOf("turn off", "switch off")
+    private val BEFORE_TRAILING_NAME = TURN_OFF + setOf("stop listening", "wake up")
     private val OPEN_SETTINGS = setOf("open settings", "open your settings", "settings")
     private const val CONTINUE = "continue"
     private val DELETE_HISTORY = setOf("delete history", "delete the history", "delete my history", "clear history")
@@ -202,7 +204,7 @@ object Requests {
      * is [Request.WakeUp], "Stop." is a named stop, and "Open the settings." is a task. "Turn off." is a task too,
      * because a pause of more than 1.5 s still splits the answer and the owner may not have finished, while "Stop
      * Kestrel" and "Turn off, Kestrel" still turn Kestrel off. [stopSpotted]: the keyword spotter heard "stop" at its
-     * start, so that "Stop Kestrel" allows a first word one letter away from "stop" and a name three letters away.
+     * start, so that "Stop Kestrel" allows a first word one letter away from "stop" and a name as after the spotter's "Kestrel".
      * [followUp]: the transcript came in the follow-up window (design 6.6 of sub-project 7), which is read as after the
      * name, except that "turn off" alone turns Kestrel off there, as "stop", "cancel" and "stop listening" keep their
      * meaning (design 3.6 of sub-project 7).
@@ -210,31 +212,62 @@ object Requests {
     fun read(transcript: String, spotted: Boolean, afterName: Boolean = false, stopSpotted: Boolean = false, followUp: Boolean = false): Request? {
         val words = words(transcript)
         if (words.isEmpty()) return null
-        val limit = if (spotted) SPOTTED_LIMIT else HEARD_LIMIT
-        if (isStopKestrel(words, limit, stopSpotted)) return Request.TurnOff
-        readStop(words) { at, start -> nameAt(at, start, limit) }?.let { return if (afterName) Request.Stop(named = true) else it }
-        val start = nameStart(words, spotted, limit)
+        if (isStopKestrel(words, spotted, stopSpotted)) return Request.TurnOff
+        readStop(words) { at, start -> nameAt(at, start, spotted) }?.let { return if (afterName) Request.Stop(named = true) else it }
+        val start = nameStart(words, spotted)
         if (start >= 0) {
-            var rest = words.drop(start + nameAt(words, start, limit))
-            var again = nameAt(rest, 0, limit)
+            var rest = words.drop(start + nameAt(words, start, spotted))
+            var again = nameAt(rest, 0, spotted)
             while (again > 0) {
                 rest = rest.drop(again)
-                again = nameAt(rest, 0, limit)
+                again = nameAt(rest, 0, spotted)
             }
-            return named(transcript, rest, limit, afterName = afterName, turnOffAlone = true)
+            return named(transcript, rest, spotted, afterName = afterName, turnOffAlone = true)
         }
         val phrase = phrase(words)
-        val trailingName = nameBefore(words, words.size, limit)
+        val trailingName = nameBefore(words, words.size, spotted)
         val beforeName = if (trailingName > 0) phrase(words.dropLast(trailingName)) else null
         return when {
             phrase == "stop listening" || beforeName == "stop listening" -> Request.PauseListening
             beforeName == "wake up" -> Request.WakeUp
             beforeName != null && beforeName in TURN_OFF -> Request.TurnOff
             afterName && trailingName > 0 && isNeverMind(words.dropLast(trailingName)) -> Request.Stop(named = true)
-            afterName -> named(transcript, words, limit, afterName = true, turnOffAlone = followUp)
+            afterName -> named(transcript, words, spotted, afterName = true, turnOffAlone = followUp)
             else -> Request.Other(transcript.trim())
         }
     }
+
+    /**
+     * [transcript] with "Kestrel" in place of the words that the recogniser writes when this owner says it ([learned], as
+     * [nameWords] gives them), so that everything after this reads one name (section 8.3). It does so only where the name can
+     * stand: at the start, after one short word such as "hey" or "stop", and right after one of Kestrel's own phrases that
+     * the name may follow, as in "Wake up, Kestrel". Anywhere else a learned word stays what the owner said.
+     */
+    fun withName(transcript: String, learned: Set<String>): String {
+        val words = words(transcript)
+        if (learned.isEmpty() || words.isEmpty()) return transcript
+        fun lengthAt(start: Int): Int = (1..2).firstOrNull { start + it <= words.size && joined(words.subList(start, start + it)) in learned } ?: 0
+        val start = (0..1).firstOrNull { (it == 0 || words[0].text in BEFORE_NAME) && lengthAt(it) > 0 }
+            ?: (words.size - 1 downTo maxOf(1, words.size - 2)).firstOrNull { it + lengthAt(it) == words.size && takesName(words.take(it)) }
+            ?: return transcript
+        val end = words[start + lengthAt(start) - 1].range.last + 1
+        return transcript.replaceRange(words[start].range.first, end, "Kestrel")
+    }
+
+    /** Whether [transcript] starts with the name, as [read] finds it, so that the rest is for Kestrel. */
+    fun startsWithName(transcript: String, spotted: Boolean): Boolean = words(transcript).let { it.isNotEmpty() && nameStart(it, spotted) >= 0 }
+
+    /** The words of [text] as the name's rules compare them: in small letters and without punctuation or apostrophes. */
+    fun nameWords(text: String): List<String> = words(text).map { it.text }
+
+    /** Whether [word] may come before the name, as "hey" does. */
+    fun comesBeforeName(word: String): Boolean = word in BEFORE_NAME
+
+    private fun joined(words: List<Word>): String = words.joinToString("") { it.text }
+
+    // Kestrel's own phrases that the name may follow; read() and readStop() read the name after them.
+    private fun takesName(words: List<Word>): Boolean =
+        phrase(words) in BEFORE_TRAILING_NAME || isNeverMind(words) || readStop(words, ::exactNameAt) != null
 
     /**
      * Whether the owner said "stop" or "cancel" right before the name, as in "Stop. Kestrel, open Viber." or "Stop.
@@ -244,8 +277,7 @@ object Requests {
      */
     fun stopsFirst(transcript: String, spotted: Boolean): Boolean {
         val words = words(transcript)
-        val limit = if (spotted) SPOTTED_LIMIT else HEARD_LIMIT
-        return words.isNotEmpty() && nameStart(words, spotted, limit) == 1 && words[0].text in STOP_WORDS
+        return words.isNotEmpty() && nameStart(words, spotted) == 1 && words[0].text in STOP_WORDS
     }
 
     /**
@@ -287,11 +319,11 @@ object Requests {
     private fun words(transcript: String): List<Word> =
         WORD.findAll(transcript).map { Word(it.value.lowercase().replace("'", ""), it.range) }.toList()
 
-    // Where the name starts: 0, 1 after one short word when the spotter heard it, or -1 when the name does not start the
-    // utterance.
-    private fun nameStart(words: List<Word>, spotted: Boolean, limit: Int): Int = when {
-        nameAt(words, 0, limit) > 0 -> 0
-        spotted && words[0].text in BEFORE_NAME && nameAt(words, 1, limit) > 0 -> 1
+    // Where the name starts: 0, 1 after one greeting or, when the spotter heard it, one short word, or -1 when the name does
+    // not start the utterance.
+    private fun nameStart(words: List<Word>, spotted: Boolean): Int = when {
+        nameAt(words, 0, spotted) > 0 -> 0
+        words[0].text in (if (spotted) BEFORE_NAME else GREETINGS) && nameAt(words, 1, spotted) > 0 -> 1
         else -> -1
     }
 
@@ -308,13 +340,12 @@ object Requests {
         val words = WORD.findAll(transcript).map { Word(it.value.lowercase().replace("'", ""), it.range) }
             .filter { it.text !in POLITE }
             .toList()
-        val limit = if (spotted) SPOTTED_LIMIT else HEARD_LIMIT
         // As in read(): when the spotter heard the name, one short word such as "hey" may come before it.
-        val start = if (spotted && words.isNotEmpty() && words[0].text in BEFORE_NAME && nameAt(words, 1, limit) > 0) 1 else 0
-        val name = nameAt(words, start, limit)
+        val start = if (spotted && words.isNotEmpty() && words[0].text in BEFORE_NAME && nameAt(words, 1, spotted) > 0) 1 else 0
+        val name = nameAt(words, start, spotted)
         if (!ringing && name == 0) return null
         val afterName = words.drop(start + name)
-        val command = afterName.dropLast(nameBefore(afterName, afterName.size, limit))
+        val command = afterName.dropLast(nameBefore(afterName, afterName.size, spotted))
         return (if (ringing) RINGING_COMMANDS else CALL_COMMANDS)[phrase(command)]
     }
 
@@ -322,11 +353,11 @@ object Requests {
 
     // "Stop Kestrel" is checked before the name, because the spotter also fires at its start. After the spotter's "stop"
     // at the start, the first word may be one letter away from "stop", and the name as far away as after its "Kestrel".
-    private fun isStopKestrel(words: List<Word>, limit: Int, stopSpotted: Boolean): Boolean {
+    private fun isStopKestrel(words: List<Word>, spotted: Boolean, stopSpotted: Boolean): Boolean {
         if (words.size < 2) return false
         val first = words[0].text
         if (first != "stop" && !(stopSpotted && editDistance(first, "stop") <= 1)) return false
-        val end = nameAt(words, 1, if (stopSpotted) SPOTTED_LIMIT else limit)
+        val end = nameAt(words, 1, spotted || stopSpotted)
         return end > 0 && words.drop(1 + end).all { it.text == "please" || it.text == "now" }
     }
 
@@ -359,12 +390,12 @@ object Requests {
     private fun named(
         transcript: String,
         rest: List<Word>,
-        limit: Int,
+        spotted: Boolean,
         afterName: Boolean,
         turnOffAlone: Boolean,
     ): Request {
         if (rest.isEmpty()) return Request.Name
-        if (readStop(rest) { at, start -> nameAt(at, start, limit) } != null) return Request.Stop(named = true)
+        if (readStop(rest) { at, start -> nameAt(at, start, spotted) } != null) return Request.Stop(named = true)
         val said = phrase(rest)
         val fromWakeUp = wakeUpDistance(said)
         return when {
@@ -474,10 +505,10 @@ object Requests {
     }
 
     /** How many words, one or two, make the name from [start], or 0. */
-    private fun nameAt(words: List<Word>, start: Int, limit: Int): Int = when {
+    private fun nameAt(words: List<Word>, start: Int, spotted: Boolean): Int = when {
         start >= words.size -> 0
-        isName(words[start].text, limit) -> 1
-        start + 1 < words.size && isName(words[start].text + words[start + 1].text, limit) -> 2
+        NameSound.isName(words[start].text, spotted) -> 1
+        start + 1 < words.size && NameSound.isName(words[start].text + words[start + 1].text, spotted) -> 2
         else -> 0
     }
 
@@ -485,26 +516,9 @@ object Requests {
     private fun exactNameAt(words: List<Word>, start: Int): Int = if (start < words.size && words[start].text == NAME) 1 else 0
 
     /** How many words, one or two, make the name that ends just before [end], or 0. */
-    private fun nameBefore(words: List<Word>, end: Int, limit: Int): Int = when {
-        end >= 1 && isName(words[end - 1].text, limit) -> 1
-        end >= 2 && isName(words[end - 2].text + words[end - 1].text, limit) -> 2
+    private fun nameBefore(words: List<Word>, end: Int, spotted: Boolean): Int = when {
+        end >= 1 && NameSound.isName(words[end - 1].text, spotted) -> 1
+        end >= 2 && NameSound.isName(words[end - 2].text + words[end - 1].text, spotted) -> 2
         else -> 0
-    }
-
-    private fun isName(word: String, limit: Int): Boolean =
-        word.length >= 5 && word[0] in "kc" && editDistance(word, NAME) <= limit
-
-    /** The Levenshtein distance: how many letters must be added, removed or replaced to turn [a] into [b]. */
-    private fun editDistance(a: String, b: String): Int {
-        var previous = IntArray(b.length + 1) { it }
-        for (i in a.indices) {
-            val current = IntArray(b.length + 1)
-            current[0] = i + 1
-            for (j in b.indices) {
-                current[j + 1] = minOf(previous[j + 1] + 1, current[j] + 1, previous[j] + if (a[i] == b[j]) 0 else 1)
-            }
-            previous = current
-        }
-        return previous[b.length]
     }
 }

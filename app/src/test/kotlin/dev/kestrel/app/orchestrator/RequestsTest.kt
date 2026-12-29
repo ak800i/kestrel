@@ -19,21 +19,44 @@ class RequestsTest {
         assertEquals(Request.Task("call Ana."), Requests.read("Castrel, call Ana.", spotted = false))
         assertEquals(Request.Task("call Ana"), Requests.read("Kes trel, call Ana", spotted = false))
         assertEquals(Request.Task("send it"), Requests.read("Kestrel's send it", spotted = false))
-        // Without removing the apostrophe, "kestrals" is three letters away.
+        // Without removing the apostrophe, "s" would be a word of its own after the name.
         assertEquals(Request.Task("open Viber"), Requests.read("Kestral's open Viber", spotted = false))
     }
 
     @Test
     fun aNameFurtherAwayCountsOnlyWhenTheSpotterHeardIt() {
-        assertEquals(Request.Task("open the settings"), Requests.read("Castral, open the settings", spotted = true))
-        assertEquals(Request.Other("Castral, open the settings"), Requests.read("Castral, open the settings", spotted = false))
+        assertEquals(Request.Task("open the settings"), Requests.read("Castro, open the settings", spotted = true))
+        assertEquals(Request.Other("Castro, open the settings"), Requests.read("Castro, open the settings", spotted = false))
     }
 
     @Test
-    fun theNameMayComeSecondWhenTheSpotterHeardIt() {
+    fun theNameMayComeSecondAfterAGreetingOrWhenTheSpotterHeardIt() {
         assertEquals(Request.Task("open the settings."), Requests.read("Hey Kestrel, open the settings.", spotted = true))
         assertEquals(Request.Name, Requests.read("Hey Kes trel?", spotted = true))
-        assertEquals(Request.Other("Hey Kestrel, open the settings."), Requests.read("Hey Kestrel, open the settings.", spotted = false))
+        // The spotter often misses the name after another word, although the recogniser writes it as it is.
+        assertEquals(Request.Task("open the settings."), Requests.read("Hey Kestrel, open the settings.", spotted = false))
+        assertEquals(Request.Name, Requests.read("Hay Kestrel.", spotted = false))
+        assertEquals(Request.Name, Requests.read("Um, Kestrel.", spotted = true))
+        assertEquals(Request.Other("Um, Kestrel."), Requests.read("Um, Kestrel.", spotted = false))
+        assertEquals(Request.Other("Hey Castro."), Requests.read("Hey Castro.", spotted = false))
+    }
+
+    @Test
+    fun theOwnersLearnedWordBecomesTheNameOnlyWhereTheNameCanStand() {
+        val learned = setOf("castro", "guesstrue")
+
+        assertEquals("Kestrel, open the settings.", Requests.withName("Castro, open the settings.", learned))
+        assertEquals("Kestrel, wake up", Requests.withName("Guess true, wake up", learned))
+        assertEquals("Hey Kestrel!", Requests.withName("Hey Castro!", learned))
+        assertEquals("Stop, Kestrel.", Requests.withName("Stop, Castro.", learned))
+        assertEquals("Wake up, Kestrel.", Requests.withName("Wake up, Castro.", learned))
+        assertEquals("Turn off, please, Kestrel.", Requests.withName("Turn off, please, Guess true.", learned))
+        assertEquals("Never mind, Kestrel", Requests.withName("Never mind, Castro", learned))
+        assertEquals("Stop it, Kestrel", Requests.withName("Stop it, Castro", learned))
+        for (text in listOf("Call Castro.", "Read about Castro and Cuba.", "Open the page of Castro", "I guess true love wins.", "", "...")) {
+            assertEquals(text, Requests.withName(text, learned))
+        }
+        assertEquals("Castro, open the settings.", Requests.withName("Castro, open the settings.", emptySet()))
     }
 
     @Test
@@ -69,7 +92,7 @@ class RequestsTest {
         assertEquals(Request.TurnOff, Requests.read("Stop Kestrel.", spotted = true))
         assertEquals(Request.TurnOff, Requests.read("Stop Kes trel", spotted = true))
         assertEquals(Request.TurnOff, Requests.read("Stop Kes trel", spotted = false))
-        assertEquals(Request.TurnOff, Requests.read("Stop Castral", spotted = true))
+        assertEquals(Request.TurnOff, Requests.read("Stop Castro", spotted = true))
     }
 
     @Test
@@ -91,13 +114,13 @@ class RequestsTest {
 
     @Test
     fun stopKestrelAllowsOneMisheardWordWhenTheSpotterHeardStop() {
-        // "Castral" is three letters away from "kestrel", and "stops" one letter away from "stop" (plan 4E).
-        assertEquals(Request.TurnOff, Requests.read("Stop Castral.", spotted = false, stopSpotted = true))
+        // "Castro" is one sound away from "Kestrel", and "stops" one letter away from "stop" (plan 4E).
+        assertEquals(Request.TurnOff, Requests.read("Stop Castro.", spotted = false, stopSpotted = true))
         assertEquals(Request.TurnOff, Requests.read("Stops Kestrel.", spotted = false, stopSpotted = true))
-        assertEquals(Request.Other("Stop Castral."), Requests.read("Stop Castral.", spotted = false))
+        assertEquals(Request.Other("Stop Castro."), Requests.read("Stop Castro.", spotted = false))
         assertEquals(Request.Other("Stops Kestrel."), Requests.read("Stops Kestrel.", spotted = false))
         // A false "stop" of the spotter turns nothing off without a word like "stop" and the name.
-        assertEquals(Request.Other("Hey Kestrel."), Requests.read("Hey Kestrel.", spotted = false, stopSpotted = true))
+        assertEquals(Request.Other("Hey Castro."), Requests.read("Hey Castro.", spotted = false, stopSpotted = true))
         assertEquals(Request.Stop(named = false), Requests.read("Stop.", spotted = false, stopSpotted = true))
     }
 

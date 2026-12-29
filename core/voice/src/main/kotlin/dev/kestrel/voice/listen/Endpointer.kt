@@ -109,7 +109,7 @@ class Endpointer {
     }
 
     private fun startsWithName(utterance: Utterance): Boolean =
-        names.any { it >= utterance.startSample && it <= utterance.startSample + NAME_WINDOW }
+        names.any { startsWithName(it - utterance.startSample) }
 
     private fun startsWithStop(utterance: Utterance): Boolean =
         stops.any { it >= utterance.startSample && it <= utterance.startSample + STOP_WINDOW }
@@ -137,27 +137,30 @@ class Endpointer {
         )
     }
 
-    private companion object {
+    internal companion object {
+        /** Whether a hit of the name counts for an utterance whose speech started [after] samples before it. */
+        fun startsWithName(after: Long): Boolean = after in 0..NAME_WINDOW
+
         // Design spec, section 8.3.
-        val NAMED_PAUSE = samples(1.5f)
-        val LONGEST = samples(30f)
+        private val NAMED_PAUSE = samples(1.5f)
+        private val LONGEST = samples(30f)
 
         // The speech detector dates an utterance's start two windows of 512 samples and its minimum speech duration of
         // 0.25 s (0.314 s in all) before the window in which it reports speech. So speech that starts less than 1.5 s
         // after a held utterance's end shows in hearsSpeech less than 1.814 s after that end.
-        val RELEASE_AFTER = NAMED_PAUSE + samples(0.35f)
+        private val RELEASE_AFTER = NAMED_PAUSE + samples(0.35f)
 
         // The name may follow a word and a short pause ("Hey, Kestrel, ..."). "Kestrel" takes about half a second, and
         // the spotter reports it 0.3-0.55 s after the word ends, so its hit comes up to about 1.8 s after the start.
-        val NAME_WINDOW = samples(2f)
+        private val NAME_WINDOW = samples(2f)
 
         // "Stop" is the utterance's first word, and the spotter reports it 0.3-0.55 s after the word ends (plan 4E).
-        val STOP_WINDOW = samples(1.5f)
+        private val STOP_WINDOW = samples(1.5f)
 
         // An utterance arrives at most 30 s and the detector's 0.7 s of silence (plus the window that ends it) after its
         // start, so a hit more than 31 s old can no longer name one.
-        val KEEP_NAMES = samples(31f)
+        private val KEEP_NAMES = samples(31f)
 
-        fun samples(seconds: Float): Long = (seconds * SAMPLE_RATE).roundToLong()
+        private fun samples(seconds: Float): Long = (seconds * SAMPLE_RATE).roundToLong()
     }
 }
