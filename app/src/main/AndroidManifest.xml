@@ -76,8 +76,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Special accesses that only the owner gives, on Android's pages, which only the settings page "All files access"
-         opens; Kestrel never asks for them (design spec, D56 and section 13.6). The first is for the file tools, the second
-         lets install_apk open Android's installer, where the owner taps Install himself. -->
+         opens, and for the second the page About Kestrel when the owner updates Kestrel there; Kestrel never asks for them
+         (design spec, D56, D57 and section 13.6). The first is for the file tools, the second lets install_apk and
+         Kestrel's own update open Android's installer, where the owner taps Install himself. -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -412,6 +413,14 @@
                 android:name="androidx.emoji2.text.EmojiCompatInitializer"
                 tools:node="remove" />
         </provider>
+        <!-- Starts the updated Kestrel, so that it tells of itself (D57). Only Android can send this broadcast. -->
+        <receiver
+            android:name=".update.UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- sub-project 5B: components -->
         <!-- Kestrel's own permission request during a task (design D12 of sub-project 5): transparent, with no place in the
              recent apps and in a task of its own, so that its end brings back the task's app. Not noHistory, because

@@ -45,6 +45,7 @@ import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.ScreenTurn
 import dev.kestrel.conversation.local.LocalRequests
+import dev.kestrel.conversation.local.RequestUpdates
 import dev.kestrel.conversation.machine.ConversationEvent
 import dev.kestrel.conversation.machine.ConversationState
 import dev.kestrel.conversation.machine.GoalRules
@@ -155,7 +156,12 @@ class ConversationEngineTest {
     ): ConversationEngine {
         val search = HistorySearch(store, { settings.value.keptDays }, clock)
         val goals = GoalRunner(environment, screen, search, clock, { _, error -> throw error }, SkillDrafts(backgroundScope, { FakeLog() }, {}) { _, error -> throw error }, UseRecordings(Dispatchers.Unconfined))
-        val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
+        val updates = object : RequestUpdates {
+            override suspend fun check(): String = "Up to date."
+
+            override suspend fun update(agrees: suspend (String) -> Boolean): String = "Up to date."
+        }
+        val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock, updates) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },
             settings, testMode, kestrelOn, clock, report, onStep = onStep, timers = timers, mayTalk = mayTalk,

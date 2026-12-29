@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The files of the phone's shared storage that the file tools open in another app (D56); each needs a grant of its own. -->
+<!-- The files of the phone's shared storage that the file tools open in another app (D56), and the APK of Kestrel's update for
+     Android's installer (D57); each needs a grant of its own. -->
 <paths>
+    <files-path name="updates" path="updates/" />
     <external-path name="storage" path="." />
 </paths>

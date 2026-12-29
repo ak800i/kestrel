@@ -183,6 +183,7 @@ internal object ListeningTexts {
     const val BATTERY_RESTRICTED = "Android stops Kestrel's listening in the background because its battery use is " +
         "Restricted. Set it to Unrestricted."
     const val CRASHED_AFTER_RESTORE = "Kestrel stopped soon after it came back, so it stays off."
+    const val UPDATED = "Kestrel was updated, and listening did not come back by itself."
     const val NO_WORDS = "Kestrel hears sound but no words. Check the microphone."
     const val CANNOT_OPEN_SETTINGS = "Kestrel could not open its settings."
 
@@ -242,6 +243,9 @@ internal enum class StopReason(val text: String, val restart: Boolean, val start
      * the owner's stop before its voice session's engines had all loaded, so the restore leaves it off (section 8.5).
      */
     CRASHED_AFTER_RESTORE(ListeningTexts.CRASHED_AFTER_RESTORE, restart = true, starting = false),
+
+    /** An update of Kestrel ended it while it listened, and no service of Kestrel's brought listening back ([ListeningAfterUpdate]). */
+    UPDATED(ListeningTexts.UPDATED, restart = true, starting = false),
 }
 
 /**
@@ -841,7 +845,7 @@ class Listening internal constructor(
                 val restored = stored.restoredAt
                 if (restored != null && exit.timestamp - restored < CRASH_AFTER_RESTORE_MILLIS) Restore.CRASHED else Restore.START
             }
-            ExitReason.OTHER -> Restore.START
+            ExitReason.UPDATED, ExitReason.OTHER -> Restore.START
         }
     }
 

@@ -100,6 +100,7 @@ import dev.kestrel.app.listen.FeedbackBar
 import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.LauncherAppLabels
 import dev.kestrel.app.listen.Listening
+import dev.kestrel.app.listen.ListeningAfterUpdate
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningSetting
@@ -115,6 +116,7 @@ import dev.kestrel.app.listen.Session
 import dev.kestrel.app.listen.SessionListener
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SettingsOpener
+import dev.kestrel.app.listen.StopReason
 import dev.kestrel.app.listen.StoredMode
 import dev.kestrel.app.listen.Timeline
 import dev.kestrel.app.listen.UnboundServiceCheck
@@ -133,6 +135,13 @@ import dev.kestrel.app.providers.BundledCatalog
 import dev.kestrel.app.providers.ProviderAllowlist
 import dev.kestrel.app.providers.StoredCredentials
 import dev.kestrel.app.settings.AdvancedSettings
+import dev.kestrel.app.update.AndroidUpdatePhone
+import dev.kestrel.app.update.StoredUpdates
+import dev.kestrel.app.update.UpdateNotification
+import dev.kestrel.app.update.UpdateSetting
+import dev.kestrel.app.update.Updates
+import dev.kestrel.app.update.gatewayReleases
+import dev.kestrel.app.update.gatewayUpdateDownloader
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.ConversationEngine
 import dev.kestrel.conversation.engine.ConversationView
@@ -218,9 +227,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -333,6 +344,9 @@ object SettingKeys {
      * reads the retention; plan 7F's Conversations page writes them.
      */
     val CONVERSATIONS = SettingKey("conversations", ConversationSettings.serializer(), ConversationSettings())
+
+    /** Kestrel's updates (D57): the owner's switch, what GitHub named and what Kestrel said of it. */
+    internal val UPDATES = SettingKey("updates", UpdateSetting.serializer(), UpdateSetting())
 }
 
 /**
@@ -935,6 +949,7 @@ class AppGraph(context: Context) {
                 conversationSearch,
                 goalRunner::saveRoutine,
                 AndroidConversationClock,
+                updates,
                 reportFailure,
             ),
             channels = mapOf(InputChannel.VOICE to voiceChannel, InputChannel.TEXT to textChannel),
@@ -1001,7 +1016,7 @@ class AppGraph(context: Context) {
      * How Kestrel's previous process ended, read once per process for listening's restore, the conversation's restore and
      * the check of the accessibility service (section 8.5; plan 7E).
      */
-    internal val previousExit: PreviousExit by lazy { PreviousExit(AndroidExitRecords(appContext), reportFailure) }
+    internal val previousExit: PreviousExit by lazy { PreviousExit(AndroidExitRecords(appContext) { settings.get(SettingKeys.UPDATES).installing }, reportFailure) }
 
     /** At the start, tells the owner when his stop left Kestrel's accessibility service unbound (section 14.6). */
     internal val unboundServiceCheck: UnboundServiceCheck by lazy {
@@ -1010,6 +1025,28 @@ class AppGraph(context: Context) {
             notify = problems::accessibilityServiceOff,
             bootedAt = { System.currentTimeMillis() - SystemClock.elapsedRealtime() },
             main = Dispatchers.Main,
+        )
+    }
+
+    /** After an update of Kestrel, tells the owner when listening did not come back (D57). */
+    internal val listeningAfterUpdate: ListeningAfterUpdate by lazy {
+        ListeningAfterUpdate({ settings.get(SettingKeys.LISTENING).mode }, { listening.kestrelOn.value }) { problems.show(StopReason.UPDATED) }
+    }
+
+    /** Kestrel's update of itself (D57), which the page About Kestrel and the conversation's requests use. */
+    internal val updates: Updates by lazy {
+        val phone = AndroidUpdatePhone(appContext, settingsInFront = { timeline.settingsInFront }, serviceOn = { screen.value != null })
+        Updates(
+            scope = scope,
+            phone = phone,
+            store = StoredUpdates(settings),
+            releases = { etag -> gatewayReleases(network, versionName, phone.abis, System::currentTimeMillis).newest(etag) },
+            downloader = { gatewayUpdateDownloader(network, versionName) },
+            folder = File(appContext.filesDir, "updates"),
+            taskRuns = flow { emitAll(conversations.view.map { it.goal != null }) }.distinctUntilChanged(),
+            notices = UpdateNotification(appContext),
+            clock = System::currentTimeMillis,
+            report = reportFailure,
         )
     }
 

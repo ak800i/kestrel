@@ -34,16 +34,24 @@ enum class Licence(val asset: String) {
 }
 
 /**
- * The About page: versions, the status of the model files, what Kestrel tells the model (spec 22.2.1, item 2) and the
- * licences (design spec, section 15).
+ * The About page: versions, Kestrel's updates (D57), the status of the model files, what Kestrel tells the model (spec
+ * 22.2.1, item 2) and the licences (design spec, section 15).
  */
 @Composable
-internal fun AboutPage(data: SettingsData, models: ModelCheck, onBriefing: () -> Unit, onOpen: (Licence) -> Unit, onBack: () -> Unit) {
+internal fun AboutPage(
+    data: SettingsData,
+    status: SetupStatus,
+    onAction: (SetupAction) -> Unit,
+    onBriefing: () -> Unit,
+    onOpen: (Licence) -> Unit,
+    onBack: () -> Unit,
+) {
     PageHeader(stringResource(R.string.settings_about), onBack)
     Text(stringResource(R.string.about_version, data.version), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.about_android, Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
+    UpdatesPart(data, status.installerAllowed) { onAction(SetupAction.INSTALLER_ACCESS) }
     SectionTitle(stringResource(R.string.about_models))
-    when (models) {
+    when (val models = status.models) {
         ModelCheck.Checking -> Text(stringResource(R.string.about_models_checking))
         ModelCheck.Failed -> Text(stringResource(R.string.about_models_check_failed))
         is ModelCheck.Done -> for (status in models.statuses) {

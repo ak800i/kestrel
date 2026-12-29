@@ -382,6 +382,12 @@ From plan 8H on, a run in your context counts what it used in your store (design
 - **`customization-eval -Do learning-state -Session <id>`** answers an open evaluation session's learning by counts only, never yours: `verified= lines= linesUsed= linesFailed= entries= entriesUsed= entriesFailed= files= filesFailed= skills= skillsUsed= skillsFailed= outOfDate= routinesOff= offStep=<n|none> suggestions=<route>,<memory>,<skill-offer> drafts= removals=`. The units are the session's route lines, memory entries, instructions files with text of their own and skills (design spec, section 22.8.3); a unit counts as used or failed when its usage row has uses or failed runs.
 - **The device tests' UiAutomation, checked on the JVM.** `DeviceTestSourcesTest` (`:app`'s JVM tests) fails when a source of a device-test source set (`:app`'s or `:core:privacy`'s) or of `:devicetest` asks the instrumentation for its `UiAutomation` (`getUiAutomation`, or `.uiAutomation` in Kotlin) outside comments and outside `DeviceAutomation` (above).
 
+## Kestrel's update in tests
+
+A debug build never asks GitHub and never updates itself (design spec, D57), so no test device changes by itself, and the page About Kestrel says "This build is updated from the computer." The unit tests in `dev.kestrel.app.update` run the check, the download and the choices against a local stand-in for GitHub. `UpdateDeviceTest` reads real APKs through Android on a test device.
+
+A whole update needs two builds that Kestrel takes for releases. Make them in a worktree, without committing the changes: put the SHA-256 digest of this computer's debug certificate into `app\release-signer.txt`, let `UpdateHosts` and `GatewayUpdates.kt` name a server on this computer, and build the release twice with the debug key and two versions. Install the older one on the disposable AVD `kestrel-release-test`, never on kestrel-api37 or the A71.
+
 ## The file tools in tests
 
 `FileToolsDeviceTest` runs the file tools (main spec D56) on the device's own shared storage and in Android's own installer, in a folder of its own below `Download`. It needs both accesses of the page "All files access", which it does not give itself: when All-files access is taken back, Android ends Kestrel's process, and with it the test. Without them its tests are skipped. Run it only on the clean twin, kestrel-api37b, and give the accesses before it and take them back after it, also after a failure:

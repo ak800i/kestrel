@@ -17,9 +17,13 @@ android {
         // Design spec, section 17: the tag of a release is v and the version name; each release raises the code.
         versionCode = 160
         versionName = "1.6.0"
+        // The digest of the release key's certificate, by which Kestrel knows a build that a release updates (D57).
+        val releaseSigner = providers.fileContents(layout.projectDirectory.file("release-signer.txt")).asText.get().trim()
+        buildConfigField("String", "RELEASE_SIGNER", "\"$releaseSigner\"")
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     buildTypes {
         // The release leaves out the code and resources that nothing uses (docs/building.md, "Shrinking").
@@ -97,6 +101,8 @@ dependencies {
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.robolectric)
+    // The update's stand-in for GitHub (D57).
+    testImplementation(libs.okhttp.mockwebserver3)
     testImplementation(libs.androidx.test.ext.junit)
     // As for the device tests below: the Espresso that Compose's test library brings fails on Android 17.
     testImplementation(libs.androidx.test.espresso.core)
@@ -177,4 +183,6 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // EvaluationClockProtectionTest reads the registry of the test AVDs, which the debug build carries as an asset.
 tasks.withType<Test>().configureEach {
     inputs.file("../scripts/lib/test-avds.json").withPathSensitivity(PathSensitivity.NONE).withPropertyName("testAvds")
+    // ReleaseTest reads the names under which the release's workflow publishes the APKs.
+    inputs.file("../.github/workflows/release.yml").withPathSensitivity(PathSensitivity.NONE).withPropertyName("releaseWorkflow")
 }

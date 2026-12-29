@@ -82,6 +82,8 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             // Design 9.7: while a goal is open, "delete history" is ignored, as today.
             InputIntent.DeleteHistory ->
                 if (state.goal != null && state.goal.ending != GoalEnding.STOPPING) MachineStep(state) else alone(state, input) { local(it, LocalRequest.DeleteHistory, input) }
+            InputIntent.CheckForUpdates -> alone(state, input) { local(it, LocalRequest.CheckForUpdates, input) }
+            InputIntent.UpdateKestrel -> alone(state, input) { local(it, LocalRequest.UpdateKestrel, input) }
             is InputIntent.Remember -> alone(state, input) { memory(it, input, LocalRequest.Remember(intent.key, intent.value), now) }
             is InputIntent.Forget -> alone(state, input) { memory(it, input, LocalRequest.Forget(intent.key), now) }
             is InputIntent.SaveRoutine -> alone(state, input) { memory(it, input, LocalRequest.SaveRoutine(intent.name), now) }

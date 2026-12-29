@@ -151,7 +151,7 @@ fun SettingsApp(
                 null -> if (briefing) {
                     ModelBriefingPage(data, status.allFiles) { briefing = false }
                 } else {
-                    ScrollingPage { AboutPage(data, status.models, { briefing = true }, { licence = it }, home) }
+                    ScrollingPage { AboutPage(data, status, onAction, { briefing = true }, { licence = it }, home) }
                 }
                 else -> LicencePage(shown, data) { licence = null }
             }

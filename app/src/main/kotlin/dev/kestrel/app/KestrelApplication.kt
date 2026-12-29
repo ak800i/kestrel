@@ -33,6 +33,7 @@ open class KestrelApplication : Application() {
         graph.previousExit.launchEach(
             graph.scope,
             { exit -> graph.unboundServiceCheck.afterStart(exit) },
+            { exit -> graph.listeningAfterUpdate.afterStart(exit) },
             // Spec 22.5.6 (plan 8E): the old memory moves into the store before the restore, so before any input, and only
             // after the step that must precede it ([beforeConversion]); a conversion that may not run now waits for the
             // next start, and the restore still runs.
@@ -51,6 +52,11 @@ open class KestrelApplication : Application() {
         graph.scope.launch { graph.models.root.mkdirs() }
         // A share's zip that an earlier process left, when its share sheet did not return, goes after its hour (spec 22.3.8; plan 8C).
         graph.scope.launch { graph.customizationShares.sweep() }
+        // A new version tells of itself once, and Kestrel looks for the next one once a day while it runs (D57).
+        graph.scope.launch {
+            graph.updates.atStart()
+            graph.updates.keepChecking()
+        }
         // The owner's folder is scanned when Kestrel starts (spec 22.4.3; plan 8D).
         graph.folderScheduler.start()
     }

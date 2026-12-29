@@ -322,6 +322,22 @@ class RequestsTest {
         assertEquals(Request.Task("delete the history of Chrome"), Requests.read("Kestrel, delete the history of Chrome", spotted = false))
     }
 
+    // D57: only the whole request is Kestrel's own; the updates of other apps and of the phone stay tasks.
+    @Test
+    fun kestrelsOwnRequestsForItsUpdate() {
+        for (text in listOf("Kestrel, check for updates.", "Kestrel, check for an update, please")) {
+            assertEquals(text, Request.CheckForUpdates, Requests.read(text, spotted = false))
+        }
+        for (text in listOf("Kestrel, update yourself!", "Kestrel, update Kestrel")) assertEquals(text, Request.UpdateKestrel, Requests.read(text, spotted = false))
+        assertEquals(Request.CheckForUpdates, Requests.read("Check for updates.", spotted = false, afterName = true))
+        assertEquals(InputIntent.CheckForUpdates, Requests.typed("check for updates"))
+        assertEquals(InputIntent.UpdateKestrel, Requests.typed("Kestrel, update yourself"))
+        for (task in listOf("check for updates in the Play Store", "check for system updates", "update WhatsApp")) {
+            assertEquals(Request.Task(task), Requests.read("Kestrel, $task", spotted = false))
+        }
+        assertEquals(Request.Other("Check for updates"), Requests.read("Check for updates", spotted = false))
+    }
+
     @Test
     fun turnOffAloneTurnsKestrelOffInTheFollowUpWindowButNotAfterYes() {
         assertEquals(Request.TurnOff, Requests.read("Turn off.", spotted = false, afterName = true, followUp = true))

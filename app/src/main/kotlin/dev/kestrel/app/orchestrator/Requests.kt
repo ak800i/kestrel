@@ -45,6 +45,12 @@ sealed interface Request {
      */
     data object DeleteHistory : Request
 
+    /** "Kestrel, check for updates": whether GitHub has a newer Kestrel (D57). */
+    data object CheckForUpdates : Request
+
+    /** "Kestrel, update yourself": the download of the newest release, which the owner then installs (D57). */
+    data object UpdateKestrel : Request
+
     /**
      * A request about Kestrel's memory, which is read on the phone so that the owner's words go to no provider (design D2,
      * D22 and D23 of sub-project 5). Kestrel asks the owner before it changes anything.
@@ -119,8 +125,8 @@ sealed interface Request {
  * 3. The name starts the utterance, or, when the spotter heard it, comes after one short word such as "hey", "okay" or
  *    "stop". Further names right after it are dropped. Then the rest is nothing (the name on its own), a stop,
  *    "wake up", "stop listening", "turn off" or "switch off", "open settings", "open your settings" or "settings",
- *    "continue", "delete history", "new conversation", "continue the conversation [about <topic>]", "remember that <key>
- *    is <value>", "forget <key>", "save that as <name>", or a task.
+ *    "continue", "delete history", "check for updates", "update yourself", "new conversation", "continue the conversation
+ *    [about <topic>]", "remember that <key> is <value>", "forget <key>", "save that as <name>", or a task.
  *    In an answer to "Yes?", "never mind", "forget it" and "nothing" are a named stop, which ends the wait. Any request
  *    after "stop" or "cancel" asks to cancel a task first ([stopsFirst]).
  * 4. Otherwise "stop listening" pauses, and "wake up", "stop listening", "turn off" or "switch off" followed by the
@@ -163,6 +169,8 @@ object Requests {
     private val OPEN_SETTINGS = setOf("open settings", "open your settings", "settings")
     private const val CONTINUE = "continue"
     private val DELETE_HISTORY = setOf("delete history", "delete the history", "delete my history", "clear history")
+    private val CHECK_FOR_UPDATES = setOf("check for updates", "check for update", "check for an update", "check for kestrel updates")
+    private val UPDATE_KESTREL = setOf("update yourself", "update kestrel", "update your app")
     private val NEW_CONVERSATION = setOf("new conversation", "a new conversation", "start a new conversation", "start new conversation")
 
     // How "continue the conversation about X" may start (design 9.6 of sub-project 7), word by word.
@@ -258,6 +266,8 @@ object Requests {
         is Request.Stop -> InputIntent.Stop
         Request.Continue -> InputIntent.Continue
         Request.DeleteHistory -> InputIntent.DeleteHistory
+        Request.CheckForUpdates -> InputIntent.CheckForUpdates
+        Request.UpdateKestrel -> InputIntent.UpdateKestrel
         is Request.Remember -> InputIntent.Remember(request.key, request.value)
         is Request.Forget -> InputIntent.Forget(request.key)
         is Request.SaveRoutine -> InputIntent.SaveRoutine(request.name)
@@ -271,8 +281,8 @@ object Requests {
      * the exact name, in any letter case and with any punctuation, counts as the name, and only at the start or among the
      * words of a stop. Kestrel's own requests of the conversation need no name: "stop" and "cancel" (with the words of a
      * spoken stop, such as "Stop it, Kestrel"), "continue", "new conversation", "continue the conversation about …",
-     * "delete history", "remember that …", "forget …" and "save that as …". Anything else is a command with the owner's
-     * words after the name, also the requests that only the voice reads, such as "wake up", "turn off" and "never mind",
+     * "delete history", "check for updates", "update yourself", "remember that …", "forget …" and "save that as …".
+     * Anything else is a command with the owner's words after the name, also the requests that only the voice reads, such as "wake up", "turn off" and "never mind",
      * which may answer a question; null for a text without words.
      */
     fun typed(text: String): InputIntent? {
@@ -381,7 +391,8 @@ object Requests {
 
     /**
      * Kestrel's own requests of the conversation in [rest] (design 5.5 and 12.2 of sub-project 7), which the voice reads
-     * after the name and a typed text reads without it: "continue", "delete history", "new conversation", a memory request
+     * after the name and a typed text reads without it: "continue", "delete history", "check for updates", "update
+     * yourself", "new conversation", a memory request
      * or continuing a past conversation; null for anything else.
      */
     private fun conversational(transcript: String, rest: List<Word>): Request? {
@@ -389,6 +400,8 @@ object Requests {
         return when {
             said == CONTINUE -> Request.Continue
             said in DELETE_HISTORY -> Request.DeleteHistory
+            said in CHECK_FOR_UPDATES -> Request.CheckForUpdates
+            said in UPDATE_KESTREL -> Request.UpdateKestrel
             said in NEW_CONVERSATION -> Request.NewConversation
             else -> memory(transcript, rest) ?: past(transcript, rest)
         }

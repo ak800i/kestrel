@@ -18,6 +18,7 @@ import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.listen.forgetsKokoroSpeed
+import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.engine.PastDeletion
@@ -195,6 +196,22 @@ interface SettingsData {
 
     /** Whether the default profile's provider can search the web (D55). */
     val webSearch: Flow<Boolean> get() = flowOf(false)
+
+    // D57: Kestrel's updates, on the page About Kestrel
+
+    val updates: Flow<UpdatesView> get() = flowOf(UpdatesView())
+
+    suspend fun checkForUpdates() {}
+
+    suspend fun setAutomaticUpdates(on: Boolean) {}
+
+    suspend fun skipUpdate() {}
+
+    /** Starts the update to the offered release, or goes on with it; [mobileData]: also on a network that counts its data. */
+    fun startUpdate(mobileData: Boolean) {}
+
+    /** Stops the update's download; what came stays for the next one. */
+    fun cancelUpdate() {}
 }
 
 /**
@@ -403,6 +420,21 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
 
     override val webSearch: Flow<Boolean>
         get() = graph.providers.stored.map { it?.defaultProfile }.distinctUntilChanged().map { graph.appModels.hasWebSearch() }.flowOn(Dispatchers.IO)
+
+    override val updates: Flow<UpdatesView> get() = graph.updates.view
+
+    // In the graph's scope, as the writes, but not behind their lock: a check may wait 30 s for GitHub.
+    override suspend fun checkForUpdates() {
+        graph.scope.launch { graph.updates.checkNow() }.join()
+    }
+
+    override suspend fun setAutomaticUpdates(on: Boolean) = write { graph.updates.setAutomatic(on) }
+
+    override suspend fun skipUpdate() = write { graph.updates.skip() }
+
+    override fun startUpdate(mobileData: Boolean) = graph.updates.start(mobileData)
+
+    override fun cancelUpdate() = graph.updates.cancel()
 
     override val version: String by lazy {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
