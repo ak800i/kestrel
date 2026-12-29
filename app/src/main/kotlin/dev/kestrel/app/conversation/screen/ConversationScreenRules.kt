@@ -42,7 +42,7 @@ internal data class CardNote(val why: String? = null, val app: String? = null) {
 /**
  * The conversation screen as it is drawn (design 10.1 of sub-project 7; plan 8B): the conversation whose transcript it
  * shows ([shown]: the open one, or the one that has just ended) with its [records] and where it was continued and ended,
- * the goal's controls, whether "New conversation" reads "Stop and start new" ([stopAndNew]), the open question's or
+ * the goal's controls, whether "New conversation" stops a task first, and so asks ([stopAndNew]), the open question's or
  * hand-over's [card], which the transcript shows inline as its last item while the screen is in front, the conversation's
  * model choice ([model]), how its open [task] stands, what the screen adds to the card ([cardNote]), and what the owner's
  * next message does ([sends]). toString prints no words.
@@ -228,7 +228,7 @@ internal object ConversationScreenRules {
     /** The screen left the front: what the owner asked of it there is over. */
     fun left(state: ScreenState): ScreenState = state.copy(armed = null)
 
-    /** "New conversation", or "Stop and start new" while a goal is open (design 6.8). */
+    /** "New conversation", or its "Stop and start new" while a goal is open (design 6.8). */
     fun newConversation(state: ScreenState, view: ConversationView): ScreenStep = when {
         view.goal != null -> ScreenStep(state.copy(newAfterStop = true), listOf(ScreenEffect.Submit(InputIntent.Stop)))
         view.id != null -> ScreenStep(state.copy(clearAtClose = true), listOf(ScreenEffect.Submit(InputIntent.NewConversation)))

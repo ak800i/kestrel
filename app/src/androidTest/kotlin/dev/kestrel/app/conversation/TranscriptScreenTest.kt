@@ -263,7 +263,7 @@ class TranscriptScreenTest {
 
         openPast(id)
         openWork()
-        // The steps open below the state's row, which stays where it is, so the newest are at the list's end.
+        // The steps open below their row, which stays where it is, so the newest are at the list's end.
         val newest = hasContentDescription("Step $STEPS,", substring = true)
         compose.waitUntil(60_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(newest) }.isSuccess }
         compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Step $STEPS,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
@@ -335,7 +335,7 @@ class TranscriptScreenTest {
 
     private fun openMenu() = compose.onNodeWithText(TypedTests.text(R.string.conversation_more)).performClick()
 
-    // A task's steps are in the row of its state (spec 22.2.1), which a tap opens.
+    // A task's steps are in the row below its result (spec 22.2.1), which a tap opens.
     private fun openWork() {
         val row = itemTag("worked/1")
         compose.waitUntil(15_000) { compose.onAllNodesWithTag(TRANSCRIPT_TAG).fetchSemanticsNodes().isNotEmpty() }

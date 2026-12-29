@@ -691,7 +691,7 @@ Every effect that starts work under a new command number (`StartGoal`, `ResumeGo
 ### 6.8 One conversation, and a new one
 
 - Voice and text feed the one open conversation, in either order.
-- The conversation screen's "New conversation" closes the open conversation when no goal is open. With a goal open, the button reads "Stop and start new": it ends the goal with its report and then closes the conversation.
+- The conversation screen's "New conversation" closes the open conversation when no goal is open. With a goal open, it asks first (1.6.1), and "Stop and start new" there ends the goal with its report and then closes the conversation.
 - "Kestrel, new conversation" (also "start a new conversation"), spoken or typed, is a local request that `Requests` reads without a model, as "Kestrel, delete history". With a goal open, Kestrel says "Stop the goal first."
 - A conversation also closes at the end of its quiet time, at "delete history" (section 9.7), when the owner continues another one (section 9.6), and when test mode changes (section 12.4).
 
@@ -1061,7 +1061,7 @@ Release 1.6.1 changed how the screen looks and groups the conversation, what the
   - the open conversation's transcript, drawn from its records: the owner's typed and spoken inputs (a small keyboard or microphone mark says which), Kestrel's words, questions and answers, steering, the goal's checklist as one card that updates, and the final answers; a line where the conversation ended or was continued;
   - a text field ("Tell Kestrel what to do"), a Send button and a microphone button;
   - while a goal is open: Stop; with the goal held, Continue and Cancel;
-  - in the top bar: "New conversation" (or "Stop and start new"), the gear, and a menu with "Past conversations".
+  - in the top bar: "New conversation", the gear, and a menu with "Past conversations".
 - It works with listening off. The microphone button acts as the side key does (spec 8.6): it calls `Listening.assist()`, which turns Kestrel on if it is off, says "Yes?" and waits for one command, which then runs as a spoken one.
 - The screen keeps no conversation of its own. It draws `ConversationEngine.view` and sends `OwnerInput`s through `TextChannel`; its one reducer, `ConversationScreenModel`, which its `ViewModel` keeps across configuration changes, holds only what the screen itself shows and waits for (plan 7F).
 

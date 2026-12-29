@@ -85,9 +85,9 @@ internal class TranscriptPage(val items: List<TranscriptItem>, val reads: Map<St
 /**
  * The transcript's items (spec 22.2.1 and 22.2.4; plan 8B): one plain function from what the screen holds to a flat list of
  * keyed items, which the conversation screen and a past conversation's page draw in one lazy list. Each command is one task
- * to the owner, always told in the same order: what he and Kestrel said, how the task stands ([TranscriptItem.Task]), and its
- * result; everything that Kestrel did for it, its pauses and its footer included, is in the row of its state, which opens into
- * it. [total] is the conversation's cost.
+ * to the owner, always told in the same order: what he and Kestrel said, how the task stands ([TranscriptItem.Task]), its
+ * result, and one row for everything that Kestrel did for it, its pauses and its footer included, which opens into it
+ * ([TranscriptItem.Work]). [total] is the conversation's cost.
  */
 internal object TranscriptItems {
     /** The tools whose steps only read the screen, which fold (spec 22.2.1). */

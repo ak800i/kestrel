@@ -38,8 +38,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * One item of a task's work (spec 22.2.1), which shows only while the owner has the task's row open: along a thin line that
- * runs from the row down to the last of them, so that the eye sees where the work ends and the answer begins.
+ * One item of a task's work (spec 22.2.1), which shows only while the owner has the work's row open: along a thin line that
+ * runs from the row down to the last of them, so that the eye sees what belongs to it.
  */
 @Composable
 internal fun WorkItem(item: TranscriptItem, actions: TranscriptActions, onLink: (String) -> Unit, modifier: Modifier) {
