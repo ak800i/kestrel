@@ -24,6 +24,7 @@ import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.OwnerInput
 import dev.kestrel.conversation.model.PhoneSignal
 import dev.kestrel.conversation.model.RoundEnd
+import dev.kestrel.conversation.model.TaskOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -316,7 +317,7 @@ class GoalRulesTest : MachineTesting() {
         val expired = step(held.state, ConversationEvent.TimerEnded(Timer.HOLD, held.state.timers.hold)).state
         val final = ended(expired, TaskReport(EndReason.PAUSED_TOO_LONG), "Too long.")
         assertNull(final.state.heldWords)
-        assertEquals(listOf(ChannelOutput.Report(1, "Too long.")), final.state.heldReports)
+        assertEquals(listOf(ChannelOutput.Report(1, "Too long.", TaskOutcome.STOPPED)), final.state.heldReports)
     }
 
     @Test
@@ -373,11 +374,11 @@ class GoalRulesTest : MachineTesting() {
         val report = "I stopped the task because it was paused for a long time. I opened Viber."
         val waiting = ended(expired.state, TaskReport(EndReason.PAUSED_TOO_LONG), report)
         assertTrue(waiting.outputs().isEmpty())
-        assertEquals(listOf(ChannelOutput.Report(1, report)), waiting.state.heldReports)
+        assertEquals(listOf(ChannelOutput.Report(1, report, TaskOutcome.STOPPED)), waiting.state.heldReports)
         assertEquals(QuietClock.Held(HoldReason.REPLYING), waiting.state.quiet)
 
         val back = signal(waiting.state, PhoneSignal.UNLOCKED)
-        assertEquals(listOf(ChannelOutput.Report(1, report)), back.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, report, TaskOutcome.STOPPED)), back.outputs())
         assertTrue(back.state.heldReports.isEmpty())
 
         val limited = ended(acting(), TaskReport(EndReason.PAUSED_AT_LIMIT), "Limit.").state
@@ -442,7 +443,7 @@ class GoalRulesTest : MachineTesting() {
     fun aGoalThatEndsForGoodEndsItsRecordAndAReplyThatWasSaidLetsTheClockRun() {
         val final = ended(acting(), TaskReport(EndReason.FINISHED), "Wi-Fi is on.")
         assertEquals(ConversationEffect.EndRecord(id, 1, EndReason.FINISHED, "Wi-Fi is on."), final.effect<ConversationEffect.EndRecord>())
-        assertEquals(listOf(ChannelOutput.Report(1, "Wi-Fi is on.")), final.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, "Wi-Fi is on.", TaskOutcome.DONE)), final.outputs())
 
         // After the routine offer, the report was said before it, and its record keeps it.
         val offered = step(acting(), ConversationEvent.GoalEnded(RoundEnd(1, TaskReport(EndReason.FINISHED), answer = "Wi-Fi is on.", reply = null)))
@@ -467,7 +468,7 @@ class GoalRulesTest : MachineTesting() {
             ConversationEffect.AnswerQuestion(1, ChannelAnswer.Text(marker)),
             ConversationEffect.Output(ChannelOutput.Said(marker)),
             ConversationEffect.Output(ChannelOutput.Shown(marker)),
-            ConversationEffect.Output(ChannelOutput.Report(1, marker)),
+            ConversationEffect.Output(ChannelOutput.Report(1, marker, TaskOutcome.DONE)),
             ConversationEffect.AddLine(id, 1, LineKind.NOTE, marker, null),
             ConversationEffect.EndRecord(id, 1, EndReason.FINISHED, marker),
             ConversationEffect.RunLocal(1, 1, LocalRequest.Remember(marker, marker), input),
@@ -475,7 +476,7 @@ class GoalRulesTest : MachineTesting() {
             ConversationEffect.SwitchTo(1, other, input),
             ChannelQuestion(1, marker, QuestionKind.YES_NO, marker),
             ConversationState(
-                heldReports = listOf(ChannelOutput.Report(1, marker)),
+                heldReports = listOf(ChannelOutput.Report(1, marker, TaskOutcome.DONE)),
                 heldWords = ChannelOutput.Said(marker),
                 continueAnswer = input,
                 local = LocalRun(1, null, input),

@@ -23,6 +23,7 @@ import dev.kestrel.conversation.model.OwnerInput
 import dev.kestrel.conversation.model.ProcessEnd
 import dev.kestrel.conversation.model.RecordRef
 import dev.kestrel.conversation.model.RoundEnd
+import dev.kestrel.conversation.model.TaskOutcome
 
 /**
  * The conversation's rules (design 6 of sub-project 7): one function from a state, an event and the wall clock's time
@@ -217,16 +218,17 @@ class ConversationMachine(private val ids: () -> ConversationId) {
         }
         val recorded = endGoal(state, goal, round.report.end, round.answer, round.suggestions)
         val sentence = round.reply
+        val outcome = TaskOutcome.of(round.report.end)
         return when {
             // A command that waited for the stop runs in a new conversation, under the new test mode.
-            state.closeAfterWork -> recorded.then { if (sentence != null) finalReply(it, goal.command, sentence) else MachineStep(it) }
+            state.closeAfterWork -> recorded.then { if (sentence != null) finalReply(it, goal.command, sentence, outcome) else MachineStep(it) }
                 .then { close(it) }
                 .then { runWaiting(it, now) }
             // "Stop. Kestrel, …": the old goal's report is shown, and the waiting commands run (design 6.4).
             state.waiting.isNotEmpty() -> recorded.then { MachineStep(it, listOfNotNull(sentence?.let { s -> ConversationEffect.Output(ChannelOutput.Shown(s)) })) }
                 .then { runWaiting(it, now) }
             sentence == null -> recorded
-            else -> recorded.then { finalReply(it, goal.command, sentence) }
+            else -> recorded.then { finalReply(it, goal.command, sentence, outcome) }
         }
     }
 
@@ -398,13 +400,13 @@ class ConversationMachine(private val ids: () -> ConversationId) {
 
     // Design 6.4: a goal's final reply waits until the owner is there (the phone known to be unlocked, with no call), also
     // when the conversation closes after the goal; meanwhile it holds the quiet clock.
-    private fun finalReply(state: ConversationState, command: Int, text: String): MachineStep = when {
-        state.phone.present -> reply(state, command, text)
-        else -> MachineStep(state.copy(heldReports = state.heldReports + ChannelOutput.Report(command, text), replying = command))
+    private fun finalReply(state: ConversationState, command: Int, text: String, outcome: TaskOutcome): MachineStep = when {
+        state.phone.present -> reply(state, command, text, outcome)
+        else -> MachineStep(state.copy(heldReports = state.heldReports + ChannelOutput.Report(command, text, outcome), replying = command))
     }
 
-    private fun reply(state: ConversationState, command: Int, text: String): MachineStep =
-        MachineStep(state.copy(replying = command), listOf(ConversationEffect.Output(ChannelOutput.Report(command, text))))
+    private fun reply(state: ConversationState, command: Int, text: String, outcome: TaskOutcome? = null): MachineStep =
+        MachineStep(state.copy(replying = command), listOf(ConversationEffect.Output(ChannelOutput.Report(command, text, outcome))))
 
     private fun refuse(state: ConversationState, text: String): MachineStep =
         MachineStep(state, listOf(ConversationEffect.Output(ChannelOutput.Said(text))))

@@ -5,12 +5,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.kestrel.app.voice.VoiceTests.frames
 import dev.kestrel.app.voice.VoiceTests.graph
 import dev.kestrel.app.voice.VoiceTests.log
+import dev.kestrel.app.voice.VoiceTests.silence
 import dev.kestrel.app.voice.VoiceTests.speech
 import dev.kestrel.app.voice.VoiceTests.voice
 import dev.kestrel.voice.Keyword
 import dev.kestrel.voice.KeywordSpotter
 import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.models.Engine
+import dev.kestrel.voice.speak.Cue
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -44,6 +46,17 @@ class KeywordSpotterTest {
         graph.voice.keywordSpotter().use { spotter ->
             for (text in listOf("Scroll down and tap the blue button.", "Chest roll and a pastry, please.", "Open Viber and message Zoran.")) {
                 assertEquals(text, emptyList<Keyword>(), heard(spotter, text))
+            }
+        }
+    }
+
+    // Spec 8.4: the spotter also listens while Kestrel's sounds play.
+    @Test
+    fun itHearsNoWordInKestrelsSounds() = runBlocking {
+        graph.voice.keywordSpotter().use { spotter ->
+            for (cue in Cue.entries) {
+                val audio = silence(0.5f) + cue.samples(SAMPLE_RATE) + silence(1f)
+                assertEquals("$cue", emptyList<Keyword>(), frames(audio, spotter::accept).map { it.keyword })
             }
         }
     }

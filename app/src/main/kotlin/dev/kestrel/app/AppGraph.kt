@@ -1014,13 +1014,14 @@ class AppGraph(context: Context) {
     }
 
     // Listening gives the conversation the owner's spoken inputs and its wait for a command after "Yes?", and gets the
-    // follow-up window's length from the Conversations page (design 6.6 of sub-project 7).
+    // follow-up window's length from the Conversations page (design 6.6 of sub-project 7) and the switch of the sounds.
     private fun converse(listening: Listening) {
         listening.converse = { input -> conversations.submit(input) }
         listening.awaitingCommand = { active -> conversations.awaitingCommand(active) }
         scope.launch {
             conversationSettings.map { it.followUpMillis }.distinctUntilChanged().collect { listening.send(Event.FollowUpLength(it)) }
         }
+        scope.launch { conversationSettings.map { it.sounds }.distinctUntilChanged().collect { listening.send(Event.Sounds(it)) } }
     }
 
     // sub-project 5C: eyes

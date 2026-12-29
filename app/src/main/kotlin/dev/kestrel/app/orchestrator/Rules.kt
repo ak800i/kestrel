@@ -24,6 +24,7 @@ import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.voice.Keyword
 import dev.kestrel.voice.listen.Recognition
+import dev.kestrel.voice.speak.Cue
 
 /**
  * The listening modes (design spec, section 8.5). [RINGING]: a call rings, and Kestrel listens only for the call
@@ -121,7 +122,8 @@ data class FinalReply(val reply: Int, val spoken: Boolean = false)
  * [AgentFreeApps.isAgentFree] counts Kestrel's own app too; [otherAudio]: another app plays media or game audio, so that
  * only the card's button accepts an offer; [offers] numbers the offers; [offer] is the one that stands, while [work] is
  * [Work.OFFERING]; [candidate] is the task phrase whose bare speech runs now and may end in an offer; [offerPause] is the
- * offer whose end without an acceptance holds the next one back for 10 s.
+ * offer whose end without an acceptance holds the next one back for 10 s. [sounds]: the short sounds around a spoken request
+ * are on (section 8.4); Kestrel makes none until it has read the owner's choice.
  */
 data class State(
     val mode: Mode = Mode.OFF,
@@ -165,6 +167,7 @@ data class State(
     val offer: Offer? = null,
     val candidate: TaskPhrase? = null,
     val offerPause: Int? = null,
+    val sounds: Boolean = false,
 ) {
     val speaking: Boolean get() = speeches > 0
 
@@ -207,7 +210,7 @@ data class State(
             "voiceQuestion=$voiceQuestion, clearance=$clearance, answered=$answered, offAfterGoal=$offAfterGoal, " +
             "followUpMillis=$followUpMillis, followUp=$followUp, finalReply=$finalReply, arrived=$arrived, stoppedThrough=$stoppedThrough, " +
             "apps=$apps, offerToAsk=$offerToAsk, agentFree=$agentFree, otherAudio=$otherAudio, offers=$offers, " +
-            "offer=$offer, candidate=$candidate, offerPause=$offerPause)"
+            "offer=$offer, candidate=$candidate, offerPause=$offerPause, sounds=$sounds)"
 
     /** Whether a call rings or is active (section 8.7). */
     val inCall: Boolean get() = mode == Mode.RINGING || mode == Mode.IN_CALL
@@ -408,7 +411,8 @@ sealed interface Event {
      * or a local request's final reply, whose end opens the follow-up window (design 6.6). [question]: the words are the
      * spoken copy of the conversation's question with this number, as a typed question's with "Speak replies to typed
      * requests" on, so that the question's end also ends them ([ChannelWithdraws]; plan 7F). [arrival]: the number that the words
-     * got when they came to the voice channel ([ChannelCame]); a stop after that keeps them unspoken (plan 7F).
+     * got when they came to the voice channel ([ChannelCame]); a stop after that keeps them unspoken (plan 7F). [done]: they
+     * report a task that is done.
      */
     data class ChannelSays(
         val reply: Int,
@@ -416,6 +420,7 @@ sealed interface Event {
         val arrival: Long,
         val final: Boolean = false,
         val question: Int? = null,
+        val done: Boolean = false,
     ) : Event {
         override fun toString() = "ChannelSays($reply, ${text.length} characters, arrival=$arrival, final=$final, question=$question)"
     }
@@ -438,6 +443,9 @@ sealed interface Event {
      * one that was sent after them always does, whenever their [ChannelSays] comes.
      */
     data class ChannelCame(val arrival: Long) : Event
+
+    /** The switch "Sounds for spoken requests" of the page "Voice and speech" (section 8.4). */
+    data class Sounds(val on: Boolean) : Event
 
     /** The follow-up window's length from the Conversations page (design 6.6 and 13 of sub-project 7); 0 is off. */
     data class FollowUpLength(val millis: Long) : Event
@@ -514,6 +522,9 @@ sealed interface Event {
 sealed interface Reply {
     /** "Yes?", after "Kestrel" on its own. */
     data object Yes : Reply
+
+    /** Only [Cue.HEARD], without words: Kestrel heard the owner and says nothing about it yet. */
+    data object Heard : Reply
 
     /**
      * Why Kestrel did not open its settings: its accessibility service is off, and it does not hold the assistant role
@@ -623,7 +634,8 @@ sealed interface Feedback {
 
 /** What the Orchestrator asks of the rest of Kestrel. The microphone and recognition follow [State] instead. */
 sealed interface Effect {
-    data class Say(val reply: Reply) : Effect
+    /** Says [reply], after the sound [cue] when there is one. */
+    data class Say(val reply: Reply, val cue: Cue? = null) : Effect
 
     data object StopSaying : Effect
 
@@ -753,9 +765,24 @@ object Rules {
             event,
             switchVoices(
                 state,
-                silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading))))),
+                silenceTimer(
+                    state,
+                    event,
+                    soundsHeard(state, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading))))),
+                ),
             ),
         )
+
+    // Section 8.4: the owner's spoken words went to the conversation, whose answer may take a minute, so a short sound says at
+    // once that Kestrel heard them. It is a reply like any other: recognition is off while it plays, so that Kestrel never takes
+    // it for a word. A stop and a correction of the task that works are answered in words at once, and need none.
+    private fun soundsHeard(before: State, step: Step): Step {
+        val given = step.effects.filterIsInstance<Effect.Converse>().filter { it.heard != null }.map { it.intent }
+        val last = given.lastOrNull()
+        val corrects = last is InputIntent.Command && before.goalWorks && InputIntent.Stop !in given
+        val answered = last == InputIntent.Stop || corrects || step.effects.any { it is Effect.Say }
+        return if (last == null || answered || !step.state.sounds) step else step.then { say(it, Reply.Heard, cue = Cue.HEARD) }
+    }
 
     // Plan 7F: turning Kestrel on or off is a switch of voice, never the owner's Stop. Turning off ends the session's speech
     // and drops nothing; turning on ends what Kestrel's own voice speaks, so that one voice speaks at a time.
@@ -857,6 +884,7 @@ object Rules {
             if (event.command == state.command && state.questionEnded) Step(state.copy(questionEnded = false)) else Step(state)
         is Event.ConversationChanged -> conversationChanged(state, event.view)
         is Event.FollowUpLength -> Step(state.copy(followUpMillis = event.millis))
+        is Event.Sounds -> Step(state.copy(sounds = event.on))
         is Event.Apps -> Step(state.copy(apps = event.installed))
         is Event.AgentFree -> Step(state.copy(agentFree = event.apps))
         // Audio that starts could say the next "yes", so the guard must pass again (spec 12.4).
@@ -1272,6 +1300,7 @@ object Rules {
         state.copy(asking = true),
         Reply.Command(state.command, question),
         Effect.Show(Feedback.CommandText(question, keep = true)),
+        cue = Cue.QUESTION,
     ).then { waitForAnswer(it) }
 
     // Every wait gets the next number, as the waits for a task do, so that the end of an older wait changes nothing.
@@ -1482,7 +1511,7 @@ object Rules {
         if (event.arrival <= state.stoppedThrough) return Step(state, listOf(Effect.EndReply(event.reply)))
         val shown = Effect.Show(Feedback.ConversationText(event.text, finalReply = finalReply))
         if (state.mode == Mode.OFF) return Step(state, listOfNotNull(shown, Effect.EndReply(event.reply), finalReply?.let { Effect.NoFollowUp(it) }))
-        return say(state, Reply.Channel(event.reply, event.text, event.question), shown, finalReply = finalReply)
+        return say(state, Reply.Channel(event.reply, event.text, event.question), shown, finalReply = finalReply, cue = Cue.DONE.takeIf { event.done })
     }
 
     // Spec 8.9: progress plays only while nothing else of Kestrel's is spoken, nothing waits for the owner's words and he has
@@ -1498,7 +1527,7 @@ object Rules {
     private fun channelAsks(state: State, event: Event.ChannelAsks): Step {
         if (state.mode == Mode.OFF) return Step(state)
         val asked = state.copy(voiceQuestion = VoiceQuestion(event.question, event.kind), clearance = state.clearance?.takeIf { it.question == event.question }, answered = null)
-        return say(asked, Reply.Question(event.question, event.text), Effect.Show(Feedback.ConversationText(event.text, keep = true)))
+        return say(asked, Reply.Question(event.question, event.text), Effect.Show(Feedback.ConversationText(event.text, keep = true)), cue = Cue.QUESTION)
             .then { waitForAnswer(it) }
     }
 
@@ -1544,10 +1573,11 @@ object Rules {
         *listOfNotNull(Effect.StopSaying.takeIf { state.speaking }).toTypedArray(),
     )
 
-    // Only a final reply opens a follow-up window; Kestrel's next reply ends the open one (endFollowUp).
-    private fun say(state: State, reply: Reply, vararg first: Effect, finalReply: Int? = null): Step = Step(
+    // Only a final reply opens a follow-up window; Kestrel's next reply ends the open one (endFollowUp). [cue] sounds before
+    // it while the owner has the sounds on.
+    private fun say(state: State, reply: Reply, vararg first: Effect, finalReply: Int? = null, cue: Cue? = null): Step = Step(
         state.copy(speeches = state.speeches + 1, finalReply = finalReply?.let { FinalReply(it) }),
-        first.toList() + Effect.Say(reply),
+        first.toList() + Effect.Say(reply, cue.takeIf { state.sounds }),
     )
 
     private fun switch(state: State, mode: Mode, vararg first: Effect): Step =

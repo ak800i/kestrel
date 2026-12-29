@@ -17,6 +17,7 @@ import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.ConfirmationBuilder
@@ -109,6 +110,16 @@ class VoiceChannelTest {
         // Only the final reply opens the follow-up window (design 6.6 of sub-project 7).
         assertEquals(listOf(false, true), voice.finals)
         assertEquals(listOf("Got it."), voice.shown)
+    }
+
+    // Spec 8.4: the sound of a task that is done never goes with one that failed, was stopped or was not checked.
+    @Test
+    fun onlyTheReportOfATaskThatIsDoneIsMarkedAsDone() = runTest {
+        val channel = channel()
+        for (outcome in TaskOutcome.entries) channel.show(ChannelOutput.Report(3, "$outcome", outcome))
+        channel.show(ChannelOutput.Report(4, "Kestrel's own request"))
+
+        assertEquals(listOf("DONE"), voice.doneReports)
     }
 
     // Spec 22.2.5: Kestrel speaks its Markdown words without their marks, a link by its words.
@@ -805,6 +816,7 @@ class VoiceChannelTest {
         }
 
         val questions = mutableListOf<Int?>()
+        val doneReports = mutableListOf<String>()
 
         /** The questions whose guard passed. */
         val cleared = mutableListOf<Int>()
@@ -817,15 +829,16 @@ class VoiceChannelTest {
         val rules = mutableListOf<() -> Boolean>()
 
         override suspend fun narrate(text: String, arrival: Long, may: () -> Boolean) = try {
-            say(text, arrival, final = false, question = null, may)
+            say(text, arrival, may = may)
             Unit
         } catch (e: CancellationException) {
             narrationsCut++
             throw e
         }
 
-        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, may: () -> Boolean): Boolean {
+        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, done: Boolean, may: () -> Boolean): Boolean {
             rules += may
+            if (done) doneReports += text
             order += "says $arrival"
             if (arrival <= stoppedThrough) return false
             said += text

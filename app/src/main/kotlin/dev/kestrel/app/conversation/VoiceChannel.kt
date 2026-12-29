@@ -16,6 +16,7 @@ import dev.kestrel.conversation.channel.OwnerChannel
 import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.safety.HandOver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -91,7 +92,9 @@ internal class VoiceChannel(
         when (output) {
             is ChannelOutput.Said -> said(output, marks)
             // A spoken final reply's end opens the follow-up window (design 6.6 of sub-project 7).
-            is ChannelOutput.Report -> inTurn { voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, final = true) }
+            is ChannelOutput.Report -> inTurn {
+                voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, final = true, done = output.outcome == TaskOutcome.DONE)
+            }
             is ChannelOutput.Shown -> voice.show(output.words)
         }
     }

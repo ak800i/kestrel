@@ -215,6 +215,8 @@
     <string name="voice_next_start">A new speed counts at once. A new voice counts from the next time that Kestrel turns on.</string>
     <string name="voice_talk_back">Talking back</string>
     <string name="voice_talk_back_detail">Kestrel always answers aloud when you speak to it.</string>
+    <string name="voice_sounds">Sounds for spoken requests</string>
+    <string name="voice_sounds_detail">Short, quiet sounds say that Kestrel heard you, that it asks you something, and that a task is done. They sound only when you spoke to Kestrel, and never over its voice.</string>
     <string name="voice_speak_typed">Speak replies to typed requests</string>
     <string name="voice_speak_typed_detail">Kestrel stays quiet during a call, and also while the ringer is on silent or vibrate or Do Not Disturb is on, unless its voice plays in a headset. For most Bluetooth earbuds, Kestrel asks once for the permission \"Nearby devices\", so Kestrel can tell your earbuds from a speaker or a car.</string>
     <string name="voice_earbuds_hint">Without the permission \"Nearby devices\", Kestrel also stays quiet with most Bluetooth earbuds.</string>

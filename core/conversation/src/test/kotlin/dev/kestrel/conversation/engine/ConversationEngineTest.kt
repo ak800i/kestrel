@@ -68,6 +68,7 @@ import dev.kestrel.conversation.model.PendingSteer
 import dev.kestrel.conversation.model.PhoneSignal
 import dev.kestrel.conversation.model.ProcessEnd
 import dev.kestrel.conversation.model.RecordLine
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.conversation.store.ArchivedConversationStore
 import dev.kestrel.conversation.store.ConversationStore
 import dev.kestrel.conversation.store.HistorySearch
@@ -196,7 +197,7 @@ class ConversationEngineTest {
         assertEquals(1, record.data.size)
         val outcome = engine.outcome(1)!!
         val reply = FakeGoalEnvironment.sentenceOf(outcome.report)
-        assertEquals(ChannelOutput.Report(1, reply), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, reply, TaskOutcome.DONE), text.shown.last())
         // Spec 8.4: the phone talks back to a typed request too, unless the owner turned that off.
         assertEquals(listOf(ChannelOutput.Said(reply, typedCopy = true)), voice.shown)
         assertNull(view.goal)
@@ -2108,7 +2109,7 @@ class ConversationEngineTest {
         assertTrue(engine.view.value.testMode)
         val record = store.get(id)!!.records.single()
         assertEquals(EndReason.CANCELLED, record.end)
-        assertEquals(ChannelOutput.Report(1, record.answer!!), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, record.answer!!, TaskOutcome.STOPPED), text.shown.last())
         assertNull(store.open())
     }
 
@@ -2241,7 +2242,7 @@ class ConversationEngineTest {
         assertNull(engine.view.value.goal)
         val record = engine.view.value.records.single()
         assertEquals(EndReason.PAUSED_TOO_LONG, record.end)
-        assertEquals(ChannelOutput.Report(1, record.answer!!), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, record.answer!!, TaskOutcome.STOPPED), text.shown.last())
     }
 
     @Test
@@ -2259,7 +2260,7 @@ class ConversationEngineTest {
         assertNull(engine.view.value.goal)
         val record = engine.view.value.records.single()
         assertEquals(EndReason.CANCELLED, record.end)
-        assertEquals(ChannelOutput.Report(1, record.answer!!), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, record.answer!!, TaskOutcome.STOPPED), text.shown.last())
         assertEquals(1, environment.model.requests.size)
         assertEquals(EndReason.CANCELLED, store.open()!!.records.single().end)
     }
@@ -2412,7 +2413,7 @@ class ConversationEngineTest {
 
         assertNull(engine.view.value.goal)
         assertTrue(failures.single() is IllegalStateException)
-        assertEquals(ChannelOutput.Report(1, ConversationTexts.COULD_NOT), voice.shown.last())
+        assertEquals(ChannelOutput.Report(1, ConversationTexts.COULD_NOT, TaskOutcome.COULD_NOT), voice.shown.last())
         assertEquals(EndReason.KESTREL_ERROR, engine.outcome(1)!!.report.end)
         assertTrue(environment.starts.isEmpty())
     }

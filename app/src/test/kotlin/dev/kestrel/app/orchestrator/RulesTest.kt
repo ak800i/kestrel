@@ -17,6 +17,7 @@ import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.voice.Keyword
 import dev.kestrel.voice.listen.Recognition
+import dev.kestrel.voice.speak.Cue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -93,6 +94,51 @@ class RulesTest {
         )
         // Once its goal acts, every utterance is transcribed, so that "stop" counts without the name.
         assertEquals(Recognition.ALL, Rules.next(step.state, Event.ConversationChanged(acting.conversation)).state.recognition)
+    }
+
+    // Spec 8.4: a sound says at once that Kestrel heard a request whose answer may take a minute.
+    @Test
+    fun aSoundSaysThatKestrelHeardARequestAndRecognitionIsOffWhileItPlays() {
+        val on = listening.copy(sounds = true)
+        val heard = Event.Heard("Kestrel, open Keep", named = true)
+
+        val step = Rules.next(on, heard)
+
+        assertEquals(Effect.Say(Reply.Heard, Cue.HEARD), step.effects.last())
+        assertEquals(1, step.effects.count { it is Effect.Say })
+        assertEquals(Recognition.NONE, step.state.recognition)
+        assertEquals(Recognition.ALL, Rules.next(step.state, Event.SpeechEnded(Reply.Heard, spoken = true)).state.recognition)
+        assertTrue(Rules.next(listening, heard).effects.none { it is Effect.Say })
+
+        val answer = Rules.next(asked(QuestionKind.YES_NO, acting.copy(sounds = true)), Event.Heard("Yes", named = false))
+        assertEquals(Effect.Say(Reply.Heard, Cue.HEARD), answer.effects.last())
+        val anew = Rules.next(acting.copy(sounds = true), Event.Heard("Stop. Kestrel, open Keep", named = true))
+        assertEquals(Effect.Say(Reply.Heard, Cue.HEARD), anew.effects.last())
+    }
+
+    // Spec 8.4: what Kestrel answers at once in words or on the screen needs no sound.
+    @Test
+    fun aStopACorrectionAndAnInstantCommandMakeNoSoundOfTheirOwn() {
+        val busy = acting.copy(sounds = true)
+        for ((state, said) in listOf(busy to "Stop", busy to "Kestrel, use the blue list", listening.copy(sounds = true) to "Scroll down", listening.copy(sounds = true) to "Kestrel?")) {
+            assertTrue(said, Rules.next(state, Event.Heard(said, named = said.startsWith("Kestrel"))).effects.none { it is Effect.Say && it.cue != null })
+        }
+    }
+
+    @Test
+    fun aQuestionAndTheReportOfADoneTaskHaveTheirSoundOnlyWithTheSwitchOn() {
+        fun cues(state: State, event: Event) = Rules.next(state, event).effects.filterIsInstance<Effect.Say>().map { it.cue }
+        val question = Event.ChannelAsks(4, "Shall I?", QuestionKind.YES_NO)
+        val done = Event.ChannelSays(3, "Saved it.", arrival = 1, final = true, done = true)
+        val on = Rules.next(listening, Event.Sounds(true)).state
+
+        assertEquals(listOf(Cue.QUESTION), cues(on, question))
+        assertEquals(listOf(Cue.DONE), cues(on, done))
+        assertEquals(listOf(null), cues(on, done.copy(done = false)))
+        val running = Rules.next(on, Event.Heard("Tap Send", named = false)).state
+        assertEquals(listOf(Cue.QUESTION), cues(running, Event.CommandAsks(running.command, "Which one?")))
+        val off = Rules.next(on, Event.Sounds(false)).state
+        assertEquals(listOf(null, null), cues(off, question) + cues(off, done))
     }
 
     @Test

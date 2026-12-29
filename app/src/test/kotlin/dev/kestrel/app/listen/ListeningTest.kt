@@ -36,6 +36,7 @@ import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.listen.MicrophoneBusyException
 import dev.kestrel.voice.listen.Recognition
 import dev.kestrel.voice.models.Engine
+import dev.kestrel.voice.speak.Cue
 import dev.kestrel.voice.speak.Spoke
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -516,6 +517,25 @@ class ListeningTest {
         runCurrent()
         sessions.opened.last().replies.last().complete(Spoke.PARTLY)
         assertTrue(copy.await())
+    }
+
+    // Spec 8.4: the sound goes to the player with the words that it comes before, so that it never plays over speech.
+    @Test
+    fun theSoundsReachThePlayerWithTheirWordsAndNoTextOfTheirsReachesTheBar() = runTest {
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        listening.send(Event.Sounds(true))
+        listening.send(Event.Heard("Kestrel, open Keep", named = true))
+        runCurrent()
+        val before = shown.toList()
+        session.replies.last().complete(Spoke.REFUSED)
+        runCurrent()
+        assertEquals(before, shown)
+        launch { listening.voicePath.say("Saved it.", listening.voicePath.came(), final = true, done = true) }
+        runCurrent()
+        session.replies.last().complete(Spoke.FINISHED)
+
+        assertEquals(listOf("" to Cue.HEARD, "Saved it." to Cue.DONE), session.said.zip(session.cues))
     }
 
     // Spec 8.9: progress is dropped while Kestrel speaks, and its cancelled call ends its speech alone.
@@ -3996,6 +4016,7 @@ class ListeningTest {
     ) : Session {
         val said = mutableListOf<String>()
         val sayingRules = mutableListOf<() -> Boolean>()
+        val cues = mutableListOf<Cue?>()
         val replies = mutableListOf<CompletableDeferred<Spoke>>()
         var closing: CompletableDeferred<Unit>? = null
         var closeFailure: Throwable? = null
@@ -4034,8 +4055,9 @@ class ListeningTest {
             log += "microphone off"
         }
 
-        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> {
+        override fun speak(text: String, may: () -> Boolean, cue: Cue?): Deferred<Spoke> {
             said += text
+            cues += cue
             sayingRules += may
             speakFailure?.let { throw it }
             return CompletableDeferred<Spoke>().also { replies += it }

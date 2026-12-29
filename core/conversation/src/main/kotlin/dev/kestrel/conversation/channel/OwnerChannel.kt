@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 
@@ -111,9 +112,12 @@ sealed interface ChannelOutput {
         override fun toString(): String = "Shown(${text.length} chars)"
     }
 
-    /** The final reply of [command]; a spoken one opens the follow-up window (design 6.6). */
-    data class Report(val command: Int, val text: String) : ChannelOutput {
-        override fun toString(): String = "Report(command=$command, ${text.length} chars)"
+    /**
+     * The final reply of [command]; a spoken one opens the follow-up window (design 6.6). [outcome] is how its task ended, null
+     * for one of Kestrel's own requests.
+     */
+    data class Report(val command: Int, val text: String, val outcome: TaskOutcome? = null) : ChannelOutput {
+        override fun toString(): String = "Report(command=$command, ${text.length} chars, outcome=$outcome)"
     }
 }
 

@@ -118,9 +118,11 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
      * reply whose sentences all lack letters and digits plays nothing and completes with [Spoke.FINISHED], or with
      * [Spoke.PARTLY] when one of them shows more than punctuation. After
      * [close], the reply completes with [Spoke.STOPPED] at once. [may] is read right before each sentence plays, after every
-     * wait of the reply's, on the player's thread; once it is false, the reply completes with [Spoke.REFUSED].
+     * wait of the reply's, on the player's thread; once it is false, the reply completes with [Spoke.REFUSED]. [cue] plays
+     * right before the words, in the reply's own turn, so that it never sounds over speech; without words it plays alone, and
+     * then needs no voice.
      */
-    fun speak(text: String, may: () -> Boolean = { true }): Deferred<Spoke> {
+    fun speak(text: String, may: () -> Boolean = { true }, cue: Cue? = null): Deferred<Spoke> {
         // A cancelled Deferred would throw CancellationException into a caller that is not cancelled itself.
         if (!scope.isActive) return CompletableDeferred(Spoke.STOPPED)
         // Undispatched, the caller's thread takes the turn or joins the queue for it, so replies keep the order of the calls.
@@ -142,7 +144,13 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                     val leftOut = skipped.any { SHOWS_MORE_THAN_PUNCTUATION.containsMatchIn(it) }
                     when {
                         generation.get() != mine -> Spoke.STOPPED
-                        sentences.isEmpty() -> if (leftOut) Spoke.PARTLY else Spoke.FINISHED
+                        sentences.isEmpty() && cue == null -> if (leftOut) Spoke.PARTLY else Spoke.FINISHED
+                        sentences.isEmpty() ->
+                            if (!focus.take()) {
+                                Spoke.REFUSED
+                            } else {
+                                withTrack(Cue.RATE) { output -> play(output, Cue.RATE, cue, emptyList(), { FloatArray(0) }, leftOut, mine, may) }
+                            }
                         else -> {
                             // Before the focus: a reply that waits for the voice holds no audio focus (section 8.4).
                             val synthesizer = awaitVoice(ended)
@@ -152,7 +160,9 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                                 // asks Android for the focus again after lost(), finds its generation ended in play() and
                                 // plays nothing, and finish() gives the focus up again.
                                 !focus.take() -> Spoke.REFUSED
-                                else -> withTrack(synthesizer) { output -> play(output, synthesizer, sentences, leftOut, mine, may) }
+                                else -> withTrack(synthesizer.sampleRate) { output ->
+                                    play(output, synthesizer.sampleRate, cue, sentences, synthesizer::synthesize, leftOut, mine, may)
+                                }
                             }
                         }
                     }
@@ -229,8 +239,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         ended.onAwait { null }
     }
 
-    private suspend fun withTrack(synthesizer: Synthesizer, speak: suspend (AudioTrack) -> Spoke): Spoke {
-        val rate = synthesizer.sampleRate
+    private suspend fun withTrack(rate: Int, speak: suspend (AudioTrack) -> Spoke): Spoke {
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
             .setSampleRate(rate)
@@ -258,8 +267,16 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         }
     }
 
-    private suspend fun play(output: AudioTrack, synthesizer: Synthesizer, sentences: List<String>, leftOut: Boolean, mine: Int, may: () -> Boolean): Spoke {
-        val rate = synthesizer.sampleRate
+    private suspend fun play(
+        output: AudioTrack,
+        rate: Int,
+        cue: Cue?,
+        sentences: List<String>,
+        synthesize: (String) -> FloatArray,
+        leftOut: Boolean,
+        mine: Int,
+        may: () -> Boolean,
+    ): Spoke {
         // The synthesis job synthesizes the next sentence while one plays, and then waits until the player takes it, so
         // it runs exactly one sentence ahead. stop() closes the channel, so that the reply ends without waiting for the
         // sentence in synthesis.
@@ -271,7 +288,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             try {
                 for (sentence in sentences) {
                     if (generation.get() != mine) break
-                    ready.send(Clip(sentence, synthesizer.synthesize(sentence)))
+                    ready.send(Clip(sentence, synthesize(sentence)))
                 }
             } catch (e: ClosedSendChannelException) {
                 // stop() ended the reply.
@@ -290,8 +307,11 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         try {
             output.play()
             var written = 0L
+            if (cue != null) {
+                if (may()) written += write(output, cueSamples(cue, rate, output, wordsFollow = sentences.isNotEmpty()), mine, rate) else refused = true
+            }
             for (clip in ready) {
-                if (generation.get() != mine) break
+                if (refused || generation.get() != mine) break
                 if (!may()) {
                     refused = true
                     break
@@ -338,6 +358,13 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             refused -> Spoke.REFUSED
             else -> Spoke.STOPPED
         }
+    }
+
+    // Before words, a pause follows the cue. A stream track starts only when its buffer is full, so the pause also fills it, and
+    // the cue plays at once while the voice still makes the first sentence.
+    private fun cueSamples(cue: Cue, rate: Int, output: AudioTrack, wordsFollow: Boolean): FloatArray {
+        val sound = cue.samples(rate)
+        return if (wordsFollow) sound.copyOf(maxOf(sound.size + rate * Cue.PAUSE_MILLIS / 1_000, output.bufferSizeInFrames)) else sound
     }
 
     /** Drops the sentences that ended more than [KEEP_MILLIS] before [now]. The caller holds the lock on [history]. */

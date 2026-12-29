@@ -14,6 +14,7 @@ import dev.kestrel.voice.listen.ListeningPipeline
 import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.listen.Recognition
 import dev.kestrel.voice.listen.VoiceEvent
+import dev.kestrel.voice.speak.Cue
 import dev.kestrel.voice.speak.EchoFilter
 import dev.kestrel.voice.speak.Spoke
 import dev.kestrel.voice.speak.VoicePlayer
@@ -132,7 +133,7 @@ internal class VoiceSession private constructor(
         synchronized(pauseLock) { if (pipelineOpen) pipeline.pause() }
     }
 
-    override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> = player.speak(text, may)
+    override fun speak(text: String, may: () -> Boolean, cue: Cue?): Deferred<Spoke> = player.speak(text, may, cue)
 
     override fun stopSpeaking() = player.stop()
 

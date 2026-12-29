@@ -12,6 +12,7 @@ import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.SpeechDetector
 import dev.kestrel.voice.Utterance
 import dev.kestrel.voice.models.Engine
+import dev.kestrel.voice.speak.Cue
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -76,6 +77,19 @@ class SpeechDetectorTest {
             assertFalse(heard.first())
             assertTrue(heard.any { it })
             assertFalse(heard.last())
+        }
+    }
+
+    // Spec 8.4: Kestrel's own microphone hears its sounds over the loudspeaker, also as loud as the voice itself.
+    @Test
+    fun kestrelsSoundsAreNoSpeech() = runBlocking {
+        graph.voice.speechDetector().use { detector ->
+            for (cue in Cue.entries) {
+                for (louder in listOf(1f, 5f)) {
+                    val audio = silence(0.5f) + cue.samples(SAMPLE_RATE).map { it * louder } + silence(1f)
+                    assertEquals("$cue, $louder times", 0, (frames(audio, detector::accept) + detector.finish()).size)
+                }
+            }
         }
     }
 

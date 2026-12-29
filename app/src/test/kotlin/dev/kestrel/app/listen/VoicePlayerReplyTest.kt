@@ -3,8 +3,10 @@ package dev.kestrel.app.listen
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.kestrel.voice.Synthesizer
+import dev.kestrel.voice.speak.Cue
 import dev.kestrel.voice.speak.Spoke
 import dev.kestrel.voice.speak.VoicePlayer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -57,6 +59,24 @@ class VoicePlayerReplyTest {
         for (text in listOf("Send to Ana on Viber: 'Hi'?", "Send to Ana on Viber: 'Hi.\n'?", "\u2026")) {
             assertEquals(text, Spoke.FINISHED, spoke(player(), text) { true })
         }
+    }
+
+    // Spec 8.4: a sound without words comes at once, also while the voice still loads, and leaves nothing for the echo filter.
+    @Test
+    fun aSoundAloneNeedsNoVoiceAndNoWords() {
+        val player = VoicePlayer(context, CompletableDeferred())
+
+        assertEquals(Spoke.FINISHED, runBlocking { withTimeout(20_000) { player.speak("", cue = Cue.HEARD).await() } })
+        assertTrue(player.recent().isEmpty())
+    }
+
+    @Test
+    fun aSoundFollowsTheRuleOfItsWords() {
+        val player = player()
+
+        assertEquals(Spoke.REFUSED, runBlocking { withTimeout(20_000) { player.speak("", { false }, Cue.DONE).await() } })
+        assertEquals(Spoke.REFUSED, runBlocking { withTimeout(20_000) { player.speak("Done.", { false }, Cue.DONE).await() } })
+        assertTrue(player.recent().isEmpty())
     }
 
     @Test

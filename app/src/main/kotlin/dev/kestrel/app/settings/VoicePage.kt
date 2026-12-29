@@ -130,7 +130,8 @@ internal fun VoicePage(data: SettingsData, status: SetupStatus, onAction: (Setup
 }
 
 /**
- * "Talking back" (spec 8.4 and 8.9): whether Kestrel also speaks its replies to typed requests, and its progress. Until
+ * "Talking back" (spec 8.4 and 8.9): whether short sounds go with a spoken request, and whether Kestrel also speaks its
+ * replies to typed requests, and its progress. Until
  * [bluetoothAllowed], turning the first on asks once, through [onAction], for the permission that tells earbuds from a
  * speaker or a car, and a hint with a button stays while it is on.
  */
@@ -154,6 +155,7 @@ internal fun TalkingBack(
 
     SectionTitle(stringResource(R.string.voice_talk_back))
     Text(stringResource(R.string.voice_talk_back_detail), style = MaterialTheme.typography.bodyMedium)
+    OptionSwitch(R.string.voice_sounds, R.string.voice_sounds_detail, shown?.sounds) { on -> change { it.copy(sounds = on) } }
     OptionSwitch(R.string.voice_speak_typed, R.string.voice_speak_typed_detail, shown?.speakTypedReplies) { on ->
         change { it.copy(speakTypedReplies = on) }
         if (on && !bluetoothAllowed) onAction(SetupAction.EARBUDS_PERMISSION_ONCE)
