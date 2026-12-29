@@ -28,6 +28,10 @@ internal object AgentTexts {
     const val CANCELLED = "Cancelled."
     const val DONE = "Done."
 
+    /** How the report of a task that a touch paused begins. */
+    const val STOPPED = "I stopped."
+    private const val COULD_NOT = "I couldn't do it"
+
     /** "I couldn't start the task." or, with a [reason], "I couldn't start the task: <reason>" (D32 item 2). */
     fun couldNotStart(reason: String? = null): String = if (reason == null) COULD_NOT_START else "I couldn't start the task: $reason"
 
@@ -37,6 +41,9 @@ internal object AgentTexts {
         EndReason.UNVERIFIED -> (report.sends + unverified(report.summary)).joinToString(" ")
         else -> "${reason(report, provider)} ${done(report)}"
     }
+
+    /** A failed task's [answer] without "I couldn't do it: ", for the screen, which says it as the task's state. */
+    fun withoutCouldNot(answer: String): String = if (answer.startsWith("$COULD_NOT: ")) answer.removePrefix("$COULD_NOT: ").replaceFirstChar(Char::titlecase) else answer
 
     /** What the task did, in Kestrel's words: "I opened Viber, typed the message and sent it." */
     fun ledger(report: TaskReport): String = Ledger.sentence(report.ledger) ?: Ledger.nothing(report.acted)
@@ -54,7 +61,7 @@ internal object AgentTexts {
     private fun reason(report: TaskReport, provider: String): String = when (report.end) {
         EndReason.FINISHED, EndReason.UNVERIFIED -> DONE
         EndReason.CANCELLED -> CANCELLED
-        EndReason.FAILED_BY_MODEL -> report.detail?.let { "I couldn't do it: ${it.trimEnd('.')}." } ?: "I couldn't do it."
+        EndReason.FAILED_BY_MODEL -> report.detail?.let { "$COULD_NOT: ${it.trimEnd('.')}." } ?: "$COULD_NOT."
         EndReason.DECLINED -> "I stopped because you said no."
         EndReason.HAND_OVER_EXPIRED -> "I stopped because the step that I handed over to you took more than 3 minutes."
         EndReason.STOPPED_AT_LIMIT -> "I stopped at the limit, as you said."
@@ -70,7 +77,7 @@ internal object AgentTexts {
             Interruption.KESTREL_SCREEN -> "I stopped because Kestrel's own screen stayed in front."
             // Plan 7E: the conversation adds how to go on (design 10.6 of sub-project 7).
             Interruption.BACKGROUND_REFUSED -> ConversationTexts.BACKGROUND_REFUSED
-            Interruption.TOUCH, null -> "I stopped."
+            Interruption.TOUCH, null -> STOPPED
         }
         EndReason.PAUSED_TOO_LONG -> "I stopped the task because it was paused for a long time."
         EndReason.TEST_MODE -> report.detail ?: "Test mode: Kestrel only sends to your own chats."

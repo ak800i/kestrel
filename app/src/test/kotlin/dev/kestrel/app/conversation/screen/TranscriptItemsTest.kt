@@ -21,12 +21,13 @@ import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.CommandRecord
+import dev.kestrel.conversation.model.GoalHold
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.RecordLine
-import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
@@ -107,9 +108,12 @@ class TranscriptItemsTest {
         card: OwnerCard? = null,
         screenshots: (String, String) -> Boolean = { _, _ -> false },
         markdown: MarkdownTexts = MarkdownTexts(),
+        // Most tests look at the work inside the tasks, whose rows are open for them.
+        opened: Boolean = true,
+        task: OpenTask? = null,
     ) = TranscriptSource(
         events, atStart, atEnd, events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }, records, firstEventCommand,
-        continuedAtWall, endedAtWall, expanded, details, failed, card, live, ZoneId.of("Europe/Belgrade"), ClockForm.TWELVE, screenshots, markdown,
+        continuedAtWall, endedAtWall, if (opened) expanded + records.map { "worked/${it.number}" } else expanded, details, failed, card, task, live, ZoneId.of("Europe/Belgrade"), ClockForm.TWELVE, screenshots, markdown,
     )
 
     private fun items(source: TranscriptSource) = TranscriptItems.of(source).items
@@ -117,6 +121,15 @@ class TranscriptItemsTest {
     private fun readable(event: TurnEvent, cut: Int = 0) = EventDetails.Readable(TranscriptEvent.Run(event), cut)
 
     private fun List<TranscriptItem>.rows() = filterIsInstance<TranscriptItem.Row>()
+
+    private fun List<TranscriptItem>.kinds() = map { it::class.simpleName }
+
+    private fun List<TranscriptItem>.task() = filterIsInstance<TranscriptItem.Task>().single()
+
+    private fun List<TranscriptItem>.work() = filterIsInstance<TranscriptItem.Work>().singleOrNull()
+
+    // The first line of each open step: its number, status, time and cost.
+    private fun List<TranscriptItem>.abouts() = filterIsInstance<TranscriptItem.Detail>().filter { it.key.endsWith("/about") }.map { it.text }
 
     // The timing lines of each request's expanded row, in a run whose requests' details are [requests], each with one tap.
     private fun timings(vararg requests: TurnEvent.RequestSent): List<List<String>> {
@@ -132,29 +145,145 @@ class TranscriptItemsTest {
         return rows.map { blocks.getValue("$it/timing").copy!!.lines() }
     }
 
-    // Spec 22.2.1: the open turn shows its steps; once it has ended, they are one row, which opens into them, and the answer
-    // carries how the task ended.
+    // Spec 22.2.1: a task is what the owner and Kestrel said, its state, its answer, and one row for what Kestrel did, which
+    // opens below the answer, so that the answer stays right under the state. The end of a working task's steps has no row to
+    // close them, because the newest step arrives there.
     @Test
-    fun anEndedTurnsStepsAreOneRowThatOpensIntoThem() {
+    fun aTasksStepsOpenBelowItsAnswerAndCloseFromTheirEnd() {
         val events = listOf(
             request(), started(), sent(1, 1), response(1, listOf("tap")), result(1, 1, "tap"), kestrel(KestrelLineKind.ASKED, "Which one?"),
             sent(2, 2), response(2, listOf("tap")), result(2, 2, "tap"), ended(0.6, 2, 124_000), kestrel(KestrelLineKind.ANSWER, "Set the alarm."),
         )
         val over = listOf(record(1).copy(end = EndReason.FINISHED))
 
-        assertEquals(2, items(source(events, live = true)).rows().size)
-        val folded = items(source(events, records = over))
-        assertEquals(listOf("worked/1"), folded.rows().map { it.key })
-        assertEquals("Worked 2 min 4 s · 2 steps", folded.rows().single().text)
-        assertEquals(
-            listOf(TranscriptItem.OwnerWords::class, TranscriptItem.Row::class, TranscriptItem.KestrelQuestion::class, TranscriptItem.Answer::class, TranscriptItem.Footer::class),
-            folded.map { it::class },
+        val working = items(source(events.dropLast(2), live = true, opened = false, task = OpenTask(1, TaskState.WORKING)))
+        assertEquals(listOf("OwnerWords", "KestrelQuestion", "Task", "Work"), working.kinds())
+        assertEquals(TaskState.WORKING, working.task().state)
+        assertEquals(TranscriptItem.Work("worked/1", "2 steps so far", expanded = false, "2 steps so far, expand"), working.work())
+        assertEquals("Row", items(source(events.dropLast(2), live = true, task = OpenTask(1, TaskState.WORKING))).kinds().last())
+
+        val folded = items(source(events, records = over, opened = false))
+        assertEquals(listOf("OwnerWords", "KestrelQuestion", "Task", "Answer", "Work"), folded.kinds())
+        assertEquals("2 steps, 2 min 4 s", folded.work()?.text)
+
+        val open = items(source(events, records = over))
+        assertEquals(listOf("OwnerWords", "KestrelQuestion", "Task", "Answer", "Work", "Row", "Row", "Footer", "WorkEnd"), open.kinds())
+        assertEquals("2 steps, 2 min 4 s, collapse", open.work()?.description)
+        assertEquals(TranscriptItem.WorkEnd("worked/1/end", work = "worked/1", task = open.task().key), open.last())
+        assertEquals(listOf("$run/r1/0", "$run/r2/0"), open.rows().map { it.key })
+    }
+
+    // A pause and its "continue" are one task's story, not new things that the owner asked for: he reads one request, one
+    // state and one answer, and the pause stands among the steps, where it happened.
+    @Test
+    fun aTaskThatWasPausedAndContinuedStaysOneTaskWithOneState() {
+        val resumed = "7".repeat(32)
+        val report = "I stopped. I opened Viber. ${ConversationTexts.held(GoalHold.TOUCH)}"
+        val paused = listOf(
+            request(), started(), sent(1, 1), response(1, listOf("tap")), result(1, 1, "tap"), ended(0.3, 1, 2_000, end = EndReason.INTERRUPTED),
+            kestrel(KestrelLineKind.SAID, report),
         )
-        assertEquals(listOf("worked/1", "$run/r1/0", "$run/r2/0"), items(source(events, records = over, expanded = setOf("worked/1"))).rows().map { it.key })
+
+        val held = items(source(paused, live = true, opened = false, task = OpenTask(1, TaskState.PAUSED)))
+        assertEquals(listOf("OwnerWords", "Task", "KestrelWords", "Work"), held.kinds())
+        assertEquals(TaskState.PAUSED, held.task().state)
+        // The state says that it stopped and the buttons how to go on, so the report says neither again.
+        assertEquals("So far: I opened Viber.", held.filterIsInstance<TranscriptItem.KestrelWords>().single().words.text)
+        val plan = Checklist(listOf(ChecklistItem("c1", "Open Viber", ItemState.DONE, step = 1)))
+        val planned = items(source(paused, live = true, opened = false, task = OpenTask(1, TaskState.PAUSED), records = listOf(record(1, checklist = plan))))
+        assertTrue("a plan says better how far the task is", planned.none { it is TranscriptItem.KestrelWords })
+
+        val events = paused + listOf(
+            kestrel(KestrelLineKind.ASKED, ConversationTexts.CONTINUE_GOAL),
+            event(EventKind.OWNER_LINE, TurnSummary(ownerLine = OwnerLineKind.CONTINUED, channel = InputChannel.VOICE, text = "continue"), runId = null),
+            started(cause = RunCause.RESUME_INTERRUPTION, runId = resumed), sent(1, 1, resumed), response(1, listOf("tap"), runId = resumed), result(1, 1, "tap", runId = resumed),
+            kestrel(KestrelLineKind.SAID, "Almost there."), kestrel(KestrelLineKind.ANSWER, "Done."), ended(0.3, 1, 1_000, resumed),
+        )
+        val over = listOf(record(1).copy(end = EndReason.FINISHED))
+        val done = items(source(events, records = over, opened = false))
+        assertEquals(listOf("OwnerWords", "KestrelWords", "Task", "Answer", "Work"), done.kinds())
+        assertEquals("Almost there.", done.filterIsInstance<TranscriptItem.KestrelWords>().single().words.text)
+        assertEquals(TaskState.DONE to "2 steps, 3 s", done.task().state to done.work()?.text)
+        val moments = items(source(events, records = over)).filterIsInstance<TranscriptItem.Moment>().map { it.text }
+        assertEquals(listOf(TranscriptWords.INTERRUPTED, "I opened Viber.", TranscriptWords.ASKED_TO_CONTINUE, TranscriptWords.CONTINUED_ALOUD), moments)
+    }
+
+    // The question that waits is on its card, with its buttons; the transcript says it once the owner has answered.
+    @Test
+    fun theQuestionThatWaitsIsOnlyOnItsCard() {
+        val card = OwnerCard(4, "Which one?", listOf(CardChoice.Reply), question = 4, kind = QuestionKind.FREE)
+        val asking = listOf(request(), started(), sent(1, 1), response(1, listOf("ask_user")), kestrel(KestrelLineKind.ASKED, "Which one?"))
+        val waits = OpenTask(1, TaskState.WAITING_FOR_YOU)
+
+        assertEquals(listOf("OwnerWords", "Task", "Work", "Card"), items(source(asking, live = true, opened = false, card = card, task = waits)).kinds())
+        val answered = asking + event(EventKind.OWNER_LINE, TurnSummary(ownerLine = OwnerLineKind.ANSWERED, channel = InputChannel.TEXT, text = "The first"), runId = null)
+        assertEquals(listOf("OwnerWords", "KestrelQuestion", "OwnerWords", "Task", "Work"), items(source(answered, live = true, opened = false, task = OpenTask(1, TaskState.WORKING))).kinds())
+    }
+
+    // The last events of a stopped task can come after the next request: each still stands in its own task.
+    @Test
+    fun aLateEventOfOneTaskStaysInItAfterTheNextTasksRequest() {
+        val late = "8".repeat(32)
+        val events = listOf(
+            request(), started(), sent(1, 1), request(command = 2), response(1, listOf("tap")), result(1, 1, "tap"), kestrel(KestrelLineKind.ANSWER, "Stopped."),
+            event(EventKind.RUN_STARTED, TurnSummary(runKind = RunKind.AGENT, cause = RunCause.COMMAND), command = 2, runId = late), kestrel(KestrelLineKind.ANSWER, "Done.", command = 2),
+        )
+
+        val items = items(source(events, records = listOf(record(1).copy(end = EndReason.CANCELLED), record(2).copy(end = EndReason.FINISHED)), opened = false))
+
+        assertEquals(listOf("OwnerWords", "Task", "Answer", "Work", "OwnerWords", "Task", "Answer"), items.kinds())
+        assertEquals(listOf(TaskState.STOPPED, TaskState.DONE), items.filterIsInstance<TranscriptItem.Task>().map { it.state })
+    }
+
+    // The state says that Kestrel couldn't do it, so the answer below it says only why.
+    @Test
+    fun aFailedTasksAnswerSaysOnlyWhy() {
+        val events = listOf(request(), started(), ended(0.1, 1, 1_000, end = EndReason.FAILED_BY_MODEL), kestrel(KestrelLineKind.ANSWER, "I couldn't do it: the bank app asks for you."))
+
+        val items = items(source(events, records = listOf(record(1).copy(end = EndReason.FAILED_BY_MODEL))))
+
+        assertEquals("The bank app asks for you.", items.filterIsInstance<TranscriptItem.Answer>().single().words.text)
+        assertEquals(TaskState.COULD_NOT, items.task().state)
+    }
+
+    // The window of a long task may begin in its middle: the state then stands above what the window holds of it, once.
+    @Test
+    fun aTaskWhoseRequestIsOutsideTheWindowStillSaysItsState() {
+        val events = listOf(sent(7, 7), response(7, listOf("tap")), result(7, 7, "tap"), kestrel(KestrelLineKind.ANSWER, "Done."))
+
+        val items = items(source(events, atStart = false, records = listOf(record(1).copy(end = EndReason.UNVERIFIED)), opened = false))
+
+        assertEquals(listOf("Edge", "Task", "Answer", "Work"), items.kinds())
+        assertEquals(TaskState.NOT_CHECKED, items.task().state)
+    }
+
+    // The owner who reads a long task's early steps has its answer's event behind the window, but still its answer above them.
+    @Test
+    fun theAnswerStaysUnderTheStateWhenItsEventIsBehindTheWindow() {
+        val events = listOf(request(), started(), sent(1, 1), response(1, listOf("tap")), result(1, 1, "tap"))
+
+        val items = items(source(events, atEnd = false, records = listOf(record(1).copy(end = EndReason.FINISHED, answer = "Set the alarm."))))
+
+        assertEquals(listOf("OwnerWords", "Task", "Answer", "Work", "Row", "WorkEnd", "Edge"), items.kinds())
+        assertEquals("Set the alarm.", items.filterIsInstance<TranscriptItem.Answer>().single().words.text)
+    }
+
+    // A plan whose every part is done says nothing that a checked result does not; one that is not done tells what is left.
+    @Test
+    fun aFinishedPlanGoesWithTheStepsAndAnUnfinishedOneStays() {
+        fun kinds(state: ItemState, end: EndReason): List<String?> {
+            val plan = Checklist(listOf(ChecklistItem("c1", "Open Viber", state)))
+            val events = listOf(request(), started(), sent(1, 1), response(1, listOf("update_checklist")), result(1, 1, "update_checklist"), ended(0.1, 1, 1_000, end = end))
+            return items(source(events, records = listOf(record(1, checklist = plan).copy(end = end)), opened = false)).kinds()
+        }
+
+        assertEquals(listOf("OwnerWords", "Task", "Work"), kinds(ItemState.DONE, EndReason.FINISHED))
+        assertEquals(listOf("OwnerWords", "Task", "Checklist", "Work"), kinds(ItemState.SKIPPED, EndReason.FINISHED))
+        assertEquals(listOf("OwnerWords", "Task", "Checklist", "Work"), kinds(ItemState.DONE, EndReason.UNVERIFIED))
     }
 
     @Test
-    fun theAnswerSaysHowTheTaskEndedByItsRecord() {
+    fun theTasksStateSaysHowItEndedByItsRecord() {
         fun answer(run: EndReason, record: EndReason, live: Boolean = false, text: String = "The answer.") = items(
             source(
                 listOf(request(), started(), ended(0.1, 1, 1_000, end = run), kestrel(KestrelLineKind.ANSWER, text)),
@@ -162,17 +291,18 @@ class TranscriptItemsTest {
                 live = live,
             ),
         )
-        fun outcome(run: EndReason, record: EndReason) = answer(run, record).filterIsInstance<TranscriptItem.Answer>().single().outcome
+        fun state(run: EndReason, record: EndReason) = answer(run, record).task().state
 
-        assertEquals(TaskOutcome.DONE, outcome(EndReason.FINISHED, EndReason.FINISHED))
-        assertEquals(TaskOutcome.NOT_VERIFIED, outcome(EndReason.UNVERIFIED, EndReason.UNVERIFIED))
-        assertEquals(TaskOutcome.STOPPED, outcome(EndReason.INTERRUPTED, EndReason.CANCELLED))
+        assertEquals(TaskState.DONE, state(EndReason.FINISHED, EndReason.FINISHED))
+        assertEquals(TaskState.NOT_CHECKED, state(EndReason.UNVERIFIED, EndReason.UNVERIFIED))
+        assertEquals(TaskState.STOPPED, state(EndReason.INTERRUPTED, EndReason.CANCELLED))
+        assertEquals(TaskState.COULD_NOT, state(EndReason.STUCK, EndReason.STUCK))
         assertEquals(listOf(true, false), listOf(true, false).map { live -> answer(EndReason.FINISHED, EndReason.FINISHED, live).filterIsInstance<TranscriptItem.Answer>().single().newest })
         val long = answer(EndReason.UNVERIFIED, EndReason.UNVERIFIED, text = "x".repeat(Chunks.CHARS + 1))
-        assertEquals(TaskOutcome.NOT_VERIFIED, long.filterIsInstance<TranscriptItem.Outcome>().single().outcome)
-        // A request without a run, such as "remember", is no task.
+        assertEquals(TaskState.NOT_CHECKED, long.task().state)
+        // A reply without a run, such as to "remember", did nothing that could be checked.
         val remembered = items(source(listOf(request(), kestrel(KestrelLineKind.ANSWER, "I'll remember that.")), records = listOf(record(1).copy(end = EndReason.FINISHED))))
-        assertEquals(null, remembered.filterIsInstance<TranscriptItem.Answer>().single().outcome)
+        assertEquals(TaskState.ANSWERED to null, remembered.task().state to remembered.work())
     }
 
     // Spec 22.2.1 items 2 and 4 (plan 8C): the input's row says how many of the owner's files the run used and lists them
@@ -188,11 +318,11 @@ class TranscriptItemsTest {
         val closed = items(source(events)).rows()
         val open = items(source(events, expanded = setOf("${input.seq}", "${arrived.seq}")))
 
-        assertEquals("What the model got first · used 1 instruction", closed.first().text)
-        assertEquals("Your instructions arrived: telegram", closed.last().text)
+        assertEquals("${TranscriptWords.INPUT} · used 1 instruction", closed.first().text)
+        assertEquals("Read your instructions: telegram", closed.last().text)
         assertEquals(listOf(travel, telegram), open.filterIsInstance<TranscriptItem.Reference>().map { it.reference })
         assertEquals("travel · instructions/travel.instructions.md", TranscriptWords.reference(travel.path))
-        assertEquals("What the model got first · used 2 instructions", TranscriptWords.input(2))
+        assertEquals("${TranscriptWords.INPUT} · used 2 instructions", TranscriptWords.input(2))
         assertEquals(TranscriptWords.INPUT, TranscriptWords.input(0))
     }
 
@@ -208,10 +338,10 @@ class TranscriptItemsTest {
 
         val items = items(source(events))
 
-        assertEquals(listOf("OwnerWords", "Row", "Row", "Row", "KestrelWords", "Note", "Answer", "Footer"), items.map { it::class.simpleName })
+        assertEquals(listOf("OwnerWords", "KestrelWords", "Note", "Task", "Answer", "Work", "Row", "Row", "Row", "Footer", "WorkEnd"), items.kinds())
         assertEquals(items.size, items.map { it.key }.distinct().size)
         assertEquals(listOf(TranscriptWords.INPUT, TranscriptWords.message(MessageKind.STEERING)), items.rows().filter { it.step == null }.map { it.text })
-        assertEquals("GPT-6 Luna · 1 step · 2.1 s · 0.30 credits", (items.last() as TranscriptItem.Footer).text)
+        assertEquals("GPT-6 Luna · 1 step · 2.1 s · 0.30 credits", items.filterIsInstance<TranscriptItem.Footer>().single().text)
     }
 
     // Review M3 of plan 8B: a rebuild for a new event parses only the new Markdown; the items that were there keep theirs.
@@ -231,10 +361,10 @@ class TranscriptItemsTest {
         assertEquals(first.filterIsInstance<TranscriptItem.KestrelWords>().first(), second.filterIsInstance<TranscriptItem.KestrelWords>().first())
     }
 
-    // Spec 22.2.1: `4 · tapped "Send" (Button) → another screen · 2.1 s · 0.3 credits`, with its status, and a description
-    // that TalkBack and Voice Access read.
+    // Spec 22.2.1: a step's row says in plain words what Kestrel did, with a description that TalkBack and Voice Access read;
+    // its number, status, time and cost are the first line of what it opens into.
     @Test
-    fun aStepRowReadsLikeItsResultLineWithItsTimeCostAndStatus() {
+    fun aStepRowSaysWhatKestrelDidAndOpensIntoItsNumberStatusTimeAndCost() {
         val request = sent(1, 4)
         val events = listOf(request(), started(), request, response(1, listOf("tap")), result(1, 4, "tap"))
 
@@ -242,11 +372,10 @@ class TranscriptItemsTest {
 
         assertEquals("$run/r1/0", row.key)
         assertEquals(4, row.step)
-        assertEquals("tapped \"Send\" (Button) → another screen.", row.text)
-        assertEquals(RowStatus.DONE, row.status)
-        assertEquals(2.1, row.seconds!!, 1e-9)
-        assertEquals("0.30 credits", row.cost)
-        assertEquals("Step 4, tapped \"Send\" (Button) → another screen., done, expand", row.description)
+        assertEquals("Tapped \"Send\"", row.text)
+        assertEquals(RowStatus.DONE to null, row.status to row.failed)
+        assertEquals("Step 4, Tapped \"Send\", done, expand", row.description)
+        assertEquals(listOf("Step 4 · done · 2.1 s · 0.30 credits"), items(source(events, expanded = setOf(row.key))).abouts())
     }
 
     // Spec 22.2.1: 3 or more steps in a row that only read the screen fold into one row, which expands to them; fewer stay.
@@ -264,9 +393,9 @@ class TranscriptItemsTest {
         val folded = items(source(events)).rows()
         val open = items(source(events, expanded = setOf(fold))).rows()
 
-        assertEquals(listOf(TranscriptWords.fold(4), "tapped \"Send\" (Button) → another screen.", scroll, scroll), folded.map { it.text })
+        assertEquals(listOf(TranscriptWords.fold(4), "Tapped \"Send\"", "Scrolled down", "Scrolled down"), folded.map { it.text })
         assertEquals(fold, folded.first().key)
-        assertEquals(listOf(TranscriptWords.fold(4)) + List(4) { scroll }, open.take(5).map { it.text })
+        assertEquals(listOf(TranscriptWords.fold(4)) + List(4) { "Scrolled down" }, open.take(5).map { it.text })
         assertTrue(open.drop(1).take(4).all { it.nested })
     }
 
@@ -284,7 +413,8 @@ class TranscriptItemsTest {
 
         val items = items(source(events))
 
-        assertEquals(listOf("Routine 'Viber late'", "Agent", "Resumed after the restart"), items.filterIsInstance<TranscriptItem.RunHeading>().map { it.text })
+        val headings = listOf("Steps of your routine 'Viber late'", "The routine didn't fit, so Kestrel went on by itself", "Steps after the restart")
+        assertEquals(headings, items.filterIsInstance<TranscriptItem.RunHeading>().map { it.text })
         assertEquals(listOf(1, 1, 1), items.rows().map { it.step })
         assertEquals(items.size, items.map { it.key }.distinct().size)
     }
@@ -302,10 +432,10 @@ class TranscriptItemsTest {
             kestrel(KestrelLineKind.ANSWER, "Done."), ended(0.8, 2, 4_000),
         )
 
-        val items = items(source(events))
-        val steps = items.rows().filter { it.step != null }
+        val steps = items(source(events)).rows().filter { it.step != null }
+        val open = items(source(events, expanded = steps.map { it.key }.toSet()))
 
-        assertEquals(listOf("0.50 credits", null, "0.30 credits"), steps.map { it.cost })
+        assertEquals(listOf("Step 1 · done · 2.1 s · 0.50 credits", "Step 1 · not run · 0.3 s", "Step 2 · invalid call · 1.8 s · 0.30 credits"), open.abouts())
         assertEquals(listOf(RowStatus.DONE, RowStatus.NOT_RUN, RowStatus.INVALID), steps.map { it.status })
         assertEquals(TranscriptWords.NO_USABLE_CALL, steps.last().text)
     }
@@ -324,7 +454,7 @@ class TranscriptItemsTest {
 
         assertEquals(Triple(TranscriptWords.WAITING, RowStatus.WAITING, 10_000L), Triple(row.text, row.status, row.waitingSince))
         assertEquals("Step 1, ${TranscriptWords.WAITING}, expand", row.description)
-        assertEquals("tap" to RowStatus.RUNNING, running.text to running.status)
+        assertEquals(TranscriptWords.ACTING to RowStatus.RUNNING, running.text to running.status)
         assertEquals(Triple(TranscriptWords.NO_RESPONSE, RowStatus.FAILED, null), Triple(past.text, past.status, past.waitingSince))
     }
 
@@ -347,9 +477,9 @@ class TranscriptItemsTest {
         assertEquals(listOf(RowStatus.DONE, RowStatus.FAILED, RowStatus.DONE), steps.map { it.status })
         assertEquals(TranscriptWords.NO_RESPONSE, steps[1].text)
         assertTrue(steps.none { it.waitingSince != null })
-        val notice = items.indexOfFirst { it is TranscriptItem.Notice && it.text == TranscriptWords.INTERRUPTED }
+        val notice = items.indexOfFirst { it is TranscriptItem.Moment && it.text == TranscriptWords.INTERRUPTED }
         assertTrue(items[notice + 1] is TranscriptItem.RunHeading)
-        assertTrue((items.last() as TranscriptItem.Footer).text.endsWith(TranscriptWords.cost(CostUnit.CREDITS, 0.4 + 0.3, 0, estimated = false)))
+        assertTrue(items.filterIsInstance<TranscriptItem.Footer>().single().text.endsWith(TranscriptWords.cost(CostUnit.CREDITS, 0.4 + 0.3, 0, estimated = false)))
     }
 
     // Plan 8B: a step row's key is its step's own, its run and its request, so that it keeps its key and its expanded
@@ -419,12 +549,15 @@ class TranscriptItemsTest {
         val events = listOf(
             request(), started(), sent(1, 1), response(1, listOf("tap")), result(1, 1, "tap", CallStatus.CANCELLED),
             sent(2, 2), event(EventKind.REQUEST_FAILED, TurnSummary(request = 2, failure = RequestFailure.TIMEOUT)),
+            sent(3, 3), event(EventKind.REQUEST_FAILED, TurnSummary(request = 3, failure = RequestFailure.CANCELLED)),
         )
 
         val rows = items(source(events)).rows()
 
         assertEquals(RowStatus.CANCELLED, rows[0].status)
         assertEquals(TranscriptWords.requestFailed(RequestFailure.TIMEOUT) to RowStatus.FAILED, rows[1].text to rows[1].status)
+        // A request that the end of the task cut is no failure.
+        assertEquals(TranscriptWords.CUT to RowStatus.CANCELLED, rows[2].text to rows[2].status)
     }
 
     // Spec 22.2.1: an expanded row shows what the model sent with its text and thinking, the safety check's decision, what
@@ -464,7 +597,7 @@ class TranscriptItemsTest {
         assertTrue(timing.contains(TranscriptWords.shrunk(listOf(0, 1, 2))))
         assertTrue(timing.contains(TranscriptWords.leftOut(2)))
         assertEquals("This request carried the first screen and steps 1–2 as their one-line summaries.", TranscriptWords.shrunk(listOf(0, 1, 2)))
-        assertTrue(page.items.any { it is TranscriptItem.Decision && it.text == TranscriptWords.decision(DecisionKind.CONFIRM, DecisionAnswer.YES) })
+        assertTrue(page.items.any { it is TranscriptItem.Moment && it.text == TranscriptWords.decision(DecisionKind.CONFIRM, DecisionAnswer.YES) })
     }
 
     // Plan 9A, Task 6, behaviour 2: the request after a compaction names, once, the steps that it carried shrunk or left
@@ -559,9 +692,9 @@ class TranscriptItemsTest {
         assertTrue(TranscriptWords.READ_FAILED in unread && TranscriptWords.LOADING !in unread)
     }
 
-    // Spec 22.2.1: the checklist stands where the model first set it, and a pinned model that fell back says so once.
+    // Spec 22.2.1: the plan stands below the task's state, and a pinned model that fell back says so once.
     @Test
-    fun theChecklistStandsWhereTheModelFirstSetItAndAFallBackIsSaidOnce() {
+    fun thePlanStandsBelowTheTasksStateAndAFallBackIsSaidOnce() {
         val checklist = Checklist(listOf(ChecklistItem("c1", "Open Viber", ItemState.DONE, step = 1)))
         val events = listOf(
             request(), started(choice = RunChoice.FELL_BACK), sent(1, 1), response(1, listOf("update_checklist")), result(1, 1, "update_checklist", words = "saved."),
@@ -569,9 +702,8 @@ class TranscriptItemsTest {
         )
 
         val items = items(source(events, records = listOf(record(1, checklist = checklist))))
-        val row = items.indexOfFirst { it is TranscriptItem.Row && it.step == 1 }
 
-        assertEquals(TranscriptItem.Checklist("checklist/1", listOf(ChecklistRow("Open Viber", ItemState.DONE)), done = 1), items[row + 1])
+        assertEquals(TranscriptItem.Checklist("checklist/1", listOf(ChecklistRow("Open Viber", ItemState.DONE)), done = 1), items.takeWhile { it !is TranscriptItem.Work }.last())
         assertEquals(1, items.count { it is TranscriptItem.Notice && it.text == TranscriptWords.FELL_BACK })
     }
 
@@ -619,11 +751,11 @@ class TranscriptItemsTest {
         val items = items(source(emptyList(), records = listOf(record), firstEventCommand = null))
 
         assertEquals(
-            listOf("OwnerWords", "LeftOut", "KestrelQuestion", "OwnerWords", "KestrelWords", "OwnerWords", "OwnerWords", "OwnerWords", "Note", "Checklist", "Answer"),
-            items.map { it::class.simpleName },
+            listOf("OwnerWords", "LeftOut", "KestrelQuestion", "OwnerWords", "KestrelWords", "OwnerWords", "OwnerWords", "Note", "Task", "Checklist", "Answer", "Work", "Moment", "WorkEnd"),
+            items.kinds(),
         )
         assertEquals(
-            listOf(OwnerLine.COMMAND, OwnerLine.ANSWER, OwnerLine.STEERING, OwnerLine.TOO_LATE, OwnerLine.CONTINUE),
+            listOf(OwnerLine.COMMAND, OwnerLine.ANSWER, OwnerLine.STEERING, OwnerLine.TOO_LATE),
             items.filterIsInstance<TranscriptItem.OwnerWords>().map { it.kind },
         )
         assertFalse(items.joinToString().let { it.contains("trip") || it.contains("Friday") || it.contains("train") })
@@ -666,7 +798,7 @@ class TranscriptItemsTest {
         assertTrue(items.filterIsInstance<TranscriptItem.KestrelWords>().single().words.blocks.isNotEmpty())
         val chunks = items.filterIsInstance<TranscriptItem.Chunk>()
         assertTrue(chunks.none { it.mono } && chunks.all { it.text.length <= Chunks.CHARS })
-        assertEquals(listOf("record/1/answer", "${events.last().seq}"), chunks.map { it.key.substringBeforeLast('/') }.distinct())
+        assertEquals(listOf("${events.last().seq}", "record/1/answer"), chunks.map { it.key.substringBeforeLast('/') }.distinct())
         assertTrue(items.none { it is TranscriptItem.Answer })
     }
 
@@ -694,7 +826,7 @@ class TranscriptItemsTest {
         val items = items(source(turn + suggested))
 
         assertEquals(9L, suggested.seq)
-        assertEquals(listOf("OwnerWords", "Answer", "Footer", "Suggestions"), items.map { it::class.simpleName })
-        assertEquals(TranscriptItem.Suggestions(key = "9", ids = listOf("s1", "s2")), items.last())
+        assertEquals(listOf("OwnerWords", "Task", "Answer", "Suggestions", "Work", "Footer", "WorkEnd"), items.kinds())
+        assertEquals(TranscriptItem.Suggestions(key = "9", ids = listOf("s1", "s2")), items[3])
     }
 }

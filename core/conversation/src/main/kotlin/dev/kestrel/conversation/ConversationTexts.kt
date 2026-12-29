@@ -79,6 +79,13 @@ object ConversationTexts {
     }
 
     /**
+     * A held goal's report without its end, how to go on ([held]), for the screen, whose buttons say that; it is empty when the
+     * words say nothing else.
+     */
+    fun withoutHowToGoOn(report: String): String =
+        GoalHold.entries.map(::held).distinct().fold(report) { words, end -> words.removeSuffix(end) }.trimEnd()
+
+    /**
      * The end of a final reply that names the steering that came too late for the goal (plan 7A's "Interfaces for 7B"),
      * with a space before it; empty when none did. It names each message in its record's form, because the final words
      * are the record's answer (review of plan 7B: C1).
@@ -86,7 +93,7 @@ object ConversationTexts {
     fun tooLate(messages: List<SteeringMessage>): String {
         if (messages.isEmpty()) return ""
         val them = if (messages.size == 1) "it" else "them"
-        return " I got ${messages.joinToString(" and ") { "'${it.recorded}'" }} too late to act on $them; say $them again as a new command."
+        return " I got ${messages.joinToString(" and ") { "'${it.recorded}'" }} too late to act on $them; say $them again as a new task."
     }
 
     /** What Kestrel says at once to a steering message that came after the goal had given its final words. */

@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -101,7 +102,7 @@ class PastConversationsTest {
 
         openList(TypedTests.marker)
         awaitRow(fixture)
-        compose.onNode(hasText(TypedTests.text(R.string.past_delete)) and hasAnyAncestor(hasTestTag(pastRowTag(fixture)))).performClick()
+        compose.onNode(hasContentDescription(TypedTests.text(R.string.past_delete)) and hasAnyAncestor(hasTestTag(pastRowTag(fixture)))).performClick()
         confirmDelete()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(pastRowTag(fixture)).fetchSemanticsNodes().isEmpty() }
         assertTrue(runBlocking { graph.conversationStore.list() }.none { it.id == fixture })

@@ -238,7 +238,10 @@ internal class ConversationScreenViewModel(private val graph: AppGraph, saved: S
      * The microphone (design 10.1): as the side key does, Kestrel listens if it is off and waits for one command. The
      * screen's arm ends with the end of this tap's own listening (review M1 of Task 8).
      */
-    fun listen() = model.listened(graph.listening::assist)
+    fun listen() {
+        val asked = card.value?.takeIf { it.answersAloud }
+        if (asked != null) choose(asked, CardChoice.Speak) else model.listened(graph.listening::assist)
+    }
 
     fun newConversation() = model.newConversation()
 

@@ -2,24 +2,29 @@ package dev.kestrel.app.conversation.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,13 +33,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
+import dev.kestrel.app.clockForm
 import dev.kestrel.conversation.model.ConversationId
 import kotlinx.coroutines.delay
+import java.time.Instant
 import java.time.ZoneId
 
 /** The list's search field, by which the device tests find it. */
@@ -87,7 +102,7 @@ internal fun PastPages(
     }
     val shown = state.opened
     if (shown == null) {
-        PastListPage(past, state, actions.query, notice, openCard, onOpen = actions.open, onDelete = actions.askDelete, onBack = actions.back)
+        PastListPage(past, state, zone, nowWall, actions.query, notice, openCard, onOpen = actions.open, onDelete = actions.askDelete, onBack = actions.back)
     } else {
         PastTranscriptPage(
             page, host, zone, nowWall, notice, openCard,
@@ -125,6 +140,8 @@ private sealed interface Loaded<out T> {
 private fun PastListPage(
     past: PastConversations,
     state: PastPagesState,
+    zone: ZoneId,
+    nowWall: () -> Long,
     onQuery: (String) -> Unit,
     @StringRes notice: Int?,
     openCard: @Composable () -> Unit,
@@ -146,13 +163,7 @@ private fun PastListPage(
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         TopRow(stringResource(R.string.past_title), onBack)
         openCard()
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQuery,
-            modifier = Modifier.fillMaxWidth().testTag(PAST_SEARCH_TAG),
-            placeholder = { Text(stringResource(R.string.past_search)) },
-            singleLine = true,
-        )
+        SearchField(query, onQuery)
         notice?.let { Note(it) }
         val loaded = rows
         if (loaded is Loaded.Waiting) {
@@ -165,8 +176,11 @@ private fun PastListPage(
                 is PastListing.Rows -> if (listing.rows.isEmpty()) {
                     Note(if (query.isBlank()) R.string.past_empty else R.string.past_none_found)
                 } else {
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listing.rows, key = { it.id.value }) { row -> PastRowCard(row, deletable = !reading && state.deletable(row.id), onOpen, onDelete) }
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+                        for (day in PastList.days(listing.rows, zone, nowWall())) {
+                            item(key = "day ${day.rows.first().id.value}") { DayTitle(day.title) }
+                            items(day.rows, key = { it.id.value }) { row -> PastRowCard(row, zone, deletable = !reading && state.deletable(row.id), onOpen, onDelete) }
+                        }
                     }
                 }
             }
@@ -174,20 +188,31 @@ private fun PastListPage(
     }
 }
 
+@Composable
+internal fun DayTitle(title: String) = Text(
+    title, Modifier.padding(top = 20.dp, bottom = 4.dp).semantics { heading() }, style = ConversationLook.quiet, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium,
+)
+
 // A row's Delete waits while its deletion runs and while the list is read again (review B-N2 of plan 7F): a row that stays
 // on the screen during the read may be one that the owner has just deleted.
 @Composable
-private fun PastRowCard(row: PastRow, deletable: Boolean, onOpen: (ConversationId) -> Unit, onDelete: (ConversationId) -> Unit) {
-    Card(onClick = { onOpen(row.id) }, modifier = Modifier.fillMaxWidth().testTag(pastRowTag(row.id))) {
-        Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp)) {
-            Text(row.date, style = MaterialTheme.typography.labelMedium)
-            Text(row.request, style = MaterialTheme.typography.bodyLarge)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(pluralStringResource(R.plurals.past_commands, row.commands, row.commands), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { onDelete(row.id) }, enabled = deletable) { Text(stringResource(R.string.past_delete)) }
-            }
+internal fun PastRowCard(row: PastRow, zone: ZoneId, deletable: Boolean, onOpen: (ConversationId) -> Unit, onDelete: (ConversationId) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().testTag(pastRowTag(row.id)).clickable(role = Role.Button) { onOpen(row.id) }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(row.request, style = ConversationLook.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${LocalContext.current.clockForm.time(Instant.ofEpochMilli(row.atWall).atZone(zone))} · ${pluralStringResource(R.plurals.past_commands, row.commands, row.commands)}",
+                style = ConversationLook.small,
+                color = ConversationLook.muted,
+            )
         }
+        val delete = stringResource(R.string.past_delete)
+        IconButton(onClick = { onDelete(row.id) }, Modifier.semantics { contentDescription = delete }, enabled = deletable) { Glyph(Glyphs.BIN) }
     }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 // A past conversation's page, as [page] says: its body is read, it is gone, or it is shown with its transcript.
@@ -229,16 +254,33 @@ private fun PastTranscriptPage(
 }
 
 @Composable
-private fun TopRow(title: String, onBack: () -> Unit) {
+internal fun TopRow(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text(stringResource(R.string.past_back)) }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        val back = stringResource(R.string.past_back)
+        IconButton(onClick = onBack, Modifier.offset(x = (-12).dp).semantics { contentDescription = back }) { Glyph(Glyphs.BACK) }
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     }
 }
 
+// The search in the same surface as the conversation's field.
+@Composable
+internal fun SearchField(query: String, onQuery: (String) -> Unit) = TextField(
+    value = query,
+    onValueChange = onQuery,
+    modifier = Modifier.fillMaxWidth().testTag(PAST_SEARCH_TAG),
+    placeholder = { Text(stringResource(R.string.past_search), style = ConversationLook.text) },
+    textStyle = ConversationLook.text,
+    singleLine = true,
+    shape = RoundedCornerShape(24.dp),
+    colors = TextFieldDefaults.colors(
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+    ),
+)
+
 @Composable
 private fun Note(@StringRes text: Int) {
-    Text(stringResource(text), Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(text), Modifier.padding(vertical = 12.dp), style = ConversationLook.quiet, color = ConversationLook.muted)
 }
 
 /**
