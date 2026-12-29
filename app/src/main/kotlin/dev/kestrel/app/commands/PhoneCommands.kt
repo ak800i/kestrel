@@ -18,6 +18,7 @@ internal fun phoneCommands(environment: CommandEnvironment): CommandPart = Phone
 internal class PhoneCommands(private val environment: CommandEnvironment) : CommandPart {
     private val apps = AppCommands(environment)
     private val device = DeviceCommands(environment)
+    private val brightness = BrightnessCommands(environment)
     private val calls = CallCommands.create(environment)
     private val numbers = NumberCopier(environment)
     private val emergency = EmergencyGuard(environment.context, environment.targets, environment.screen)
@@ -34,6 +35,7 @@ internal class PhoneCommands(private val environment: CommandEnvironment) : Comm
             PhoneCommand.CircleToSearch -> circleToSearch(screen.system.systemActions()) { screen.system.systemAction(it) }
             is PhoneCommand.OpenApp -> apps.open(screen, command, conversation)
             is PhoneCommand.Radio -> device.radio(screen, command.radio, command.on)
+            is PhoneCommand.Brightness -> brightness.move(screen, command.target)
             is PhoneCommand.Magnify -> device.magnify(screen, command.action)
             is PhoneCommand.Pan -> device.pan(screen, command.direction)
             // While the screen is magnified, "scroll" without a target moves the magnified area (design D10).

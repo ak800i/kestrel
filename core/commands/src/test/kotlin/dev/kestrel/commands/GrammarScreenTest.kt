@@ -123,11 +123,19 @@ class GrammarScreenTest {
         "check it please" to Command.Check(null, on = true),
         // Sliders.
         "increment 4" to Command.Slider(increase = true, target = number(4)),
-        "increase Brightness" to Command.Slider(increase = true, target = label("Brightness")),
+        "increase Contrast" to Command.Slider(increase = true, target = label("Contrast")),
         "decrement 4" to Command.Slider(increase = false, target = number(4)),
         "decrease the slider" to Command.Slider(increase = false, target = label("the slider")),
         "increment" to Command.Slider(increase = true, target = null),
         "decrease" to Command.Slider(increase = false, target = null),
+        "set Contrast to 50 percent" to Command.SetSlider(label("Contrast"), 50),
+        "Set the game volume to 50%, please." to Command.SetSlider(label("the game volume"), 50),
+        "increase Contrast to 80 percent" to Command.SetSlider(label("Contrast"), 80),
+        "turn Contrast to the max" to Command.SetSlider(label("Contrast"), 100),
+        "turn Contrast all the way down" to Command.SetSlider(label("Contrast"), 0),
+        "set Text size to the minimum" to Command.SetSlider(label("Text size"), 0),
+        "set 4 to half" to Command.SetSlider(number(4), 50),
+        "set Contrast to 150 percent" to Command.SetSlider(label("Contrast"), 150),
         // Numbers and labels.
         "show numbers" to Command.ShowNumbers,
         "show the numbers" to Command.ShowNumbers,
@@ -176,6 +184,12 @@ class GrammarScreenTest {
         for (said in listOf(
             "Save",
             "Send later",
+            // Without "set", or with a bare number, it is a command only where a slider has that name ([SliderPhrase]).
+            "Contrast max",
+            "HBO Max",
+            "set the alarm to 7",
+            "set it to max",
+            "set Contrast",
             "play",
             "pause",
             "help",

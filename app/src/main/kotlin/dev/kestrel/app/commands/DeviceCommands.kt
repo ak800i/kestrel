@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Direction
+import dev.kestrel.commands.LevelTarget
 import dev.kestrel.commands.MagnifyAction
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
@@ -48,7 +49,7 @@ internal class DeviceCommands(environment: CommandEnvironment) {
 
     /** The commands that work without Kestrel's accessibility service: volume, mute, silence and the media keys. */
     suspend fun withoutScreen(command: Command): CommandResult? = when (command) {
-        is PhoneCommand.Volume -> volume(command.stream, command.up)
+        is PhoneCommand.Volume -> volume(command.stream, command.target)
         is PhoneCommand.Mute -> mute(command.stream, command.on)
         PhoneCommand.Silence -> silence()
         is PhoneCommand.Media -> media(command.play)
@@ -243,21 +244,39 @@ internal class DeviceCommands(environment: CommandEnvironment) {
         }
 
     /**
-     * Volume up or down by one step of the stream (design D10): the stream that the owner names, else the call stream
-     * during another app's call and the media stream otherwise. Android's own volume panel shows the change.
+     * Volume up or down by one step of the stream (design D10) or by an amount, or to a level of it: the stream that the owner names, else
+     * the call stream during another app's call and the media stream otherwise. Android's own volume panel shows the change.
      */
-    private suspend fun volume(kind: StreamKind?, up: Boolean): CommandResult {
+    private suspend fun volume(kind: StreamKind?, target: LevelTarget): CommandResult {
+        val percent = when (target) {
+            is LevelTarget.Step -> null
+            is LevelTarget.Level -> target.percent
+            is LevelTarget.Change -> target.percent
+        }
+        if (percent != null && percent !in 0..100) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_SUCH_LEVEL)
         val audio = audio ?: return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.VOLUME_NOT_CHANGED)
         val stream = streamOf(kind, audio.mode)
+        val range = audio.getStreamMinVolume(stream)..audio.getStreamMaxVolume(stream)
         val before = audio.getStreamVolume(stream)
+        val wanted = when (target) {
+            // Android chooses the size of a step.
+            is LevelTarget.Step -> before
+            is LevelTarget.Level -> levelIndex(target.percent, range)
+            is LevelTarget.Change -> changedIndex(before, target, range)
+        }
         try {
-            adjust(audio, stream, if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER)
+            if (target is LevelTarget.Step) {
+                adjust(audio, stream, if (target.up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER)
+            } else {
+                audio.setStreamVolume(stream, wanted, 0)
+                SHOW_PANEL.let { (change, flags) -> audio.adjustStreamVolume(stream, change, flags) }
+            }
         } catch (e: SecurityException) {
             return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.RINGER_WHILE_SILENT)
         }
         delay(READ_BACK_MILLIS)
         val after = audio.getStreamVolume(stream)
-        return volumeResult(before, after, audio.getStreamMinVolume(stream), audio.getStreamMaxVolume(stream), up)
+        return if (target is LevelTarget.Step) volumeResult(before, after, range.first, range.last, target.up) else levelResult(before, after, wanted, range)
     }
 
     /**
@@ -341,15 +360,19 @@ internal class DeviceCommands(environment: CommandEnvironment) {
 
     /**
      * Magnification (design D10): "zoom in" magnifies 2 times at the screen's centre, and one step more, up to 8 times,
-     * while the screen is magnified; "zoom out" goes one step back and ends at 1; "stop magnification" ends it.
+     * while the screen is magnified; "zoom in all the way" goes to 8 times at once; "zoom out" goes one step back and ends
+     * at 1; "stop magnification" ends it.
      */
     suspend fun magnify(screen: ScreenSession, action: MagnifyAction): CommandResult {
         val scale = screen.actions.zoomScale
         val result = when (action) {
-            MagnifyAction.IN -> when {
-                scale <= 1f -> screen.screenBounds.let { screen.actions.zoom(FIRST_SCALE, it.centerX, it.centerY) }
-                scale >= MAX_SCALE -> return CommandResult(Outcome.DONE, show = PhoneCommandTexts.MOST_MAGNIFIED)
-                else -> zoomAround(screen, minOf(MAX_SCALE, scale.toInt() + 1f))
+            MagnifyAction.IN, MagnifyAction.IN_FULLY -> {
+                val fully = action == MagnifyAction.IN_FULLY
+                when {
+                    scale <= 1f -> screen.screenBounds.let { screen.actions.zoom(if (fully) MAX_SCALE else FIRST_SCALE, it.centerX, it.centerY) }
+                    scale >= MAX_SCALE -> return CommandResult(Outcome.DONE, show = PhoneCommandTexts.MOST_MAGNIFIED)
+                    else -> zoomAround(screen, if (fully) MAX_SCALE else minOf(MAX_SCALE, scale.toInt() + 1f))
+                }
             }
             MagnifyAction.OUT -> when {
                 scale <= 1f -> return CommandResult(Outcome.FAILED, show = PhoneCommandTexts.NOT_MAGNIFIED)
@@ -451,7 +474,10 @@ internal class DeviceCommands(environment: CommandEnvironment) {
          * that asks for the panel while the panel is hidden (inv-oneui-a71, 2).
          */
         fun adjustments(direction: Int): List<Pair<Int, Int>> =
-            listOf(direction to 0, AudioManager.ADJUST_SAME to AudioManager.FLAG_SHOW_UI)
+            listOf(direction to 0, SHOW_PANEL)
+
+        // The call of adjustStreamVolume that changes nothing and shows Android's volume panel.
+        private val SHOW_PANEL = AudioManager.ADJUST_SAME to AudioManager.FLAG_SHOW_UI
 
         // Whether [name] is [radio]'s name, alone or after "use", in folded words, before a comma that may add a detail.
         private fun isRadioName(name: String, radio: RadioKind): Boolean {
@@ -663,6 +689,42 @@ internal class DeviceCommands(environment: CommandEnvironment) {
             !up && before <= min -> CommandResult(Outcome.DONE, show = PhoneCommandTexts.LOWEST)
             // Do Not Disturb, or Android 17's limits on volume changes from the background (research r16).
             else -> CommandResult(Outcome.FAILED, show = PhoneCommandTexts.VOLUME_NOT_CHANGED)
+        }
+
+        /**
+         * The level of a stream with the levels [range] that is nearest to [percent] of the slider that Android shows, which
+         * runs from the lowest level that Android allows to the highest. Only 0 percent silences a stream.
+         */
+        fun levelIndex(percent: Int, range: IntRange): Int {
+            val index = range.first + ((range.last - range.first) * percent / 100f).roundToInt()
+            return if (percent > 0) maxOf(index, 1) else index
+        }
+
+        /** The level of a stream after [change] from [before], at least one level away, within the levels [range]. */
+        fun changedIndex(before: Int, change: LevelTarget.Change, range: IntRange): Int {
+            val levels = maxOf(1, ((range.last - range.first) * change.percent / 100f).roundToInt())
+            return (if (change.up) before + levels else before - levels).coerceIn(range)
+        }
+
+        /**
+         * What a change to the level [wanted] ended with, read back from Android. Android may leave the volume where it was,
+         * or on the way, as with its warning about loud headphones, Do Not Disturb or its limits in the background.
+         */
+        fun levelResult(before: Int, after: Int, wanted: Int, range: IntRange): CommandResult = when {
+            after == wanted && after != before -> CommandResult(Outcome.DONE, repeatable = true)
+            after == wanted -> CommandResult(
+                Outcome.DONE,
+                show = when (after) {
+                    range.last -> PhoneCommandTexts.HIGHEST
+                    range.first -> PhoneCommandTexts.LOWEST
+                    else -> PhoneCommandTexts.SAME_LEVEL
+                },
+            )
+            after == before -> CommandResult(Outcome.FAILED, show = PhoneCommandTexts.VOLUME_NOT_CHANGED)
+            else -> CommandResult(
+                Outcome.FAILED,
+                show = PhoneCommandTexts.volumeStopped(((after - range.first) * 100f / (range.last - range.first)).roundToInt()),
+            )
         }
 
         /** Why Kestrel does not mute the stream of [kind], or null when it may. */

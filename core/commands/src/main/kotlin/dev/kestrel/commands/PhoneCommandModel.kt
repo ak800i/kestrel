@@ -7,7 +7,27 @@ enum class RadioKind { WIFI, BLUETOOTH }
 
 enum class StreamKind { MEDIA, RING, ALARM, CALL, NOTIFICATION }
 
-enum class MagnifyAction { IN, OUT, STOP }
+/** Where a command moves a volume or the brightness. */
+sealed interface LevelTarget {
+    /** One step, whose size Android chooses; only for a volume. */
+    data class Step(val up: Boolean) : LevelTarget
+
+    /**
+     * A share of the range, from the lowest level that Android allows (0) to the highest (100). The
+     * grammar passes on a number above 100 as the owner said it, and the executor answers it.
+     */
+    data class Level(val percent: Int) : LevelTarget
+
+    /** A move by [percent] of the range from where it is. */
+    data class Change(val up: Boolean, val percent: Int) : LevelTarget
+
+    companion object {
+        val HIGHEST = Level(100)
+        val LOWEST = Level(0)
+    }
+}
+
+enum class MagnifyAction { IN, IN_FULLY, OUT, STOP }
 
 /** Whom "call X" calls: a spoken number, or a contact by name with an optional kind of number such as "mobile". */
 sealed interface CallTarget {
@@ -38,7 +58,10 @@ sealed interface PhoneCommand : Command {
     data class Radio(val radio: RadioKind, val on: Boolean) : PhoneCommand
 
     /** Without [stream], the call volume during a call and the media volume otherwise. */
-    data class Volume(val stream: StreamKind?, val up: Boolean) : PhoneCommand
+    data class Volume(val stream: StreamKind?, val target: LevelTarget) : PhoneCommand
+
+    /** The slider named brightness that the screen shows, or else the phone's, in Quick Settings. */
+    data class Brightness(val target: LevelTarget) : PhoneCommand
 
     data class Mute(val stream: StreamKind?, val on: Boolean) : PhoneCommand
 

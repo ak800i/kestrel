@@ -9,6 +9,7 @@ import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Direction
 import dev.kestrel.commands.Edge
 import dev.kestrel.commands.Outcome
+import dev.kestrel.commands.SliderPhrase
 import dev.kestrel.commands.SpokenNumbers
 import dev.kestrel.commands.Target
 import dev.kestrel.commands.text.Normalizer
@@ -101,6 +102,13 @@ internal class ScreenCommands(private val environment: CommandEnvironment) : Com
             }
             is Command.Slider -> act(screen, command.target, TargetKind.SLIDER, conversation) {
                 screen.actions.adjust(it.key, command.increase, ScreenTargets.sameAs(it))
+            }
+            is Command.SetSlider -> if (command.percent > 100) {
+                CommandResult(Outcome.FAILED, say = CommandTexts.NO_SUCH_LEVEL)
+            } else {
+                act(screen, command.target, TargetKind.SLIDER, conversation) {
+                    screen.actions.setSlider(it.key, command.percent, ScreenTargets.sameAs(it))
+                }
             }
             is Command.Scroll -> scroll(screen, command, conversation)
             is Command.ScrollToEnd -> scrollToEnd(screen, command, conversation)
@@ -245,6 +253,7 @@ internal class ScreenCommands(private val environment: CommandEnvironment) : Com
     private suspend fun bare(screen: ScreenSession, command: Command.Bare): CommandResult {
         // With "require verbs" on, a bare label or number never taps (design spec, section 9.5).
         if (environment.options.value.requireVerbs) return CommandResult(Outcome.IGNORED)
+        slide(screen, command)?.let { return it }
         val number = command.number
         // A bare "okay" is conversation far more often than an answer to a dialog; "tap OK" still taps an "OK" button.
         if (number == null && Normalizer.words(command.text).all { it == "ok" }) return CommandResult(Outcome.IGNORED)
@@ -266,6 +275,17 @@ internal class ScreenCommands(private val environment: CommandEnvironment) : Com
                 }
             }
             else -> CommandResult(Outcome.IGNORED)
+        }
+    }
+
+    // "Brightness max": a slider that the words clearly name, or null, so that "HBO Max" still taps a label.
+    private suspend fun slide(screen: ScreenSession, command: Command.Bare): CommandResult? {
+        val phrase = SliderPhrase.read(command.text) ?: return null
+        val found = targets.resolve(phrase.target, TargetKind.SLIDER, Strictness.STRICT) as? Resolution.One ?: return null
+        return when (val checked = targets.checked(found.element, ScreenTargets.again(phrase.target, found), TargetKind.SLIDER, Strictness.STRICT)) {
+            is Checked.Found -> done(screen.actions.setSlider(checked.element.key, phrase.percent, ScreenTargets.sameAs(checked.element)))
+            Checked.Covered -> covered()
+            Checked.Changed -> changed()
         }
     }
 
