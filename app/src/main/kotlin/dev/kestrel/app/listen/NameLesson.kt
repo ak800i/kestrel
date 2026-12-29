@@ -141,7 +141,7 @@ internal class NameLesson(
             when (work) {
                 is Work.Said -> judge(work.speech)
                 Work.Again -> if (current.value.phase == NamePhase.TEACHING && tries.isNotEmpty()) {
-                    tries.removeLast()
+                    tries.removeAt(tries.lastIndex)
                     current.update { it.copy(answers = it.answers.dropLast(1), faint = false) }
                 }
                 is Work.Restart -> {
