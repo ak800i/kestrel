@@ -152,7 +152,7 @@ Describe 'Format-WindowsNativeSummary' {
 
 Describe 'test-scripts.ps1 -Part Tests' {
     BeforeAll {
-        $gate = Join-Path $TestDrive 'gate'
+        $gate = Join-Path $TestDrive 'scripts'
         $shell = (Get-Process -Id $PID).Path
         $summaryFile = Join-Path $TestDrive 'step-summary.md'
         $savedSummary = $env:GITHUB_STEP_SUMMARY
@@ -163,11 +163,12 @@ Describe 'test-scripts.ps1 -Part Tests' {
         # it itself and one that needs nothing. -Failing adds a test that fails. -Shard adds Other.Tests.ps1, whose one test
         # needs nothing, and runs that shard of the two files, through the script's start of itself. Returns the exit code,
         # the output's lines and the lines that the run appended to the step summary.
-        function Invoke-ToyGate([int]$Reviewed, [switch]$Failing, [string]$Shard) {
+        function Invoke-ToyGate([int]$Reviewed, [switch]$Failing, [string]$Shard, [switch]$Blocked) {
             Remove-Item -LiteralPath $gate, $summaryFile -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Path (Join-Path $gate 'lib'), (Join-Path $gate 'tests') | Out-Null
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../test-scripts.ps1') -Destination $gate
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/Host.ps1'), (Join-Path $PSScriptRoot '../lib/ScriptDependencies.psd1') -Destination (Join-Path $gate 'lib')
+            . "$PSScriptRoot/ScriptLibrary.ps1"
+            Copy-ScriptLibrary -Root $TestDrive -Library 'ScriptDependencies.psd1', 'ScriptShard.ps1', 'ScriptShardDiagnostics.ps1'
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WindowsNative.ps1'), (Join-Path $PSScriptRoot 'Shards.ps1') -Destination (Join-Path $gate 'tests')
             Set-Content -LiteralPath (Join-Path $gate 'tests/WindowsNative.psd1') -Value @"
 @{ Reasons = @(@{ Name = 'Toy'; Why = 'a toy'; Tests = @{ 'Toy.Tests.ps1' = $Reviewed } }) }
@@ -186,7 +187,7 @@ Describe 'Toy block' @WindowsToy {
 
 Describe 'Toy plain' {
     It 'takes the reason itself' @WindowsToy { 1 | Should -Be 1 }
-    It 'needs nothing' { 1 | Should -Be 1 }
+    It 'needs nothing' { [Console]::WriteLine('running the toy test') }
 }
 '@
             if ($Failing) { Add-Content -LiteralPath (Join-Path $gate 'tests/Toy.Tests.ps1') -Value "Describe 'Toy failing' { It 'fails' { 1 | Should -Be 2 } }" }
@@ -194,6 +195,18 @@ Describe 'Toy plain' {
             if ($Shard) {
                 Set-Content -LiteralPath (Join-Path $gate 'tests/Other.Tests.ps1') -Value "Describe 'Other' { It 'runs' { 1 | Should -Be 1 } }"
                 $choice = @('-Shell', [IO.Path]::GetFileNameWithoutExtension($shell), '-Shard', $Shard)
+            }
+            if ($Blocked) {
+                Add-Content -LiteralPath (Join-Path $gate 'tests/Toy.Tests.ps1') -Value @'
+Describe 'A blocked test' {
+    It 'waits for a child' {
+        $child = Start-Process -FilePath (Get-Process -Id $PID).Path -NoNewWindow -PassThru -ArgumentList '-NoProfile -Command "$unused = ''private-argument''; Start-Sleep -Seconds 45"'
+        [Console]::WriteLine("waiting: worker=$PID child=$($child.Id)")
+        $null = $child.WaitForExit(50000)
+    }
+}
+'@
+                $choice += '-ShardTimeoutSeconds', '15'
             }
             try {
                 $env:GITHUB_STEP_SUMMARY = $summaryFile
@@ -254,6 +267,31 @@ Describe 'Toy plain' {
 
         $run.Code | Should -Be 1
         @($run.Output | Where-Object { $_ -like 'The Windows-native reason*' }) | Should -BeNullOrEmpty
+    }
+
+    It 'timestamps each file around its tests even if one fails' {
+        $run = Invoke-ToyGate -Reviewed 3 -Shard '1/1' -Failing
+        $run.Code | Should -Be 1
+        $log = $run.Output -join "`n"
+        $stamp = '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z'
+        $log | Should -Match "(?s)$stamp START run Other\.Tests\.ps1.*$stamp END run Other\.Tests\.ps1.*$stamp START run Toy\.Tests\.ps1.*running the toy test.*$stamp END run Toy\.Tests\.ps1"
+        $log | Should -Match "(?s)$stamp START discovery Toy\.Tests\.ps1.*$stamp END discovery Toy\.Tests\.ps1"
+    }
+
+    It 'reports the blocked file, process tree and stack before killing the shard without a retry' {
+        $run = Invoke-ToyGate -Reviewed 3 -Shard '1/2' -Blocked
+        $log = $run.Output -join "`n"
+        $run.Code | Should -Be 1
+        $log | Should -Match 'Shard 1/2 timed out after 15 s.*run Toy\.Tests\.ps1'
+        $waiting = [regex]::Matches($log, 'waiting: worker=(\d+) child=(\d+)')
+        $waiting.Count | Should -Be 1
+        $worker = $waiting[0].Groups[1].Value
+        $child = $waiting[0].Groups[2].Value
+        $log | Should -Match "PID $child parent $worker "
+        $log | Should -Match "Stack for PID $worker .*"
+        $log | Should -Match 'Toy\.Tests\.ps1:\d+'
+        $log | Should -Not -Match 'private-argument|END run Toy\.Tests\.ps1'
+        Get-Process -Id $worker, $child -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
 
     AfterAll {
