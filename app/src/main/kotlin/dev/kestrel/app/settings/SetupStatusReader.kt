@@ -5,9 +5,9 @@ import android.app.ActivityManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.PowerManager
 import dev.kestrel.app.AccessibilitySettings
+import dev.kestrel.app.OneUi
 import dev.kestrel.datatools.files.FileAccess
 import dev.kestrel.datatools.notifications.KestrelNotificationListener
 
@@ -28,7 +28,7 @@ class SetupStatusReader(private val context: Context) {
             voiceAccessOn = services.any { it.packageName == VOICE_ACCESS },
             serviceEnabled = service.enabled,
             batteryRestricted = context.getSystemService(ActivityManager::class.java).isBackgroundRestricted,
-            samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true),
+            samsung = OneUi.here,
             callsAllowed = granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.ANSWER_PHONE_CALLS),
             assistantRole = context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
             shortcutTarget = AccessibilitySettings.names(context, SHORTCUT_TARGET, kestrel),

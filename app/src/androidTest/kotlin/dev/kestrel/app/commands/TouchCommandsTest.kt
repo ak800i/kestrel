@@ -262,6 +262,21 @@ class TouchCommandsTest {
     }
 
     @Test
+    fun aSliderGoesToALevelByItsNameAndAPhraseWithoutASliderDoesNothing() = runBlocking<Unit> {
+        assertEquals(Outcome.DONE, CommandTests.say("set Speed to 30 percent").outcome)
+        awaitStatus("Slider 0.30")
+        assertEquals(Outcome.DONE, CommandTests.say("Speed max").outcome)
+        awaitStatus("Slider 1.00")
+        assertEquals(Outcome.DONE, CommandTests.say("Speed slider to the minimum").outcome)
+        awaitStatus("Slider 0.00")
+
+        assertEquals(Outcome.IGNORED, CommandTests.say("HBO Max").outcome)
+        assertEquals(Outcome.FAILED, CommandTests.say("set Speed to 150 percent").outcome)
+        CommandTests.awaitSaid(CommandTexts.NO_SUCH_LEVEL)
+        awaitStatus("Slider 0.00")
+    }
+
+    @Test
     fun aSliderGetsANumberAndAProgressBarDoesNot() = runBlocking<Unit> {
         val seekBar = screen.awaitElement(WAIT_MILLIS) { it.viewId == "$FIXTURES:id/seek_bar" }
 
