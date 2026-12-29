@@ -97,8 +97,8 @@ class SystemPromptTest {
 
                 assertTrue(Tools.FILES.all { it in used })
                 assertEquals(
-                    "- All-files access is off: Kestrel has no file tools. Do a task with files on the screen, in the phone's file manager. Never ask the owner for the access; only when the screen cannot do it, tell him that he can turn it on in " +
-                        "Kestrel's settings under All files access.",
+                    "- All-files access is off: Kestrel has no file tools. Do a task with files on the screen, in the phone's file manager, and never ask the owner for the access. " +
+                        "When the file manager is refused or cannot do it, your fail must also say that he can turn the access on in Kestrel's settings under All files access.",
                     off,
                 )
                 if (web == RESTRICTED) assertEquals(SystemPromptTest::class.java.getResource("/golden/system-prompt-files${if (marked) "-marked" else ""}.txt")!!.readText(), on + "\n")

@@ -143,8 +143,8 @@ object SystemPrompt {
     // D56: the line on All-files access, right after the one on web access.
     private const val FILES_ON = "- All-files access is on. Find a file with ${Tools.LIST_FILES} and use its number, such as f1, with ${Tools.READ_FILE}, ${Tools.OPEN_FILE}, " +
         "${Tools.MOVE_FILE}, ${Tools.DELETE_FILE} or ${Tools.INSTALL_APK}, never a file manager's screen. The latest file is the newest one; when two could be meant, ask. In Android's installer the owner taps Install himself; never tap there."
-    private const val FILES_OFF = "- All-files access is off: Kestrel has no file tools. Do a task with files on the screen, in the phone's file manager. Never ask the owner " +
-        "for the access; only when the screen cannot do it, tell him that he can turn it on in Kestrel's settings under All files access."
+    private const val FILES_OFF = "- All-files access is off: Kestrel has no file tools. Do a task with files on the screen, in the phone's file manager, and never ask the owner " +
+        "for the access. When the file manager is refused or cannot do it, your ${Tools.FAIL} must also say that he can turn the access on in Kestrel's settings under All files access."
 
     private val PLAIN: Map<Capabilities, String> = Capabilities.POSSIBLE.associateWith {
         val web = when {
