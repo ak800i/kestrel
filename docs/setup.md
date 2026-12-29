@@ -20,7 +20,7 @@ Either one installs over the other and keeps Kestrel's data.
 
 ### Updating
 
-From the first release that can do it, Kestrel updates itself. Once a day, while it runs, it asks GitHub for its newest release, and a quiet notification tells you of each new version once. The page About Kestrel in the settings shows the new version, its size and what's new, with **Update** and **Skip this version**. You can also say "Kestrel, check for updates" and "Kestrel, update yourself".
+From 1.7.0 on, Kestrel updates itself. Once a day, while it runs, it asks GitHub for its newest release, and a quiet notification tells you of each new version once. The page About Kestrel in the settings shows the new version, its size and what's new, with **Update** and **Skip this version**. You can also say "Kestrel, check for updates" and "Kestrel, update yourself".
 
 1. Tap **Update**. The first time, Android wants your permission: tap **Open Android's page**, turn on the switch for Kestrel, and come back. Android may stop Kestrel when you do; just open it again.
 2. Kestrel downloads the right APK for your phone, the small one on nearly every phone, and checks it. On mobile data it asks you first. You can cancel, and the next tap goes on where it stopped.
