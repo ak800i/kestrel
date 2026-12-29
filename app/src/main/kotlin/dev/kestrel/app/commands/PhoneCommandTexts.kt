@@ -44,6 +44,12 @@ internal object PhoneCommandTexts {
 
     const val HIGHEST = "The volume is already at its highest."
     const val LOWEST = "The volume is already at its lowest."
+    const val SAME_LEVEL = "The volume is already at that level."
+    const val NO_SUCH_LEVEL = "The volume goes from 0 to 100 percent."
+
+    /** Android moved the volume, but to another level than the one that the owner asked for. */
+    fun volumeStopped(percent: Int) = "Android stopped the volume at $percent percent."
+
     const val VOLUME_NOT_CHANGED = "Android didn't change the volume."
     const val RINGER_WHILE_SILENT = "Android doesn't let me change the ringer while the phone is silent."
     const val MUTE_ALARM = "Android doesn't let me mute the alarm volume."

@@ -185,6 +185,34 @@ class DeviceCommandsTest {
         assertEquals(music, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
     }
 
+    /** From Home, so with Kestrel in the background, where Android 17 limits the volume calls of apps. */
+    @Test
+    fun volumeGoesToItsHighestItsLowestAndALevel() {
+        val music = AudioManager.STREAM_MUSIC
+        val alarm = AudioManager.STREAM_ALARM
+        for (stream in listOf(music, alarm)) {
+            screen.shell("cmd media_session volume --stream $stream --set ${audio.getStreamMaxVolume(stream) / 2}")
+        }
+        val alarmBefore = audio.getStreamVolume(alarm)
+
+        assertEquals(Outcome.DONE, CommandTests.say("volume max").outcome)
+        assertEquals(audio.getStreamMaxVolume(music), audio.getStreamVolume(music))
+        assertEquals(Outcome.DONE, CommandTests.say("set the volume to 50%").outcome)
+        assertEquals(DeviceCommands.levelIndex(50, audio.getStreamMinVolume(music)..audio.getStreamMaxVolume(music)), audio.getStreamVolume(music))
+        assertEquals(Outcome.DONE, CommandTests.say("volume all the way down").outcome)
+        assertEquals(audio.getStreamMinVolume(music), audio.getStreamVolume(music))
+        assertEquals(alarmBefore, audio.getStreamVolume(alarm))
+
+        assertEquals(Outcome.DONE, CommandTests.say("alarm volume max").outcome)
+        assertEquals(audio.getStreamMaxVolume(alarm), audio.getStreamVolume(alarm))
+        assertEquals(Outcome.DONE, CommandTests.say("alarm volume min").outcome)
+        assertEquals(audio.getStreamMinVolume(alarm), audio.getStreamVolume(alarm))
+
+        assertEquals(Outcome.FAILED, CommandTests.say("volume 150 percent").outcome)
+        CommandTests.awaitSaid(PhoneCommandTexts.NO_SUCH_LEVEL)
+        assertEquals(audio.getStreamMinVolume(music), audio.getStreamVolume(music))
+    }
+
     @Test
     fun muteAndUnmuteTheMusicButNeverTheAlarm() {
         screen.shell("cmd media_session volume --stream 3 --set ${audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2}")
@@ -250,7 +278,9 @@ class DeviceCommandsTest {
         assertEquals(3f, screen.session.actions.zoomScale)
         assertEquals(Outcome.DONE, CommandTests.say("zoom out").outcome)
         assertEquals(2f, screen.session.actions.zoomScale)
-        assertEquals(Outcome.DONE, CommandTests.say("stop magnification").outcome)
+        assertEquals(Outcome.DONE, CommandTests.say("zoom in all the way").outcome)
+        assertEquals(8f, screen.session.actions.zoomScale)
+        assertEquals(Outcome.DONE, CommandTests.say("zoom out all the way").outcome)
 
         assertEquals(1f, screen.session.actions.zoomScale)
     }

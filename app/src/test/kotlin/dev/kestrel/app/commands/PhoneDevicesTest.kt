@@ -205,6 +205,26 @@ class PhoneDevicesTest {
     }
 
     @Test
+    fun aLevelIsAShareOfTheStreamsSliderAndOnlyZeroSilencesIt() {
+        val media = 0..15
+        val alarm = 1..7
+        assertEquals(listOf(0, 1, 8, 15), listOf(0, 1, 50, 100).map { DeviceCommands.levelIndex(it, media) })
+        assertEquals(listOf(1, 1, 4, 7), listOf(0, 7, 50, 100).map { DeviceCommands.levelIndex(it, alarm) })
+    }
+
+    @Test
+    fun aLevelIsReadBackAndAnotherOneSaysWhereAndroidStopped() {
+        val range = 1..15
+        fun result(before: Int, after: Int, wanted: Int) = DeviceCommands.levelResult(before, after, wanted, range)
+        assertEquals(CommandResult(Outcome.DONE, repeatable = true), result(3, 15, 15))
+        assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.HIGHEST), result(15, 15, 15))
+        assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.LOWEST), result(1, 1, 1))
+        assertEquals(CommandResult(Outcome.DONE, show = PhoneCommandTexts.SAME_LEVEL), result(8, 8, 8))
+        assertEquals(CommandResult(Outcome.FAILED, show = PhoneCommandTexts.VOLUME_NOT_CHANGED), result(8, 8, 15))
+        assertEquals(CommandResult(Outcome.FAILED, show = "Android stopped the volume at 50 percent."), result(3, 8, 15))
+    }
+
+    @Test
     fun theAlarmAndTheCallVolumeAreNeverMuted() {
         assertEquals(PhoneCommandTexts.MUTE_ALARM, DeviceCommands.muteRefusal(StreamKind.ALARM))
         assertEquals(PhoneCommandTexts.MUTE_CALL, DeviceCommands.muteRefusal(StreamKind.CALL))

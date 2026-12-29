@@ -69,23 +69,67 @@ class GrammarPhoneTest {
 
     @Test
     fun theVolumeNeedsTheWordVolumeAndAtMostOneStream() {
-        assertParses(PhoneCommand.Volume(null, up = true), "Volume up.", "Turn the volume up.", "Turn up the volume", "Increase the volume.")
-        assertParses(PhoneCommand.Volume(null, up = false), "Volume down", "Lower the volume.", "turn the volume down a bit")
-        assertParses(PhoneCommand.Volume(StreamKind.MEDIA, up = true), "Turn up the media volume.", "Music volume up.")
-        assertParses(PhoneCommand.Volume(StreamKind.ALARM, up = false), "Turn the alarm volume down.", "Decrease the alarm volume")
-        assertParses(PhoneCommand.Volume(StreamKind.RING, up = true), "Ring volume up.", "Increase the ringer volume.")
-        assertParses(PhoneCommand.Volume(StreamKind.CALL, up = false), "Call volume down.", "Turn down the phone volume.")
-        assertParses(PhoneCommand.Volume(StreamKind.NOTIFICATION, up = true), "Notification volume up.")
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.Step(up = true)), "Volume up.", "Turn the volume up.", "Turn up the volume", "Increase the volume.")
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.Step(up = false)), "Volume down", "Lower the volume.", "turn the volume down a bit")
+        assertParses(PhoneCommand.Volume(StreamKind.MEDIA, VolumeTarget.Step(up = true)), "Turn up the media volume.", "Music volume up.")
+        assertParses(PhoneCommand.Volume(StreamKind.ALARM, VolumeTarget.Step(up = false)), "Turn the alarm volume down.", "Decrease the alarm volume")
+        assertParses(PhoneCommand.Volume(StreamKind.RING, VolumeTarget.Step(up = true)), "Ring volume up.", "Increase the ringer volume.")
+        assertParses(PhoneCommand.Volume(StreamKind.CALL, VolumeTarget.Step(up = false)), "Call volume down.", "Turn down the phone volume.")
+        assertParses(PhoneCommand.Volume(StreamKind.NOTIFICATION, VolumeTarget.Step(up = true)), "Notification volume up.")
         // A polite word at the end, as the radio and "open" rules take it.
-        assertParses(PhoneCommand.Volume(null, up = true), "Volume up please.", "Turn the volume up now.", "Increase the volume, please.")
-        assertParses(PhoneCommand.Volume(null, up = false), "Lower the volume now.", "Decrease the volume please")
-        assertParses(PhoneCommand.Volume(StreamKind.ALARM, up = false), "Turn the alarm volume down, please.")
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.Step(up = true)), "Volume up please.", "Turn the volume up now.", "Increase the volume, please.")
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.Step(up = false)), "Lower the volume now.", "Decrease the volume please")
+        assertParses(PhoneCommand.Volume(StreamKind.ALARM, VolumeTarget.Step(up = false)), "Turn the alarm volume down, please.")
         assertBare("Volume.", "Turn up the volume and the lights.", "The volume is too high.", "volume up down", "media alarm volume up")
         assertParses(Command.Slider(increase = true, target = null), "Increase.")
         // The recogniser may write "up" as "app", which counts only right after "volume".
-        assertParses(PhoneCommand.Volume(StreamKind.CALL, up = true), "Phone volume app", "Phone volume app.")
-        assertParses(PhoneCommand.Volume(null, up = true), "Turn the volume app please.")
+        assertParses(PhoneCommand.Volume(StreamKind.CALL, VolumeTarget.Step(up = true)), "Phone volume app", "Phone volume app.")
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.Step(up = true)), "Turn the volume app please.")
         assertBare("Turn app the volume.", "App volume.", "Volume app down.", "Volume of the app.")
+    }
+
+    @Test
+    fun aVolumeGoesToItsHighestAndItsLowest() {
+        assertParses(
+            PhoneCommand.Volume(null, VolumeTarget.HIGHEST),
+            "Volume max.", "Max volume.", "Maximum volume", "Full volume.", "Volume to the max.", "Turn the volume all the way up.",
+            "Turn the volume up all the way", "Turn the volume up to the maximum.", "Set the volume to max, please.", "Put the volume on full.",
+        )
+        assertParses(PhoneCommand.Volume(StreamKind.MEDIA, VolumeTarget.HIGHEST), "Media volume max.", "Max media volume")
+        assertParses(PhoneCommand.Volume(StreamKind.ALARM, VolumeTarget.HIGHEST), "Turn the alarm volume all the way up.")
+        assertParses(
+            PhoneCommand.Volume(null, VolumeTarget.LOWEST),
+            "Volume min.", "Minimum volume.", "Volume all the way down.", "Turn the volume down to the minimum.", "Lowest volume",
+        )
+        assertParses(PhoneCommand.Volume(StreamKind.RING, VolumeTarget.LOWEST), "Ringer volume to the minimum.")
+        // What the recogniser may write for "volume max", which counts only right after "volume". "Mix" may also be "min".
+        assertParses(PhoneCommand.Volume(null, VolumeTarget.HIGHEST), "Volume Max", "Volume maxed.", "Volume macs.")
+        assertBare("Volume mix.", "Macs volume.", "Maxed volume.", "Volume of the Macs.")
+        assertBare(
+            "The volume is at the maximum.", "The volume is maxed.", "Volume all the way.", "Volume max min.", "Turn the volume down to the max.",
+            "Turn the volume up to the minimum.", "Volume max a bit.", "Set the volume.", "Set up the volume.", "Volume to the.",
+        )
+    }
+
+    @Test
+    fun aVolumeGoesToALevelWhoseBareNumberIsAPercentage() {
+        fun level(percent: Int, stream: StreamKind? = null) = PhoneCommand.Volume(stream, VolumeTarget.Level(percent))
+        assertParses(
+            level(50),
+            "Volume 50 percent.", "Set the volume to 50%.", "Volume at half.", "Half volume", "Volume fifty per cent", "Volume 50.",
+            "Turn the volume up to 50 percent.", "Lower the volume to 50.", "Turn the volume halfway up.",
+        )
+        assertParses(level(7, StreamKind.ALARM), "Set the alarm volume to 7.", "Alarm volume seven percent", "Set the volume of the alarm to 7%")
+        assertParses(level(25), "Volume twenty five percent now.")
+        assertParses(VolumeTarget.HIGHEST.let { PhoneCommand.Volume(null, it) }, "Volume 100 percent.", "Volume a hundred percent.", "Volume one hundred")
+        assertParses(VolumeTarget.LOWEST.let { PhoneCommand.Volume(null, it) }, "Volume zero.", "Volume 0%")
+        assertParses(level(150), "Volume 150 percent.")
+        // A change by an amount is no level, and neither is a number that belongs to other words.
+        assertBare(
+            "Turn the volume up 10 percent.", "Turn the volume down by 10 percent.", "Volume down 20.", "Turn the volume down by half.",
+            "Volume 7.5", "Volume 20 30", "Volume number 5.", "Volume percent.", "The volume is 50 percent.", "Volume 3 of the book.",
+            "The volume of work is up 50 percent.", "Volume to", "Volume 50 a bit.",
+        )
     }
 
     @Test
@@ -108,8 +152,10 @@ class GrammarPhoneTest {
     @Test
     fun magnificationZoomsPansAndStops() {
         assertParses(PhoneCommand.Magnify(MagnifyAction.IN), "Start magnification.", "Start zooming.", "Magnify.", "Zoom in.", "Enhance.")
+        assertParses(PhoneCommand.Magnify(MagnifyAction.IN_FULLY), "Zoom in all the way.", "Zoom all the way in", "Maximum zoom.", "Zoom max.")
         assertParses(PhoneCommand.Magnify(MagnifyAction.OUT), "Zoom out.")
         assertParses(PhoneCommand.Magnify(MagnifyAction.STOP), "Stop magnification.", "Stop zooming.", "Cancel zooming.")
+        assertParses(PhoneCommand.Magnify(MagnifyAction.STOP), "Zoom out all the way.", "Zoom all the way out")
         assertParses(PhoneCommand.Pan(Direction.LEFT), "Pan left.", "Move left.", "Go left.")
         assertParses(PhoneCommand.Pan(Direction.UP), "Pan up.", "Move up")
         assertParses(Command.Scroll(Direction.DOWN, null), "Scroll down.")
@@ -136,7 +182,7 @@ class GrammarPhoneTest {
         assertParses(PhoneCommand.Call(CallTarget.Name("Ana", "gym")), "Call Ana's gym number.")
         assertParses(PhoneCommand.Call(CallTarget.Name("Ana", null)), "Call Ana's number.")
         assertParses(PhoneCommand.Call(CallTarget.Name("home", null)), "Call home.")
-        assertParses(PhoneCommand.Volume(StreamKind.CALL, up = true), "Call volume up.")
+        assertParses(PhoneCommand.Volume(StreamKind.CALL, VolumeTarget.Step(up = true)), "Call volume up.")
         assertBare("Call.", "I'll call you later, okay?", "Call please.", "Dial now.")
     }
 

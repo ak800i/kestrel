@@ -7,7 +7,23 @@ enum class RadioKind { WIFI, BLUETOOTH }
 
 enum class StreamKind { MEDIA, RING, ALARM, CALL, NOTIFICATION }
 
-enum class MagnifyAction { IN, OUT, STOP }
+/** Where a volume command moves its stream. */
+sealed interface VolumeTarget {
+    data class Step(val up: Boolean) : VolumeTarget
+
+    /**
+     * A share of the stream's range, from the lowest level that Android allows for it (0) to its highest (100). The
+     * grammar passes on a number above 100 as the owner said it, and the executor answers it.
+     */
+    data class Level(val percent: Int) : VolumeTarget
+
+    companion object {
+        val HIGHEST = Level(100)
+        val LOWEST = Level(0)
+    }
+}
+
+enum class MagnifyAction { IN, IN_FULLY, OUT, STOP }
 
 /** Whom "call X" calls: a spoken number, or a contact by name with an optional kind of number such as "mobile". */
 sealed interface CallTarget {
@@ -38,7 +54,7 @@ sealed interface PhoneCommand : Command {
     data class Radio(val radio: RadioKind, val on: Boolean) : PhoneCommand
 
     /** Without [stream], the call volume during a call and the media volume otherwise. */
-    data class Volume(val stream: StreamKind?, val up: Boolean) : PhoneCommand
+    data class Volume(val stream: StreamKind?, val target: VolumeTarget) : PhoneCommand
 
     data class Mute(val stream: StreamKind?, val on: Boolean) : PhoneCommand
 

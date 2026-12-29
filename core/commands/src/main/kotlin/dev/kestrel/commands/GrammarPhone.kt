@@ -58,10 +58,15 @@ internal object GrammarPhone {
             PhoneCommand.Magnify(MagnifyAction.IN),
             "start magnification", "start zooming", "magnify", "magnify the screen", "zoom in", "enhance", "magnification on",
         )
+        phrases(
+            PhoneCommand.Magnify(MagnifyAction.IN_FULLY),
+            "zoom in all the way", "zoom all the way in", "maximum zoom", "max zoom", "zoom max", "zoom to the max",
+        )
         phrases(PhoneCommand.Magnify(MagnifyAction.OUT), "zoom out")
         phrases(
             PhoneCommand.Magnify(MagnifyAction.STOP),
             "stop magnification", "stop zooming", "cancel zooming", "stop magnifying", "end magnification", "magnification off",
+            "zoom out all the way", "zoom all the way out",
         )
         phrases(PhoneCommand.Pan(Direction.UP), "pan up", "move up", "go up")
         phrases(PhoneCommand.Pan(Direction.DOWN), "pan down", "move down", "go down")
@@ -144,26 +149,103 @@ internal object GrammarPhone {
     )
     private val UP = setOf("up", "increase", "raise", "louder")
     private val DOWN = setOf("down", "decrease", "lower", "reduce", "quieter")
-    private val VOLUME_WORDS = setOf("turn", "the", "my", "volume", "of", "a", "bit", "little")
+    private val VOLUME_WORDS = setOf("turn", "the", "my", "volume", "of", "a")
+    private val SLIGHTLY = setOf("bit", "little")
+    private val SET_VERBS = setOf("set", "put")
+    private val ALL_THE_WAY = listOf("all", "the", "way")
 
-    // "Volume up", "turn the alarm volume down", "increase the ringer volume": "volume", one direction, at most one stream
-    // and no other words, also with "please" or "now" after them. The recogniser may write "up" as "app" right after
-    // "volume" ("phone volume app"), and only there.
+    // "Volume up", "turn the alarm volume down", "media volume max", "set the volume to 50 percent": "volume", a target, at
+    // most one stream and no other words, also with "please" or "now" after them. The recogniser may write "up" as "app"
+    // right after "volume" ("phone volume app"), and only there.
     private fun volume(said: List<String>): Command? {
         val words = said.dropLastWhile { it in CommandParser.POLITE_WORDS }
         if ("volume" !in words) return null
         var up: Boolean? = null
         var stream: StreamKind? = null
-        for ((index, word) in words.withIndex()) {
+        var level: SaidLevel? = null
+        var fully = false
+        var slightly = false
+        var index = 0
+        while (index < words.size) {
+            val word = words[index]
+            val found = volumeLevel(words, index)
             when {
+                found != null -> if (level != null) return null else level = found
+                words.drop(index).take(ALL_THE_WAY.size) == ALL_THE_WAY -> fully = true
                 word in UP || (word == "app" && words.getOrNull(index - 1) == "volume") -> if (up == false) return null else up = true
                 word in DOWN -> if (up == true) return null else up = false
                 word in STREAMS -> stream = oneStream(stream, STREAMS.getValue(word)) ?: return null
-                word in VOLUME_WORDS -> Unit
+                word in SLIGHTLY -> slightly = true
+                word in VOLUME_WORDS || (index == 0 && word in SET_VERBS) -> Unit
                 else -> return null
             }
+            index = found?.end ?: if (fully && word == ALL_THE_WAY[0]) index + ALL_THE_WAY.size else index + 1
         }
-        return up?.let { PhoneCommand.Volume(stream, it) }
+        // "Set the volume up" is no command: "set" needs the place where the volume goes.
+        if (words[0] in SET_VERBS && level == null && !fully) return null
+        return volumeTarget(up, level, fully, slightly)?.let { PhoneCommand.Volume(stream, it) }
+    }
+
+    private fun volumeTarget(up: Boolean?, level: SaidLevel?, fully: Boolean, slightly: Boolean): VolumeTarget? {
+        val end = up?.let { if (it) VolumeTarget.HIGHEST else VolumeTarget.LOWEST }
+        if (level == null) return if (!fully) up?.let { VolumeTarget.Step(it) } else end.takeUnless { slightly }
+        val target = VolumeTarget.Level(level.percent)
+        return when {
+            slightly -> null
+            end == null || target == end -> target
+            // "Down to the max" contradicts itself, and "up 10 percent" is an amount, not a level.
+            target == VolumeTarget.HIGHEST || target == VolumeTarget.LOWEST || !level.placed -> null
+            else -> target
+        }
+    }
+
+    /** A level that the owner said, up to the word [end]. [placed]: the words say that it is a place, as "to 50" does. */
+    private class SaidLevel(val percent: Int, val placed: Boolean, val end: Int)
+
+    private val LEVEL_PLACES = setOf("to", "at", "on")
+    private val ARTICLES = setOf("the", "a")
+    private val LEVELS = mapOf(
+        "max" to 100, "maximum" to 100, "full" to 100, "highest" to 100, "min" to 0, "minimum" to 0, "lowest" to 0, "half" to 50,
+    )
+
+    // What the recogniser may write for "max", only right after "volume". Not "mix", which is as near to "min" and is a word
+    // of its own beside "volume".
+    private val MISHEARD_MAX = setOf("maxed", "macs")
+
+    // The longest number of [SpokenNumbers]: "one hundred and twenty five".
+    private const val LONGEST_NUMBER = 5
+
+    // The level that starts at the word [from]: "max", "to the minimum", "at half", "50", "to fifty percent". A bare number is
+    // a percentage too: the phone shows a volume as a slider without numbers, and its steps differ between the streams.
+    // Normalizer drops the sign "%", so that "50%" and "50" read alike in any case.
+    private fun volumeLevel(words: List<String>, from: Int): SaidLevel? {
+        val placed = words[from] in LEVEL_PLACES
+        var start = from
+        if (placed) {
+            start++
+            while (words.getOrNull(start) in ARTICLES) start++
+        }
+        val word = words.getOrNull(start) ?: return null
+        if (word == "halfway") return SaidLevel(50, placed = true, start + 1)
+        if (word == "half" && words.getOrNull(start + 1) == "way") return SaidLevel(50, placed = true, start + 2)
+        LEVELS[word]?.let { return SaidLevel(it, placed, start + 1) }
+        if (word in MISHEARD_MAX && words.getOrNull(start - 1) == "volume") return SaidLevel(100, placed, start + 1)
+        val (number, end) = volumeNumber(words, start) ?: return null
+        val percent = when {
+            words.getOrNull(end) == "percent" -> 1
+            words.getOrNull(end) == "per" && words.getOrNull(end + 1) == "cent" -> 2
+            else -> 0
+        }
+        return SaidLevel(number, placed, end + percent)
+    }
+
+    // The longest number that starts at the word [start], and the index after it: "50", "twenty five", "hundred" after "a".
+    private fun volumeNumber(words: List<String>, start: Int): Pair<Int, Int>? {
+        if (words[start] == "number") return null
+        for (end in minOf(words.size, start + LONGEST_NUMBER) downTo start + 1) {
+            SpokenNumbers.number(words.subList(start, end))?.let { return it to end }
+        }
+        return if (words[start] == "hundred") 100 to start + 1 else null
     }
 
     private val MUTE_WORDS = setOf("the", "my", "volume", "sound", "audio")
