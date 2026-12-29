@@ -418,7 +418,7 @@
     <string name="customizations_loading">Reading customizations…</string>
     <string name="customizations_none">No instructions file yet.</string>
     <string name="customizations_new_file">New file</string>
-    <string name="customizations_path">Path</string>
+    <string name="customizations_path">Where the file is</string>
     <string name="customizations_text">Text</string>
     <string name="customizations_save">Save</string>
     <string name="customizations_undo">Undo</string>
@@ -428,13 +428,13 @@
     <string name="customizations_cancel">Cancel</string>
     <string name="customizations_ok">OK</string>
     <string name="customizations_review_none">Nothing waits for your review.</string>
-    <string name="customizations_routes_title">App routes</string>
-    <string name="customizations_routes_auto">Learn app routes after a passed check, without asking</string>
+    <string name="customizations_routes_title">Ways through apps</string>
+    <string name="customizations_routes_auto">Remember the way through an app without asking, after a task that worked</string>
     <string name="customizations_route">%1$s · %2$s</string>
-    <string name="customizations_route_forget">Forget route</string>
+    <string name="customizations_route_forget">Forget this way</string>
     <string name="customizations_changes">Changes</string>
-    <string name="customizations_source">Source</string>
-    <string name="customizations_rendered">Rendered</string>
+    <string name="customizations_source">As written</string>
+    <string name="customizations_rendered">Preview</string>
     <string name="customizations_approve">Approve</string>
     <string name="customizations_ignore">Ignore this version</string>
     <string name="customizations_approve_all">Approve all</string>

@@ -348,7 +348,8 @@ private fun ReviewGroupList(group: ReviewGroup, actions: CustomizationsActions) 
     for (candidate in group.candidates) {
         Card(onClick = { actions.openCandidate(candidate.id) }, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
-                Text(candidate.path, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+                Text(CustomizationTexts.fileTitle(candidate.path), style = MaterialTheme.typography.titleSmall)
+                Text(candidate.path, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 if (candidate.item == null) Text(CustomizationTexts.NEW_FILE, style = MaterialTheme.typography.bodySmall)
                 CustomizationTexts.candidate(candidate)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 if (!candidate.gate.passes) Text(CustomizationTexts.gate(candidate.gate), style = MaterialTheme.typography.bodySmall)
@@ -371,7 +372,8 @@ private fun ReviewGroupList(group: ReviewGroup, actions: CustomizationsActions) 
 private fun CandidatePage(review: CandidateReview, actions: CustomizationsActions) {
     var shown by rememberSaveable(review.candidate.id) { mutableStateOf(CandidateView.CHANGES) }
     TextButton(onClick = actions.close) { Text(stringResource(R.string.customizations_all_files)) }
-    Text(review.path, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace)
+    Text(CustomizationTexts.fileTitle(review.path), style = MaterialTheme.typography.titleMedium)
+    Text(review.path, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
     if (review.path != review.candidate.path) Text(CustomizationTexts.RENAMED, style = MaterialTheme.typography.bodySmall)
     Text(CustomizationTexts.group(review.candidate.origin, 1), style = MaterialTheme.typography.bodySmall)
     CustomizationTexts.candidate(review.candidate)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

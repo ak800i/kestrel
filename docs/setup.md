@@ -1,5 +1,9 @@
 # Installing and setting up Kestrel
 
+## Start here
+
+Open Kestrel, follow the banner until your AI provider is set up, and tap Speak once so that Kestrel starts listening. Then say its name and what you want, such as "Kestrel, open Keep and paste what I copied", from any app. A short sound and "On it." tell you that it heard you, and it says the result aloud when the task is done. When it asks you something, just answer; to correct it, say "Kestrel, …" with the change, and to end the task, say "stop". For a few seconds after an answer you can go on without the name, and "What can I say?" lists the commands that work at once.
+
 ## Installing from a release
 
 Kestrel's releases are on GitHub, at https://github.com/ak800i/kestrel/releases. Each release has the app in two APKs, both signed with Kestrel's release key and with the same version, and for each APK a `.sha256` file with its SHA-256 hash:
