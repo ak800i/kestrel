@@ -33,6 +33,12 @@ internal class FakeSettingsData : SettingsData {
     override var providers: ProviderData? = null
     override var nameTeaching: NameTeaching? = null
 
+    override val allowScreenshots = MutableStateFlow(false)
+
+    override suspend fun setAllowScreenshots(on: Boolean) {
+        allowScreenshots.value = on
+    }
+
     // sub-project 5B: fake safety
     override val agentFreeReviewed = MutableStateFlow(false)
     override val folderChosen = MutableStateFlow(true)

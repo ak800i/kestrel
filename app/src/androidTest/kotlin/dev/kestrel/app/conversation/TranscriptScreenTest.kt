@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -42,6 +43,7 @@ import dev.kestrel.agent.transcript.ThinkingKind
 import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.app.R
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.agent.HeldModel
 import dev.kestrel.app.conversation.screen.CARD_BELOW_TAG
@@ -91,7 +93,7 @@ import java.util.Locale
  * inline and whose rows expand to what the model sent and got back; a typed goal's waiting request and steps as
  * they come, a row that stays open while new rows arrive, a model's link that asks first; the model picker's choice in
  * the run; a conversation of 2,000 steps that pages back to its request within its window; a fully expanded block of
- * 256 KB with Copy marked sensitive; and the screen's `FLAG_SECURE`. Each test reads only its own conversations and prints
+ * 256 KB with Copy marked sensitive; and the owner's switch for screenshots of the screen. Each test reads only its own conversations and prints
  * no event's text and no model's id; `TypedTests.finish` deletes them.
  */
 @RunWith(AndroidJUnit4::class)
@@ -321,11 +323,35 @@ class TranscriptScreenTest {
         }
     }
 
-    // Spec 22.2.4 and D35: Android keeps the conversation screen out of screenshots, recordings, casting and the recent apps.
+    // Spec 22.2.4 and D35: Android keeps the conversation screen and its menu out of screenshots, recordings and casting until
+    // the owner allows them, and his switch works at once for the windows that are open.
     @Test
-    fun theConversationScreensWindowIsSecure() {
-        val flags = compose.activity.window.attributes.flags
-        assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+    fun theOwnersSwitchAllowsAndForbidsScreenshotsOfTheOpenWindowsAtOnce() {
+        val before = runBlocking { graph.settings.get(SettingKeys.ALLOW_SCREENSHOTS) }
+        fun allow(on: Boolean) = runBlocking { graph.settings.set(SettingKeys.ALLOW_SCREENSHOTS, on) }
+
+        // Whether the screen's window and its menu's are secure: Kestrel's overlays live in the same process and are not the screen's.
+        fun windows(): List<Boolean> {
+            var secure = emptyList<Boolean>()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val window = compose.activity.window
+                val own = setOf(window.attributes.token, window.decorView.windowToken)
+                secure = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow }.map { it.layoutParams as WindowManager.LayoutParams }
+                    .filter { it.token in own }.map { it.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+            }
+            return secure
+        }
+        try {
+            allow(false)
+            openMenu()
+            compose.waitUntil(5_000) { windows() == listOf(true, true) }
+            allow(true)
+            compose.waitUntil(5_000) { windows() == listOf(false, false) }
+            allow(false)
+            compose.waitUntil(5_000) { windows() == listOf(true, true) }
+        } finally {
+            allow(before)
+        }
     }
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
