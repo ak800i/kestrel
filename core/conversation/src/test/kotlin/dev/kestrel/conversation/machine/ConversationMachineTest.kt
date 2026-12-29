@@ -493,10 +493,12 @@ class ConversationMachineTest : MachineTesting() {
     // Spec 8.4: on the lock screen the owner hears how the task ended, never its answer, which waits for the unlock.
     @Test
     fun aTaskThatEndsOnTheLockScreenSaysOnlyItsOutcomeAndKeepsItsAnswer() {
-        val locked = step(acting(), ConversationEvent.Signal(PhoneSignal.LOCKED)).state
+        // A hand-over's step is the owner's, so the lock does not pause it.
+        val handedOver = step(acting(), ConversationEvent.Dialogue(DialogueEvent.HandedOver(3))).state
+        val locked = step(handedOver, ConversationEvent.Signal(PhoneSignal.LOCKED)).state
         for ((end, outcome) in listOf(EndReason.FINISHED to TaskOutcome.DONE, EndReason.UNVERIFIED to TaskOutcome.NOT_VERIFIED, EndReason.STUCK to TaskOutcome.COULD_NOT)) {
             val step = ended(locked, TaskReport(end), "Mila wrote: see you at eight.")
-            assertEquals(listOf(ChannelOutput.EndedWhileLocked(outcome)), step.outputs())
+            assertEquals(listOf(ChannelOutput.WhileLocked(outcome)), step.outputs())
             assertEquals(listOf(ChannelOutput.Report(1, "Mila wrote: see you at eight.", outcome)), step.state.heldReports)
         }
 

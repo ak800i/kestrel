@@ -61,7 +61,7 @@ internal object GoalRules {
     /** A paused round goes on for the owner's [act]: its gate opens and it looks at the screen afresh. */
     fun resumePaused(state: ConversationState, goal: GoalState, act: OwnerAct, channel: InputChannel, now: Long): MachineStep = MachineStep(
         state.copy(
-            goal = goal.copy(phase = GoalPhase.ACTING, hold = null, changedAtWall = now),
+            goal = goal.copy(phase = GoalPhase.ACTING, hold = null, changedAtWall = now, saidWaiting = false),
             heldWords = null,
             timers = state.timers.copy(hold = state.timers.hold + 1),
         ),
@@ -76,7 +76,7 @@ internal object GoalRules {
         val cause = goal.hold?.resume ?: return MachineStep(state)
         val channel = input?.channel ?: state.replyChannel
         val command = state.command + 1
-        val resumed = goal.copy(phase = GoalPhase.ACTING, hold = null, changedAtWall = now, rounds = goal.rounds + 1, command = command)
+        val resumed = goal.copy(phase = GoalPhase.ACTING, hold = null, changedAtWall = now, rounds = goal.rounds + 1, command = command, saidWaiting = false)
         val effects = listOfNotNull(
             ConversationEffect.AddLine(state.openId, goal.record, LineKind.OWNER_CONTINUED, ConversationTexts.CONTINUE_WORD, channel).takeIf { steer == null },
             ConversationEffect.ResumeGoal(command, cause, steer?.let { ConversationEffect.Steering(it, channel) }, input, tap),
@@ -322,19 +322,24 @@ internal object GoalRules {
     }
 
     // A lock or a call pauses a goal that acts or asks, and withdraws its question; a held goal's "Continue the task?" waits
-    // for the owner's return.
+    // for the owner's return. A pause by the lock itself is said once on the lock screen (spec 8.4).
     private fun pause(state: ConversationState, hold: GoalHold, now: Long): MachineStep {
         val goal = state.goal
         if (goal == null || goal.ending != null) return MachineStep(state)
         if (goal.phase != GoalPhase.ACTING && goal.phase != GoalPhase.ASKING) return withdrawContinue(state)
         val number = state.timers.hold + 1
+        val says = state.phone.onLockScreen
         return MachineStep(
             state.copy(
-                goal = goal.copy(phase = GoalPhase.PAUSED, hold = hold, changedAtWall = now),
+                goal = goal.copy(phase = GoalPhase.PAUSED, hold = hold, changedAtWall = now, saidWaiting = says),
                 question = questionAfter(state, goal),
                 timers = state.timers.copy(hold = number),
             ),
-            listOf(ConversationEffect.PauseGoal, ConversationEffect.StartTimer(Timer.HOLD, number, HOLD_MILLIS)),
+            listOfNotNull(
+                ConversationEffect.PauseGoal,
+                ConversationEffect.StartTimer(Timer.HOLD, number, HOLD_MILLIS),
+                ConversationEffect.Output(ChannelOutput.WhileLocked(outcome = null)).takeIf { says },
+            ),
         )
     }
 
@@ -383,7 +388,7 @@ internal object GoalRules {
         val paused = goal.phase == GoalPhase.PAUSED
         val timers = state.timers.copy(handOver = number, hold = if (paused) state.timers.hold + 1 else state.timers.hold)
         return MachineStep(
-            state.copy(goal = goal.copy(phase = GoalPhase.HANDED_OVER, hold = null, handOver = handOver), timers = timers),
+            state.copy(goal = goal.copy(phase = GoalPhase.HANDED_OVER, hold = null, handOver = handOver, saidWaiting = false), timers = timers),
             listOfNotNull(ConversationEffect.ResumePausedGoal(act = null).takeIf { paused }, ConversationEffect.StartTimer(Timer.HAND_OVER, number, HAND_OVER_MILLIS)),
         ).then(::withdrawContinue)
     }

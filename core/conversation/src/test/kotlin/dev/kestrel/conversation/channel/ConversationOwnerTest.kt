@@ -65,7 +65,7 @@ class ConversationOwnerTest {
     // Spec 8.4: a task's end on the lock screen goes only where its report would be spoken, and never on the bar.
     @Test
     fun aTasksEndOnTheLockScreenGoesOnlyToAVoiceThatSpeaksTheReport() = runTest {
-        val end = ChannelOutput.EndedWhileLocked(TaskOutcome.DONE)
+        val end = ChannelOutput.WhileLocked(TaskOutcome.DONE)
         owner.take(end).show()
         assertEquals(listOf(end), voice.shown)
 

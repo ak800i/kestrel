@@ -137,7 +137,7 @@ class ConversationOwner(
     private suspend fun routed(output: ChannelOutput, slots: Map<InputChannel, OutputSlot>) {
         val route = routing()
         when {
-            output is ChannelOutput.EndedWhileLocked -> {
+            output is ChannelOutput.WhileLocked -> {
                 val typed = route.channel == InputChannel.TEXT
                 if (if (typed) route.speakTyped else kestrelOn.value) slots[InputChannel.VOICE]?.show(output.copy(typedCopy = typed))
             }
@@ -410,7 +410,7 @@ class ConversationOwner(
         is ChannelOutput.Said -> output.text
         is ChannelOutput.Shown -> output.text
         is ChannelOutput.Report -> output.text
-        is ChannelOutput.EndedWhileLocked -> ConversationTexts.whileLocked(output.outcome)
+        is ChannelOutput.WhileLocked -> ConversationTexts.whileLocked(output.outcome)
     }
 
     override fun toString(): String = "ConversationOwner(asking=$asking, handOver=$handOverKind)"

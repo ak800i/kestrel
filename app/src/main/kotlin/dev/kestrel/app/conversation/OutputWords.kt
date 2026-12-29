@@ -20,7 +20,7 @@ internal val ChannelOutput.words: String
         is ChannelOutput.Said -> if (questionKind in EXACT_KINDS) text else plain(EarText.withoutReferences(text))
         is ChannelOutput.Shown -> plain(EarText.withoutReferences(text))
         is ChannelOutput.Report -> plain(EarText.withoutReferences(text))
-        is ChannelOutput.EndedWhileLocked -> ConversationTexts.whileLocked(outcome)
+        is ChannelOutput.WhileLocked -> ConversationTexts.whileLocked(outcome)
     }
 
 /**

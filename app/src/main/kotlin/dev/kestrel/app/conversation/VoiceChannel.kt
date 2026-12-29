@@ -44,7 +44,7 @@ import kotlinx.coroutines.withContext
  * of a typed conversation's, one guard ([guard]) looks for another app's audio and pauses it, and says [AUDIO_PAUSED] first;
  * only a guard that passed clears the question for a spoken answer ([VoicePath.cleared]; spec 12.4). What Kestrel says
  * unasked, a typed conversation's words and a task's progress, it says only while [mayTalk] holds, read again after each wait
- * and right before each sentence plays (spec 8.4). How a task ended while the phone is locked is said only while [inHeadset]
+ * and right before each sentence plays (spec 8.4). What became of a task while the phone is locked is said only while [inHeadset]
  * holds: where only the owner hears it. The bar lets a question's or a hand-over's text go once it has ended.
  */
 internal class VoiceChannel(
@@ -98,11 +98,11 @@ internal class VoiceChannel(
                 voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, final = true, done = output.outcome == TaskOutcome.DONE)
             }
             is ChannelOutput.Shown -> voice.show(output.words)
-            is ChannelOutput.EndedWhileLocked -> inTurn { endedWhileLocked(output, marks) }
+            is ChannelOutput.WhileLocked -> inTurn { whileLocked(output, marks) }
         }
     }
 
-    private suspend fun endedWhileLocked(output: ChannelOutput.EndedWhileLocked, marks: Marks) {
+    private suspend fun whileLocked(output: ChannelOutput.WhileLocked, marks: Marks) {
         if (!inHeadset()) return
         val own = offVoice.mark(marks.ownStops)
         if (output.typedCopy && !voice.kestrelOn && offVoice.speak(output.words, own, inHeadset)) return

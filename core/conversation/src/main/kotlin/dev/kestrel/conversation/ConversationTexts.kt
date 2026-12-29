@@ -124,11 +124,12 @@ object ConversationTexts {
     const val SKILL_GONE = "That suggestion is no longer there."
 
     /**
-     * How a task ended, for an owner whose phone is locked (spec 8.4): only the outcome, as its notification says it, and never
-     * the task, its answer or a name.
+     * How a task ended, or that it waits ([outcome] is null), for an owner whose phone is locked (spec 8.4): only the outcome, as
+     * its notification says it, and never the task, its answer or a name.
      */
-    fun whileLocked(outcome: TaskOutcome): String {
+    fun whileLocked(outcome: TaskOutcome?): String {
         val ended = when (outcome) {
+            null -> return "The task is waiting. Unlock the phone to go on."
             TaskOutcome.DONE -> "The task is done."
             TaskOutcome.NOT_VERIFIED -> "I think the task is done, but I couldn't check it."
             TaskOutcome.STOPPED -> "The task has stopped."

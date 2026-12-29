@@ -95,12 +95,15 @@ data class LocalRun(val command: Int, val record: RecordRef?, val input: OwnerIn
  * The phone as `PhoneSignals` reports it. [known] once a lock signal (`LOCKED` or `UNLOCKED`) has said whether the phone is
  * locked: `PhoneSignals` gives the phone's state when it starts, so at process start the machine does not know it yet.
  * The owner is [away] while the phone is locked or a call rings or lasts, and [present] once the phone is known to be
- * neither: Kestrel's words for him wait until then.
+ * neither: Kestrel's words for him wait until then. [onLockScreen]: only the lock keeps him away, so the lock screen may say
+ * what became of a task (spec 8.4).
  */
 data class PhoneState(val locked: Boolean = false, val ringing: Boolean = false, val inCall: Boolean = false, val known: Boolean = false) {
     val away: Boolean get() = locked || ringing || inCall
 
     val present: Boolean get() = known && !away
+
+    val onLockScreen: Boolean get() = locked && !ringing && !inCall
 }
 
 /**

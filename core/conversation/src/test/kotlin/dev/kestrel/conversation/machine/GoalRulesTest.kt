@@ -195,6 +195,44 @@ class GoalRulesTest : MachineTesting() {
         assertEquals(ConversationEffect.AnswerQuestion(9, ChannelAnswer.Yes), step(asking, spoken(InputIntent.Continue)).effect<ConversationEffect.AnswerQuestion>())
     }
 
+    // Spec 8.4: the lock screen says once that the task waits, and again only after the owner let it go on.
+    @Test
+    fun aLockSaysOnceThatTheTaskWaits() {
+        val waits = listOf(ChannelOutput.WhileLocked(outcome = null))
+        val paused = signal(acting(), PhoneSignal.LOCKED)
+        assertEquals(waits, paused.outputs())
+        val back = signal(paused.state, PhoneSignal.UNLOCKED).state
+        assertTrue("the next lock of a task that still waits", signal(back, PhoneSignal.LOCKED).outputs().isEmpty())
+
+        val resumed = continueAnswered(back, 9, ChannelAnswer.Yes).state
+        assertEquals(waits, signal(resumed, PhoneSignal.LOCKED).outputs())
+
+        val ringing = signal(acting(), PhoneSignal.RINGING).state
+        assertTrue("a task that a call paused", signal(ringing, PhoneSignal.LOCKED).outputs().isEmpty())
+        val calling = acting().let { it.copy(phone = it.phone.copy(inCall = true)) }
+        assertTrue("during a call", signal(calling, PhoneSignal.LOCKED).outputs().isEmpty())
+        val handedOver = step(acting(), ConversationEvent.Dialogue(DialogueEvent.HandedOver(3))).state
+        assertTrue("a step that is the owner's", signal(handedOver, PhoneSignal.LOCKED).outputs().isEmpty())
+    }
+
+    // The owner knows already that the phone waits for him, so the task's end adds no second sentence.
+    @Test
+    fun aTaskThatEndsAfterItSaidThatItWaitsSaysNothingMoreOnTheLockScreen() {
+        val paused = signal(acting(), PhoneSignal.LOCKED).state
+        val finished = ended(paused)
+        assertTrue(finished.outputs().isEmpty())
+        assertEquals(1, finished.state.heldReports.size)
+
+        // Its round met a limit as the lock came, so another hold replaced the lock's.
+        val limited = ended(paused, TaskReport(EndReason.PAUSED_AT_LIMIT), "Limit.").state
+        val expired = step(limited, ConversationEvent.TimerEnded(Timer.HOLD, limited.timers.hold)).state
+        assertTrue(ended(expired, TaskReport(EndReason.PAUSED_TOO_LONG)).outputs().isEmpty())
+
+        // A hand-over takes the pause back: the task went on, so its end is news.
+        val handedOver = step(paused, ConversationEvent.Dialogue(DialogueEvent.HandedOver(5))).state
+        assertEquals(listOf(ChannelOutput.WhileLocked(TaskOutcome.DONE)), ended(handedOver).outputs())
+    }
+
     @Test
     fun aCallPausesTheGoalAndItsEndAsksToContinue() {
         val ringing = signal(asked(acting(), 2, QuestionKind.YES_NO), PhoneSignal.RINGING)
@@ -373,8 +411,8 @@ class GoalRulesTest : MachineTesting() {
 
         val report = "I stopped the task because it was paused for a long time. I opened Viber."
         val waiting = ended(expired.state, TaskReport(EndReason.PAUSED_TOO_LONG), report)
-        // The lock screen gets only the outcome (spec 8.4).
-        assertEquals(listOf(ChannelOutput.EndedWhileLocked(TaskOutcome.STOPPED)), waiting.outputs())
+        // The lock screen said already that the task waits (spec 8.4).
+        assertTrue(waiting.outputs().isEmpty())
         assertEquals(listOf(ChannelOutput.Report(1, report, TaskOutcome.STOPPED)), waiting.state.heldReports)
         assertEquals(QuietClock.Held(HoldReason.REPLYING), waiting.state.quiet)
 

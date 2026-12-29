@@ -122,10 +122,11 @@ sealed interface ChannelOutput {
     }
 
     /**
-     * How a task ended while the phone is locked (spec 8.4): the voice says it, only in a headset, in words that name nothing of
-     * the task ([ConversationTexts.whileLocked]). The task's own [Report] waits for the unlock. [typedCopy] is [Said]'s.
+     * What became of a task while the phone is locked (spec 8.4): [outcome] is how it ended, null when the lock paused it. The
+     * voice says it, only in a headset, in words that name nothing of the task ([ConversationTexts.whileLocked]). The task's own
+     * [Report] waits for the unlock. [typedCopy] is [Said]'s.
      */
-    data class EndedWhileLocked(val outcome: TaskOutcome, val typedCopy: Boolean = false) : ChannelOutput
+    data class WhileLocked(val outcome: TaskOutcome?, val typedCopy: Boolean = false) : ChannelOutput
 }
 
 /**

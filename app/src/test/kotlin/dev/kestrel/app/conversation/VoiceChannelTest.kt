@@ -129,7 +129,7 @@ class VoiceChannelTest {
     @Test
     fun aTasksEndOnTheLockScreenIsSaidOnlyInAHeadset() = runTest {
         val channel = channel()
-        val spoken = ChannelOutput.EndedWhileLocked(TaskOutcome.DONE)
+        val spoken = ChannelOutput.WhileLocked(TaskOutcome.DONE)
         voice.turnOn()
         channel.show(spoken)
         assertTrue(voice.said.isEmpty() && voice.shown.isEmpty())
@@ -141,12 +141,17 @@ class VoiceChannelTest {
         assertEquals(listOf(false), voice.finals)
         inHeadset = false
         assertFalse(voice.rules.single()())
+
+        inHeadset = true
+        channel.show(ChannelOutput.WhileLocked(outcome = null))
+        assertEquals("The task is waiting. Unlock the phone to go on.", voice.said.last())
+        assertEquals("no sound of a task that is done", 1, voice.doneReports.size)
     }
 
     @Test
     fun aTypedTasksEndOnTheLockScreenIsSaidByKestrelsOwnVoiceWhileItIsOff() = runTest {
         inHeadset = true
-        channel().show(ChannelOutput.EndedWhileLocked(TaskOutcome.COULD_NOT, typedCopy = true))
+        channel().show(ChannelOutput.WhileLocked(TaskOutcome.COULD_NOT, typedCopy = true))
 
         assertEquals(listOf("I couldn't do the task. Unlock the phone to hear more."), offSpoken)
         assertTrue(voice.said.isEmpty())

@@ -92,7 +92,7 @@ class FakeChannel(override val kind: InputChannel) : OwnerChannel {
             is ChannelOutput.Said -> it.text
             is ChannelOutput.Shown -> it.text
             is ChannelOutput.Report -> it.text
-            is ChannelOutput.EndedWhileLocked -> ConversationTexts.whileLocked(it.outcome)
+            is ChannelOutput.WhileLocked -> ConversationTexts.whileLocked(it.outcome)
         }
     }
 
