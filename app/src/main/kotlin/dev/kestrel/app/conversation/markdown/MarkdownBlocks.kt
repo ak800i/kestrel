@@ -96,12 +96,15 @@ internal object MarkdownBlocks {
      * `https` with `//` and a host, and no white space, control, format (such as U+202E), private, unassigned or lone
      * surrogate character, so that the address that the owner is shown is the one that opens.
      */
-    fun isWeb(address: String): Boolean {
-        if (address.codePoints().anyMatch { hidden(it) }) return false
-        val scheme = WEB_SCHEMES.firstOrNull { address.startsWith(it, ignoreCase = true) } ?: return false
-        val hostAndPort = address.substring(scheme.length).takeWhile { it !in "/?#" }.substringAfterLast('@')
+    fun isWeb(address: String): Boolean = host(address) != null
+
+    /** The site that the web address [address] opens, such as "www.example.org", or null when it is none ([isWeb]); a browser reads a backslash as a slash. */
+    fun host(address: String): String? {
+        if (address.codePoints().anyMatch { hidden(it) }) return null
+        val scheme = WEB_SCHEMES.firstOrNull { address.startsWith(it, ignoreCase = true) } ?: return null
+        val hostAndPort = address.substring(scheme.length).takeWhile { it !in "/\\?#" }.substringAfterLast('@')
         val host = if (hostAndPort.startsWith('[')) hostAndPort.substring(1).substringBefore(']', missingDelimiterValue = "") else hostAndPort.substringBefore(':')
-        return host.isNotEmpty()
+        return host.takeIf { it.isNotEmpty() }
     }
 
     private fun hidden(code: Int): Boolean =

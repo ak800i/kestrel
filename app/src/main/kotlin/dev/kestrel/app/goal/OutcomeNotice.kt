@@ -8,9 +8,9 @@ import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.TaskOutcome
 
 /**
- * The notification of a task's outcome (spec 14.6): its [title] is the outcome, "Done", "Not verified", "Stopped" or "Couldn't
- * do it", and its tap opens [conversation], where the answer is. It never holds the answer, because the owner may let Android
- * show whole notifications on the lock screen.
+ * The notification of a task's outcome (spec 14.6): its [title] is the outcome ([GoalTexts.outcome]), such as "Done and
+ * checked", and its tap opens [conversation], where the answer is. It never holds the answer, because the owner may let
+ * Android show whole notifications on the lock screen.
  */
 internal data class OutcomeNotice(val conversation: ConversationId, val title: String) {
     override fun toString(): String = "OutcomeNotice(title=$title)"

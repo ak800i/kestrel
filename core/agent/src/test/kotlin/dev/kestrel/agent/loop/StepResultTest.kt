@@ -63,6 +63,16 @@ class StepResultTest {
         assertEquals("Ana's words", StepResult.words("Ana's words"))
     }
 
+    // Release 1.6.1: the owner reads what a step did and what came of it, without what the model gets after the line, and an
+    // arrow inside a label is part of the label.
+    @Test
+    fun aResultLinesPartsAreWhatTheStepDidAndItsOutcome() {
+        val marked = StepResult(4, "tap", Outcome.AnotherScreen("Ana"), entry("\"Belgrade → Budapest\""), quoting = Quoting.OFF).resultLine().replace("Belgrade →", "Belgrade${Quoting.MARK}→")
+
+        assertEquals("tapped \"Belgrade → Budapest\" (Button)" to "another screen: \"Ana\"", StepResult.parts("$marked\nStep 4 may mark c2 done."))
+        assertEquals("loaded the owner's skill \"photos\"" to null, StepResult.parts(StepResult.line(1, "loaded the owner's skill \"photos\".\n  Open the gallery.")))
+    }
+
     @Test
     fun longLabelsAndResultsAreCutWithoutBreakingAnEscapeOrAQuote() {
         val label = "\"" + "a".repeat(39) + "\\\"" + "b".repeat(30) + "\""

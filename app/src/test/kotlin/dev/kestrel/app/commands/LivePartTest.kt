@@ -26,7 +26,7 @@ class LivePartTest {
     fun aPartIsItsViewWhateverItsKeySays() = runTest {
         val element = ScreenElement(key = "field|0", windowId = 1, bounds = IntRect(0, 0, 100, 100))
         val emptied = mutableListOf<AccessibilityNodeInfo>()
-        fun part(node: AccessibilityNodeInfo, key: String = element.key) = LivePart(element.copy(key = key), node) { cleared, _ ->
+        fun part(node: AccessibilityNodeInfo, key: String = element.key) = LivePart(element.copy(key = key), node, { _, _ -> false }) { cleared, _ ->
             emptied += cleared
             ActionResult.TOO_LONG
         }

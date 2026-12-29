@@ -29,10 +29,13 @@ internal object GoalTexts {
     /** The lock screen's version of a task's outcome, for an owner who hides what notifications say. */
     const val PUBLIC_OUTCOME = "Kestrel finished a task"
 
-    /** The outcome's label, on its notification and on the answer in the transcript. */
+    /**
+     * The outcome's label, on its notification and under the owner's words in the transcript: whether the task is done and
+     * whether Kestrel checked it, so that a result that it could not check never reads as done.
+     */
     fun outcome(outcome: TaskOutcome): String = when (outcome) {
-        TaskOutcome.DONE -> "Done"
-        TaskOutcome.NOT_VERIFIED -> "Not verified"
+        TaskOutcome.DONE -> "Done and checked"
+        TaskOutcome.NOT_VERIFIED -> "Probably done, not checked"
         TaskOutcome.STOPPED -> "Stopped"
         TaskOutcome.COULD_NOT -> "Couldn't do it"
     }

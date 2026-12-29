@@ -25,8 +25,8 @@ import kotlinx.coroutines.flow.asSharedFlow
  * that works on every version: Android 13 to 15, and Android 16 before QPR2
  * depending on feature flags, mark a finger's touches as accessibility events while a gesture service is on, and from
  * Android 16 QPR2, Android no longer cancels Kestrel's gesture when a finger touches the screen (design spec, section
- * 14.1 and B35). On Android 17 a click of Kestrel's through a node action arrives as a touch from the touchscreen, so
- * [OwnActions] classifies each touch by the device's rule (design D19 of sub-project 5).
+ * 14.1 and B35). Android also tells the window about each click that Kestrel makes through a node action, with an event
+ * that looks like a touch, so [OwnActions] classifies each one by what made it (design D19 of sub-project 5).
  */
 internal class TouchWatcher(private val host: OverlayHost, private val gestures: GestureRunner, private val own: OwnActions) {
     private val touches = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
@@ -59,7 +59,7 @@ internal class TouchWatcher(private val host: OverlayHost, private val gestures:
 
     /**
      * Starts watching and returns whether the watcher's window is on the screen. A second call only updates the window's
-     * layout. Each start forgets Kestrel's earlier actions, so that none of them can hide the owner's touch.
+     * layout.
      */
     fun start(): Boolean {
         val shown = host.show(view, params())

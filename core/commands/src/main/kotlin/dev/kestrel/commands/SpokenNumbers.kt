@@ -73,6 +73,7 @@ object SpokenNumbers {
         is Command.Swipe -> command.target is Target.Number
         is Command.Pinch -> command.target is Target.Number
         is Command.Slider -> command.target is Target.Number
+        is Command.SetSlider -> command.target is Target.Number
         is Command.CommandsFor -> command.target is Target.Number
         is TextCommand.StartEditing -> command.target is Target.Number
         else -> false

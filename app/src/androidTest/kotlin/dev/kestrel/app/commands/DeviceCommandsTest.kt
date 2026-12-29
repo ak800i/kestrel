@@ -185,6 +185,72 @@ class DeviceCommandsTest {
         assertEquals(music, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
     }
 
+    /** From Home, so with Kestrel in the background, where Android 17 limits the volume calls of apps. */
+    @Test
+    fun volumeGoesToItsHighestItsLowestAndALevel() {
+        val music = AudioManager.STREAM_MUSIC
+        val alarm = AudioManager.STREAM_ALARM
+        for (stream in listOf(music, alarm)) {
+            screen.shell("cmd media_session volume --stream $stream --set ${audio.getStreamMaxVolume(stream) / 2}")
+        }
+        val alarmBefore = audio.getStreamVolume(alarm)
+
+        assertEquals(Outcome.DONE, CommandTests.say("volume max").outcome)
+        assertEquals(audio.getStreamMaxVolume(music), audio.getStreamVolume(music))
+        assertEquals(Outcome.DONE, CommandTests.say("set the volume to 50%").outcome)
+        assertEquals(DeviceCommands.levelIndex(50, audio.getStreamMinVolume(music)..audio.getStreamMaxVolume(music)), audio.getStreamVolume(music))
+        assertEquals(Outcome.DONE, CommandTests.say("volume all the way down").outcome)
+        assertEquals(audio.getStreamMinVolume(music), audio.getStreamVolume(music))
+        assertEquals(alarmBefore, audio.getStreamVolume(alarm))
+
+        assertEquals(Outcome.DONE, CommandTests.say("alarm volume max").outcome)
+        assertEquals(audio.getStreamMaxVolume(alarm), audio.getStreamVolume(alarm))
+        assertEquals(Outcome.DONE, CommandTests.say("alarm volume min").outcome)
+        assertEquals(audio.getStreamMinVolume(alarm), audio.getStreamVolume(alarm))
+
+        val half = DeviceCommands.levelIndex(50, audio.getStreamMinVolume(music)..audio.getStreamMaxVolume(music))
+        assertEquals(Outcome.DONE, CommandTests.say("set the volume to 50 percent").outcome)
+        assertEquals(Outcome.DONE, CommandTests.say("volume up 20 percent").outcome)
+        assertTrue(audio.getStreamVolume(music) >= half + 2)
+        assertEquals(Outcome.DONE, CommandTests.say("turn the volume down by 20 percent").outcome)
+        assertEquals(half, audio.getStreamVolume(music))
+        assertEquals(Outcome.DONE, CommandTests.say("volume all the way down").outcome)
+
+        assertEquals(Outcome.FAILED, CommandTests.say("volume 150 percent").outcome)
+        CommandTests.awaitSaid(PhoneCommandTexts.NO_SUCH_LEVEL)
+        assertEquals(audio.getStreamMinVolume(music), audio.getStreamVolume(music))
+    }
+
+    /** From Home, through Quick Settings' slider, which closes again. It puts the brightness and its mode back. */
+    @Test
+    fun theBrightnessMovesFromAnywhereAndStaysReadable() = runBlocking<Unit> {
+        fun setting(name: String) = screen.shell("settings get system $name").trim()
+        fun level() = setting("screen_brightness").toInt()
+        val mode = setting("screen_brightness_mode")
+        val before = setting("screen_brightness")
+        try {
+            screen.shell("settings put system screen_brightness_mode 0")
+            screen.shell("settings put system screen_brightness 60")
+
+            assertEquals(Outcome.DONE, CommandTests.say("brightness max", timeoutMillis = 30_000).outcome)
+            assertEquals(255, level())
+            assertEquals(Outcome.DONE, CommandTests.say("dim the screen", timeoutMillis = 30_000).outcome)
+            val dimmed = level()
+            assertTrue("The brightness is $dimmed", dimmed in 60..150)
+            assertEquals(Outcome.DONE, CommandTests.say("brightness up", timeoutMillis = 30_000).outcome)
+            assertTrue(level() > dimmed)
+            assertEquals(Outcome.DONE, CommandTests.say("set the brightness to 50 percent", timeoutMillis = 30_000).outcome)
+            assertTrue("50 percent gave ${level()}", level() in 19..26)
+            assertEquals(Outcome.DONE, CommandTests.say("brightness min", timeoutMillis = 30_000).outcome)
+            awaitBar(PhoneCommandTexts.LOWEST_BRIGHTNESS)
+            assertTrue("The lowest gave ${level()}", level() in 10..15)
+            awaitGone { it.packageName == PhoneTests.SYSTEM_UI && it.slider }
+        } finally {
+            screen.shell("settings put system screen_brightness $before")
+            screen.shell("settings put system screen_brightness_mode $mode")
+        }
+    }
+
     @Test
     fun muteAndUnmuteTheMusicButNeverTheAlarm() {
         screen.shell("cmd media_session volume --stream 3 --set ${audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2}")
@@ -192,6 +258,10 @@ class DeviceCommandsTest {
         assertEquals(Outcome.DONE, CommandTests.say("mute").outcome)
         assertTrue(audio.isStreamMute(AudioManager.STREAM_MUSIC))
         assertEquals(Outcome.DONE, CommandTests.say("unmute").outcome)
+        assertTrue(!audio.isStreamMute(AudioManager.STREAM_MUSIC))
+        assertEquals(Outcome.DONE, CommandTests.say("sound off").outcome)
+        assertTrue(audio.isStreamMute(AudioManager.STREAM_MUSIC))
+        assertEquals(Outcome.DONE, CommandTests.say("volume on").outcome)
         assertTrue(!audio.isStreamMute(AudioManager.STREAM_MUSIC))
         assertEquals(Outcome.FAILED, CommandTests.say("mute the alarm").outcome)
         CommandTests.awaitSaid(PhoneCommandTexts.MUTE_ALARM)
@@ -250,7 +320,9 @@ class DeviceCommandsTest {
         assertEquals(3f, screen.session.actions.zoomScale)
         assertEquals(Outcome.DONE, CommandTests.say("zoom out").outcome)
         assertEquals(2f, screen.session.actions.zoomScale)
-        assertEquals(Outcome.DONE, CommandTests.say("stop magnification").outcome)
+        assertEquals(Outcome.DONE, CommandTests.say("zoom in all the way").outcome)
+        assertEquals(8f, screen.session.actions.zoomScale)
+        assertEquals(Outcome.DONE, CommandTests.say("zoom out all the way").outcome)
 
         assertEquals(1f, screen.session.actions.zoomScale)
     }

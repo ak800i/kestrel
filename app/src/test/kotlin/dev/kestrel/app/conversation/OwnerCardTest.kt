@@ -45,6 +45,9 @@ class OwnerCardTest {
         assertFalse(card(QuestionKind.CONFIRM).answersOnScreen)
         assertFalse(card(QuestionKind.PICK, picks = listOf("1", "2")).answersOnScreen)
         assertTrue(card(QuestionKind.YES_NO).answersOnScreen)
+        // The screen's microphone takes the answer to a question that is answered there, and only when the voice does not ask it already.
+        assertTrue(card(QuestionKind.YES_NO).answersAloud && card(QuestionKind.CONTINUE_GOAL).answersAloud)
+        assertFalse(card(QuestionKind.CONFIRM).answersAloud || card(QuestionKind.YES_NO, reply = false).answersAloud)
     }
 
     @Test

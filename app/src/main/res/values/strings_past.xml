@@ -11,8 +11,8 @@
     <string name="past_failed">Kestrel could not read its past conversations.</string>
     <string name="past_gone">This conversation is no longer kept.</string>
     <plurals name="past_commands">
-        <item quantity="one">%d command</item>
-        <item quantity="other">%d commands</item>
+        <item quantity="one">%d task</item>
+        <item quantity="other">%d tasks</item>
     </plurals>
     <string name="past_continue">Continue this conversation</string>
     <string name="past_delete">Delete</string>

@@ -96,20 +96,20 @@ class ScreenServiceRule : ExternalResource() {
     private fun managed(): ManagedService? = ManagedService.of(shell("dumpsys accessibility"), SERVICE)
 
     /**
-     * Runs [block] with [source] as this device's touch rule and branch (design D19 of sub-project 5), and puts back the
+     * Runs [block] with [source] as this device's branch (design D19 of sub-project 5), and puts back the
      * stored one afterwards. The source is stored, as the debug hook `agent-touch-source` stores it, and a new session
      * starts, because a session reads the stored source only after it is published, and that read would replace a
      * source that a test gave the session itself.
      */
     suspend fun <T> withTouchSource(source: TouchSource, block: suspend () -> T): T {
-        val stored = graph.settings.get(SettingKeys.TOUCH_RULE)
-        graph.settings.set(SettingKeys.TOUCH_RULE, source)
+        val stored = graph.settings.get(SettingKeys.TOUCH_SOURCE)
+        graph.settings.set(SettingKeys.TOUCH_SOURCE, source)
         try {
             start()
             withTimeout(5_000) { while (session.touchSource != source) delay(20) }
             return block()
         } finally {
-            graph.settings.set(SettingKeys.TOUCH_RULE, stored)
+            graph.settings.set(SettingKeys.TOUCH_SOURCE, stored)
             session.touchSource = stored
         }
     }

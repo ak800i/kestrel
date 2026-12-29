@@ -44,8 +44,20 @@ internal object PhoneCommandTexts {
 
     const val HIGHEST = "The volume is already at its highest."
     const val LOWEST = "The volume is already at its lowest."
+    const val SAME_LEVEL = "The volume is already at that level."
+    const val NO_SUCH_LEVEL = "The volume goes from 0 to 100 percent."
+
+    /** Android moved the volume, but to another level than the one that the owner asked for. */
+    fun volumeStopped(percent: Int) = "Android stopped the volume at $percent percent."
+
     const val VOLUME_NOT_CHANGED = "Android didn't change the volume."
     const val RINGER_WHILE_SILENT = "Android doesn't let me change the ringer while the phone is silent."
+    const val NO_BRIGHTNESS_SLIDER = "I can't find the brightness slider."
+    const val ONLY_SHOWN_BRIGHTNESS = "On this phone, I can only move a brightness slider that's on the screen. Open the display settings first."
+    const val NO_SUCH_BRIGHTNESS = "The brightness goes from 0 to 100 percent."
+    const val SAME_BRIGHTNESS = "The brightness is already there."
+    const val LOWEST_BRIGHTNESS = "That's the lowest brightness that stays readable."
+    const val BRIGHTNESS_NOT_KEPT = "Android didn't keep the brightness."
     const val MUTE_ALARM = "Android doesn't let me mute the alarm volume."
     const val MUTE_CALL = "Android doesn't let me mute the call volume."
     const val ALREADY_MUTED = "It's already muted."
