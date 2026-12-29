@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
@@ -22,6 +23,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.conversation.screen.ConversationActivity
+import dev.kestrel.app.conversation.screen.LocalScreenshotsAllowed
 import dev.kestrel.app.conversation.screen.ScreenGuard
 import dev.kestrel.app.customization.folder.ChooseFolder
 import dev.kestrel.app.setKestrelContent
@@ -55,7 +57,7 @@ class CustomizationsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // While this screen is in front, the owner's folder is scanned every minute (spec 22.4.3; plan 8D).
         graph.folderScheduler.watch(lifecycle)
-        ScreenGuard.secure(window)
+        ScreenGuard.secure(this, graph.screenshotsAllowed)
         ScreenGuard.guard(window.decorView)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -94,7 +96,7 @@ class CustomizationsActivity : ComponentActivity() {
         )
         setKestrelContent {
             val state by screen.model.state.collectAsState()
-            CustomizationsApp(state, actions)
+            CompositionLocalProvider(LocalScreenshotsAllowed provides graph.screenshotsAllowed) { CustomizationsApp(state, actions) }
         }
     }
 

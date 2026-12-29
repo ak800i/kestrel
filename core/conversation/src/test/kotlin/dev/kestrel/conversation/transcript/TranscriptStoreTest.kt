@@ -111,6 +111,18 @@ class TranscriptStoreTest {
         assertTrue(store.runs(b).isEmpty())
     }
 
+    // Spec 22.2.4: a page of a long task knows where its steps stand from every line and run of the conversation, without them.
+    @Test
+    fun theOutlineReadsTheLinesAndTheRunsWithoutTheSteps() = runTest {
+        val run = "fedcba9876543210fedcba9876543210"
+        val started = TranscriptEvent.Run(TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.COMMAND, "copilot", "light", "versatile"))
+        val step = TranscriptEvent.Run(TurnEvent.ResultSent(run, "call-1", 1, 1, "tap", CallStatus.DONE, "Result (step 1): tapped.", null, false, 100))
+        store.append(a, listOf(line(a, "Asked"), PendingEvent(a, 1, started, 8), PendingEvent(a, 1, step, 8), line(a, "Said")))
+
+        assertEquals(listOf(1L, 2L, 4L), store.outline(a).map { it.seq })
+        assertEquals("Said", store.outline(a).last().summary!!.text)
+    }
+
     // Spec 22.2.4: the open command's newest events come from memory as they arrive: each append gives its summaries with
     // their numbers, every field as a page would read it; an append that stored nothing gives nothing.
     @Test

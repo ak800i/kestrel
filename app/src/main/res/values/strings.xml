@@ -384,6 +384,8 @@
     <string name="setup_agent_free_title">Review the agent-free apps</string>
     <string name="setup_agent_free_detail">Kestrel\'s agent never acts in an agent-free app, such as a bank\'s app or a password manager. The Safety page suggests the apps on this phone whose names sound like money or passwords.</string>
     <string name="setup_open_agent_free">Review suggestions</string>
+    <string name="safety_allow_screenshots">Allow screenshots of Kestrel</string>
+    <string name="safety_allow_screenshots_detail">With this on, screenshots, screen recordings and casting can show your conversations and files.</string>
     <string name="safety_mode">Mode</string>
     <string name="safety_mode_standard">Standard</string>
     <string name="safety_mode_standard_detail">Kestrel asks before it sends, shares or deletes anything, and before it types text from the screen into another app.</string>

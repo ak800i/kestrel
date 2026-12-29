@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -19,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,14 +30,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +67,6 @@ import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -184,7 +179,7 @@ private fun OpenTranscriptList(
     var expanded by rememberSaveable(open.id.value, stateSaver = ExpandedKeys.Saver) { mutableStateOf(ExpandedKeys()) }
     val built by produceState<TranscriptPage?>(null, window, held, expanded, records, continuedAtWall, endedAtWall, card, task, live, zone, form) {
         val source = TranscriptSource(
-            window.events, window.atStart, window.atEnd, window.runs, records, window.firstEventCommand, continuedAtWall, endedAtWall,
+            window.events, window.atStart, window.atEnd, window.outline, records, window.firstEventCommand, continuedAtWall, endedAtWall,
             expanded.keys.toSet(), held.details, held.failed, card, task, live, zone, form, { run, call -> host.screenshot(run, call) != null }, open.markdown,
         )
         value = withContext(Dispatchers.Default) { TranscriptItems.of(source) }
@@ -210,14 +205,15 @@ private fun OpenTranscriptList(
         Box(modifier, contentAlignment = Alignment.Center) { Text(words, style = ConversationLook.quiet, color = ConversationLook.muted) }
         return false
     }
-    return TranscriptList(page.items, window.atEnd, zone, actions, cardRow, modifier, full = window.full)
+    return TranscriptList(page.items, window.atEnd, zone, actions, cardRow, modifier, full = window.full, newest = page.newest)
 }
 
 /**
  * The transcript's items in one lazy list (spec 22.2.4; plan 8B), each by its stable key, so that an item keeps its place
  * and its state while new items arrive and pages come and go. The list follows the newest item while the owner is at the
- * conversation's end ([atConversationEnd] for the items before these), never when a page after the window arrives: the
- * item that he was reading stays where it is. The owner's scroll near an edge of the window asks for one page there
+ * conversation's end ([atConversationEnd] for the items before these) and something [newest] happened, never when a page
+ * after the window arrives or he opens or closes something: the item that he was reading stays where it is, and steps that
+ * he closes from their end leave their line there. The owner's scroll near an edge of the window asks for one page there
  * ([EdgeWatch]; [full] when the window has no room for it beside the newest events), and a page that comes before the window keeps the item that he was reading in sight. The open card's
  * item draws the card only while it is wholly on the screen, and otherwise keeps its place empty, so that the list never
  * shows a cut card or two cards; the list returns whether it draws the card, and the pane puts the card below the list
@@ -234,6 +230,7 @@ internal fun TranscriptList(
     cardRow: @Composable (OwnerCard) -> Unit,
     modifier: Modifier = Modifier,
     full: Boolean = false,
+    newest: String? = items.lastOrNull()?.key,
 ): Boolean {
     val list = rememberLazyListState()
     var asking by remember { mutableStateOf<String?>(null) }
@@ -250,11 +247,10 @@ internal fun TranscriptList(
     // Read in the layout before these items: whether the owner was at the list's end when they came, and whether those
     // items held the conversation's end, which only then the list follows.
     val atEnd by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= list.layoutInfo.totalItemsCount - 1 } ?: true } }
-    val endBefore = remember { HeldFlag(atConversationEnd) }
+    val endBefore = remember { Held(atConversationEnd) }
     val following = atEnd && endBefore.value
     SideEffect { endBefore.value = atConversationEnd }
-    val last = items.lastOrNull()?.key
-    LaunchedEffect(last) { if (following && items.isNotEmpty()) list.scrollToItem(items.lastIndex) }
+    LaunchedEffect(newest) { if (following && items.isNotEmpty()) list.scrollToItem(items.lastIndex) }
     // The rows on the screen, whose details the cache keeps (spec 22.2.4).
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.key as String } }.distinctUntilChanged().collect { acts.shown(it) }
@@ -279,8 +275,8 @@ internal fun TranscriptList(
             }
     }
     // A page came before what the owner was reading: the first item in his sight that the page moved stays where he saw it.
-    // That is not always the list's first, because the edge, and the state and the result of a task whose steps the window
-    // cuts, keep their place above the steps that come.
+    // That is not always the list's first, because the edge and the line of the steps that the window cuts keep their place
+    // above the steps that come.
     LaunchedEffect(items) {
         if (inSight.isEmpty()) return@LaunchedEffect
         val places = items.withIndex().associate { (index, item) -> item.key to index }
@@ -289,13 +285,17 @@ internal fun TranscriptList(
         val index = places.getValue(moved.key)
         if (index > moved.index) list.requestScrollToItem(index, -moved.offset)
     }
-    val scope = rememberCoroutineScope()
+    // The steps that the owner closes from their end go from above it, so their line takes the end's place on the screen.
+    val closing = remember { Held<ClosedWork?>(null) }
     val closeWork: (TranscriptItem.WorkEnd) -> Unit = { end ->
-        scope.launch {
-            val task = current.indexOfFirst { it.key == end.task }
-            if (task >= 0) list.scrollToItem(task)
-            acts.toggle(end.work)
-        }
+        closing.value = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == end.key }?.let { ClosedWork(end, it.offset) }
+        acts.toggle(end.work)
+    }
+    SideEffect {
+        val closed = closing.value?.takeIf { items.none { item -> item.key == it.end.key } } ?: return@SideEffect
+        closing.value = null
+        val line = items.indexOfFirst { it.key == closed.end.work }
+        if (line >= 0) list.requestScrollToItem(line, -closed.offset)
     }
     if (items.isEmpty()) {
         Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
@@ -327,7 +327,7 @@ internal fun TranscriptList(
 private fun edge(item: TranscriptItem?, key: String): Long? = (item as? TranscriptItem.Edge)?.takeIf { it.key == key }?.let { it.beside ?: 0L }
 
 // A value that a composition reads and its SideEffect sets after each composition, which no recomposition follows.
-private class HeldFlag(var value: Boolean)
+private class Held<T>(var value: T)
 
 // "18:04" or "6:04 PM": a command's time and a conversation's end.
 @Composable
@@ -336,6 +336,9 @@ private fun timeOf(wall: Long, zone: ZoneId): String = LocalContext.current.cloc
 // An item in the owner's sight when the list asked for the page before: its key, its index then, and how far below the
 // list's top it began.
 private class SeenItem(val key: String, val index: Int, val offset: Int)
+
+// The end of the steps that the owner closed there, and how far below the list's top it stood.
+private class ClosedWork(val end: TranscriptItem.WorkEnd, val offset: Int)
 
 @Composable
 private fun Item(
@@ -354,7 +357,6 @@ private fun Item(
         is TranscriptItem.Continued -> Aside(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged.padding(top = 24.dp))
         is TranscriptItem.Ended -> Aside(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged.padding(top = 24.dp))
         is TranscriptItem.OwnerWords -> OwnerWords(item, zone, if (item.kind == OwnerLine.COMMAND) tagged.padding(top = if (first) 4.dp else 28.dp) else tagged.padding(vertical = 6.dp))
-        is TranscriptItem.Task -> TaskRow(item.state, tagged)
         is TranscriptItem.Work -> WorkRow(item, actions.toggle, tagged)
         is TranscriptItem.WorkEnd -> WorkEndRow(tagged) { closeWork(item) }
         is TranscriptItem.KestrelWords -> Box(tagged.padding(vertical = 6.dp).kestrelSays()) { MarkdownView(item.words.blocks, onLink, Modifier.fillMaxWidth()) }
@@ -381,38 +383,6 @@ private fun Item(
 @Composable
 private fun Aside(text: String, modifier: Modifier) =
     Text(text, modifier.padding(vertical = 8.dp), style = ConversationLook.small, color = ConversationLook.muted, textAlign = TextAlign.Center)
-
-// How a task stands (spec 22.2.1), at one place for every task, right above its result. The state is said by its icon and its
-// words, never by the colour alone.
-@Composable
-private fun TaskRow(state: TaskState, modifier: Modifier) {
-    val color = stateColor(state)
-    Row(modifier.padding(top = 14.dp, bottom = 6.dp).semantics(mergeDescendants = true) { heading() }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (state == TaskState.WORKING) {
-            CircularProgressIndicator(Modifier.padding(2.dp).size(16.dp), color, strokeWidth = 2.dp)
-        } else {
-            Glyph(stateGlyph(state), tint = color)
-        }
-        Text(state.words, color = color, style = ConversationLook.quiet, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun stateColor(state: TaskState): Color = when (state) {
-    TaskState.WORKING, TaskState.WAITING_FOR_YOU, TaskState.PAUSED, TaskState.DONE -> MaterialTheme.colorScheme.primary
-    TaskState.NOT_CHECKED -> MaterialTheme.colorScheme.tertiary
-    TaskState.COULD_NOT -> MaterialTheme.colorScheme.error
-    TaskState.STOPPED, TaskState.ANSWERED -> ConversationLook.muted
-}
-
-private fun stateGlyph(state: TaskState): ImageVector = when (state) {
-    TaskState.WORKING, TaskState.DONE -> Glyphs.CHECK
-    TaskState.WAITING_FOR_YOU, TaskState.ANSWERED -> Glyphs.BUBBLE
-    TaskState.PAUSED -> Glyphs.PAUSE
-    TaskState.NOT_CHECKED -> Glyphs.DOUBT
-    TaskState.COULD_NOT -> Glyphs.CROSS
-    TaskState.STOPPED -> Glyphs.STOP
-}
 
 // Spec 22.8.1 (plans 8E and 8H): a turn's suggestions that still wait, each with its kind's answers, or that all are
 // answered, and each skill that a "Draft it" here staged, which waits on the Review tab that a tap opens. The card reads the

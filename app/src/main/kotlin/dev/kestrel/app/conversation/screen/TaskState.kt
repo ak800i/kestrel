@@ -8,8 +8,8 @@ import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.TaskOutcome
 
 /**
- * How one of the owner's tasks stands (spec 22.2.1), the one state that the screen says of it, always after what he and
- * Kestrel said and right above what came of it. A reply that needed no work, such as to "remember that …", is [ANSWERED].
+ * How one of the owner's tasks stands (spec 22.2.1), the one state that the screen says of it, on the line of its last
+ * steps, right above what came of it. A reply that needed no work, such as to "remember that …", is [ANSWERED].
  */
 internal enum class TaskState {
     WORKING,

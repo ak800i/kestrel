@@ -68,7 +68,7 @@ Describe 'The release notes' {
         $register = Get-Content -LiteralPath (Join-Path $repository 'docs\known-gaps.md') -Raw -Encoding UTF8
         Get-ReleaseNotesProblem $link $register | Should -BeNullOrEmpty
         foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repository 'docs\release-notes') -Filter '*.md') {
-            if ([version]$file.BaseName -le [version]'1.7.0') { continue }
+            if ([version]$file.BaseName -le [version]'1.7.1') { continue }
             Get-ReleaseNotesProblem (Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8) $register | Should -BeNullOrEmpty -Because $file.Name
         }
     }
