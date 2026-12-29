@@ -10,6 +10,7 @@ import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.conversation.testing.FakeChannel
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
@@ -59,6 +60,25 @@ class ConversationOwnerTest {
 
         assertEquals(listOf(ChannelOutput.Said("Looking.")), voice.shown)
         assertEquals(listOf(ChannelOutput.Report(3, "Done.")), text.shown)
+    }
+
+    // Spec 8.4: a task's end on the lock screen goes only where its report would be spoken, and never on the bar.
+    @Test
+    fun aTasksEndOnTheLockScreenGoesOnlyToAVoiceThatSpeaksTheReport() = runTest {
+        val end = ChannelOutput.WhileLocked(TaskOutcome.DONE)
+        owner.take(end).show()
+        assertEquals(listOf(end), voice.shown)
+
+        kestrelOn.value = false
+        owner.take(end).show()
+        typed()
+        owner.take(end).show()
+        assertEquals(1, voice.shown.size)
+
+        typed(speak = true)
+        owner.take(end).show()
+        assertEquals(end.copy(typedCopy = true), voice.shown.last())
+        assertTrue(text.shown.isEmpty())
     }
 
     @Test

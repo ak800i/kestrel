@@ -25,6 +25,9 @@ internal data class PhoneSound(val ringerOn: Boolean, val doNotDisturb: Boolean,
  */
 internal object TalkBack {
     fun may(sound: PhoneSound): Boolean = !sound.inCall && (sound.headset || (sound.ringerOn && !sound.doNotDisturb))
+
+    /** Whether only the owner would hear Kestrel now, as on the lock screen he must. */
+    fun onlyTheOwnerHears(sound: PhoneSound): Boolean = sound.headset && !sound.inCall
 }
 
 /** Reads the [PhoneSound] now. Only classic Bluetooth earbuds need a permission to count as a headset, BLUETOOTH_CONNECT. */

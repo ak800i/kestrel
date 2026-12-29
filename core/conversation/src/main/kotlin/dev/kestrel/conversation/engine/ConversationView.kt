@@ -20,7 +20,7 @@ import dev.kestrel.conversation.model.InputChannel
  * the channel of the owner's latest input, the goal's checklist in brief, the records that the screen draws, when the
  * conversation was continued, its test mode (the Safety page's while no conversation is open, which the next one takes),
  * the quiet clock, and whether Kestrel keeps words until the owner is there
- * ([keptForOwner]: a goal's final reply, or a held goal's report, also after its conversation closed), for which plan
+ * ([keptForOwner]: a goal's final reply, or a held goal's report, also after its conversation closed, and until the reply has been given), for which plan
  * 7D's `ConversationSignals` keeps watching the phone, and whether one of Kestrel's own requests runs and "stop" has not
  * cancelled it yet ([ownRequest]: remember, forget, "save that as", delete history or a switch, design 9.6 and 9.7), so
  * that the voice stops it before the command in "Stop. Kestrel, …", why a held goal is held ([hold], which the goal

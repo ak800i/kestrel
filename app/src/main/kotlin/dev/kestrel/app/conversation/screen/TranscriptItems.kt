@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation.screen
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.loop.StepResult
+import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
@@ -32,7 +33,7 @@ import dev.kestrel.agent.goal.Checklist as GoalChecklist
  * in their order, whether it holds the conversation's first ([atStart]) and newest ([atEnd]) events, every start and end of
  * its [runs], its [records], the command of its first event ([firstEventCommand]; null without events), where it was
  * continued and ended, the [expanded] keys, the [details] that the cache holds by `seq` and those whose read [failed], the
- * open question's [card], whether it is the open conversation ([live]), the [zone], whether a run's screenshot is still in
+ * open question's [card], whether it is the open conversation ([live]), the [zone] and the [form] of its times, whether a run's screenshot is still in
  * memory ([screenshots]), and the transcript's parsed Markdown ([markdown]), which every build of its items shares. In the
  * open conversation a run without an end still works: every run of this process gets its end, and the restore ends those
  * that the end of an earlier process cut (plan 8B). toString prints only counts.
@@ -52,6 +53,7 @@ internal class TranscriptSource(
     val card: OwnerCard?,
     val live: Boolean,
     val zone: ZoneId,
+    val form: ClockForm,
     val screenshots: (run: String, call: String) -> Boolean,
     val markdown: MarkdownTexts,
 ) {
@@ -450,7 +452,7 @@ private class Builder(private val source: TranscriptSource) {
         val reply = step.response?.summary
         val asked = sent.summary
         val lines = listOfNotNull(
-            TranscriptWords.asked(request?.name ?: asked?.modelName ?: asked?.model.orEmpty(), asked?.role, sent.atWall, source.zone),
+            TranscriptWords.asked(request?.name ?: asked?.modelName ?: asked?.model.orEmpty(), asked?.role, sent.atWall, source.zone, source.form),
             reply?.millis?.let(TranscriptWords::reply),
             result?.summary?.millis?.let(TranscriptWords::action),
             reply?.let { TranscriptWords.tokens(it.inputTokens ?: 0, it.outputTokens ?: 0, it.cachedTokens ?: 0) },

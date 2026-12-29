@@ -26,6 +26,7 @@ import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.PhoneSignal
 import dev.kestrel.conversation.model.ProcessEnd
 import dev.kestrel.conversation.model.RoundEnd
+import dev.kestrel.conversation.model.TaskOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -186,7 +187,7 @@ class ConversationMachineTest : MachineTesting() {
         assertEquals(ConversationEffect.EndHeldGoal(EndReason.CANCELLED), stopped.effect<ConversationEffect.EndHeldGoal>())
 
         val report = ended(stopped.state, TaskReport(EndReason.CANCELLED), "Cancelled. I opened Viber.")
-        assertEquals(listOf(ChannelOutput.Report(1, "Cancelled. I opened Viber.")), report.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, "Cancelled. I opened Viber.", TaskOutcome.STOPPED)), report.outputs())
         assertEquals(ConversationEffect.EndRecord(id, 1, EndReason.CANCELLED, "Cancelled. I opened Viber."), report.effect<ConversationEffect.EndRecord>())
         assertNull(report.state.goal)
     }
@@ -411,7 +412,7 @@ class ConversationMachineTest : MachineTesting() {
         val ended = ended(step(stopping, ConversationEvent.SettingsChanged(ConversationSettings(), testMode = false)).state, TaskReport(EndReason.CANCELLED), "Cancelled.")
         assertFalse(ended.has<ConversationEffect.Close>())
         assertEquals(id, ended.state.id)
-        assertEquals(listOf(ChannelOutput.Report(1, "Cancelled.")), ended.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, "Cancelled.", TaskOutcome.STOPPED)), ended.outputs())
 
         val waiting = step(stopping, spoken("Turn on Bluetooth")).state
         val quieter = step(waiting, ConversationEvent.SettingsChanged(ConversationSettings(quietSeconds = 120), testMode = true))
@@ -485,8 +486,27 @@ class ConversationMachineTest : MachineTesting() {
 
         val back = step(second, ConversationEvent.Signal(PhoneSignal.UNLOCKED))
 
-        assertEquals(listOf(ChannelOutput.Report(1, "Done."), ChannelOutput.Report(2, "Bluetooth is on.")), back.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, "Done.", TaskOutcome.DONE), ChannelOutput.Report(2, "Bluetooth is on.", TaskOutcome.DONE)), back.outputs())
         assertTrue(back.state.heldReports.isEmpty())
+    }
+
+    // Spec 8.4: on the lock screen the owner hears how the task ended, never its answer, which waits for the unlock.
+    @Test
+    fun aTaskThatEndsOnTheLockScreenSaysOnlyItsOutcomeAndKeepsItsAnswer() {
+        // A hand-over's step is the owner's, so the lock does not pause it.
+        val handedOver = step(acting(), ConversationEvent.Dialogue(DialogueEvent.HandedOver(3))).state
+        val locked = step(handedOver, ConversationEvent.Signal(PhoneSignal.LOCKED)).state
+        for ((end, outcome) in listOf(EndReason.FINISHED to TaskOutcome.DONE, EndReason.UNVERIFIED to TaskOutcome.NOT_VERIFIED, EndReason.STUCK to TaskOutcome.COULD_NOT)) {
+            val step = ended(locked, TaskReport(end), "Mila wrote: see you at eight.")
+            assertEquals(listOf(ChannelOutput.WhileLocked(outcome)), step.outputs())
+            assertEquals(listOf(ChannelOutput.Report(1, "Mila wrote: see you at eight.", outcome)), step.state.heldReports)
+        }
+
+        assertTrue("his own stop", ended(locked, TaskReport(EndReason.CANCELLED), "Cancelled.").outputs().isEmpty())
+        val ringing = step(locked, ConversationEvent.Signal(PhoneSignal.RINGING)).state
+        assertTrue("a call", ended(ringing).outputs().isEmpty())
+        val unknown = ended(acting(from = starting))
+        assertTrue("a phone that has not said whether it is locked", unknown.outputs().isEmpty())
     }
 
     // A memory request's record names its own conversation, so that its end never needs an open one.
@@ -620,7 +640,7 @@ class ConversationMachineTest : MachineTesting() {
         assertTrue(stopping.state.closeAfterWork)
 
         val final = ended(stopping.state, TaskReport(EndReason.CANCELLED), "Cancelled.")
-        assertEquals(listOf(ChannelOutput.Report(1, "Cancelled.")), final.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, "Cancelled.", TaskOutcome.STOPPED)), final.outputs())
         assertEquals(ConversationEffect.Close(id), final.effect<ConversationEffect.Close>())
         assertNull(final.state.id)
         assertTrue(step(final.state, typed("Turn on Wi-Fi")).state.testMode)
@@ -773,14 +793,14 @@ class ConversationMachineTest : MachineTesting() {
         val kept = ended(late.state, TaskReport(EndReason.PAUSED_TOO_LONG), report)
         assertTrue(kept.outputs().isEmpty())
         assertTrue(step(kept.state, ConversationEvent.Signal(PhoneSignal.LOCKED)).outputs().isEmpty())
-        assertEquals(listOf(ChannelOutput.Report(0, report)), step(kept.state, ConversationEvent.Signal(PhoneSignal.UNLOCKED)).outputs())
+        assertEquals(listOf(ChannelOutput.Report(0, report, TaskOutcome.STOPPED)), step(kept.state, ConversationEvent.Signal(PhoneSignal.UNLOCKED)).outputs())
 
         // A goal that a change of test mode ends: the conversation closes at once, and the report waits.
         val other = step(starting, ConversationEvent.Restored(snapshot.copy(testMode = true, goal = GoalState(1, GoalPhase.ACTING, now - 60_000)))).state
         val closed = ended(other, TaskReport(EndReason.CANCELLED), "Cancelled.")
         assertTrue(closed.outputs().isEmpty())
         assertEquals(ConversationEffect.Close(id), closed.effect<ConversationEffect.Close>())
-        assertEquals(listOf(ChannelOutput.Report(0, "Cancelled.")), step(closed.state, ConversationEvent.Signal(PhoneSignal.UNLOCKED)).outputs())
+        assertEquals(listOf(ChannelOutput.Report(0, "Cancelled.", TaskOutcome.STOPPED)), step(closed.state, ConversationEvent.Signal(PhoneSignal.UNLOCKED)).outputs())
     }
 
     @Test

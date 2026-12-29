@@ -4,6 +4,7 @@ import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.listen.Recognition
+import dev.kestrel.voice.speak.Cue
 import dev.kestrel.voice.speak.Spoke
 import kotlinx.coroutines.Deferred
 
@@ -30,9 +31,9 @@ internal interface Session {
 
     /**
      * Speaks [text] in Kestrel's voice. The result completes as `VoicePlayer.speak`'s does, and cancelling it ends this
-     * reply alone. [may] is read right before each sentence plays.
+     * reply alone. [may] is read right before each sentence plays, and [cue] sounds before the first one.
      */
-    fun speak(text: String, may: () -> Boolean = { true }): Deferred<Spoke>
+    fun speak(text: String, may: () -> Boolean = { true }, cue: Cue? = null): Deferred<Spoke>
 
     /** Stops the reply that plays and the replies that wait. */
     fun stopSpeaking()

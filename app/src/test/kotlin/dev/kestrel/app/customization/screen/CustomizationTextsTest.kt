@@ -15,6 +15,7 @@ import dev.kestrel.customization.format.PathRefusal
 import dev.kestrel.customization.format.RoutineProblem
 import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.SkillRead
+import dev.kestrel.customization.format.TextRefusal
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.store.CandidateKind
@@ -36,9 +37,9 @@ class CustomizationTextsTest {
     // and names.
     @Test
     fun theLearningSentencesCarryTheirNumbersAndNames() {
-        assertEquals("May be out of date: it was used in 3 tasks that failed since it last helped", CustomizationTexts.outOfDate(3))
-        assertEquals("May be out of date: it was used in 7 tasks that failed since it last helped", CustomizationTexts.outOfDate(7))
-        assertEquals("Routine 'Viber late' stopped: its replay failed twice at step 4", CustomizationTexts.stopped("Viber late", 4))
+        assertEquals("May be out of date: since it last helped, 3 tasks that used it failed", CustomizationTexts.outOfDate(3))
+        assertEquals("May be out of date: since it last helped, 7 tasks that used it failed", CustomizationTexts.outOfDate(7))
+        assertEquals("Routine 'Viber late' stopped: it failed twice at step 4", CustomizationTexts.stopped("Viber late", 4))
         assertEquals("Drafted skill Late to Ana, 2 files", CustomizationTexts.draftGroup("Late to Ana", 2))
         assertEquals("Drafted skill Late to Ana, 1 file", CustomizationTexts.draftGroup("Late to Ana", 1))
         assertEquals(CustomizationTexts.draftGroup("Late to Ana", 2), CustomizationTexts.group(Origin.Drafted("Late to Ana"), 2))
@@ -55,13 +56,13 @@ class CustomizationTextsTest {
         )
         assertEquals("This file holds what looks like a secret. Kestrel will keep it only in its encrypted store.", CustomizationTexts.gate(GateResult.Secret("LATER")))
         assertEquals(
-            "This file holds a placeholder such as [OTP_1]. Kestrel will keep it only in its encrypted store.",
+            "This file holds a stand-in for a private value, such as [OTP_1]. Kestrel will keep it only in its encrypted store.",
             CustomizationTexts.gate(GateResult.Placeholder),
         )
         assertEquals("Kestrel found no secret in it, so an export or a share may hold it.", CustomizationTexts.gate(GateResult.Passes))
         // Review of plan 8E's Task 2: a memory entry or a facts item can be what does not decode, not only the front matter.
         assertEquals(
-            "Part of this file cannot be decoded, so Kestrel cannot tell what another app would read in it. Kestrel will keep it only in its encrypted store.",
+            "Kestrel cannot read a part of this file, so it cannot tell what another app would read in it. Kestrel will keep it only in its encrypted store.",
             CustomizationTexts.gate(GateResult.Undecodable),
         )
     }
@@ -87,9 +88,40 @@ class CustomizationTextsTest {
             CustomizationTexts.applies(Applies.Scoped(listOf(GuidanceScope.App("org.telegram.*"), GuidanceScope.Task(TaskScope.CALENDAR), GuidanceScope.Contact("Ana")))),
         )
         assertEquals(
-            "Not used: its front matter on line 3: a key appears twice",
+            "Not used: the settings at its top, between the --- lines, at line 3: one of them appears twice",
             CustomizationTexts.use(ItemRead.Instructions(InstructionsRead.NotUsed(NotUsedReason.FrontMatter(3, FrontMatterProblem.DUPLICATE_KEY)))),
         )
+    }
+
+    // Spec 22.3.7: the review and the lists name a file in words; its path stands below.
+    @Test
+    fun aFileIsNamedByWhatItIs() {
+        assertEquals("viber (instructions)", CustomizationTexts.fileTitle("instructions/apps/viber.instructions.md"))
+        assertEquals("kestrel-instructions (instructions)", CustomizationTexts.fileTitle("instructions/kestrel-instructions.md"))
+        assertEquals("Ana (memory)", CustomizationTexts.fileTitle("memory/Ana.md"))
+        assertEquals("late (skill)", CustomizationTexts.fileTitle("skills/late/SKILL.md"))
+        assertEquals("late (routine)", CustomizationTexts.fileTitle("skills/late/routine.json"))
+        assertEquals("steps.md, a file of the skill late", CustomizationTexts.fileTitle("skills/late/references/steps.md"))
+        assertEquals("notes.txt", CustomizationTexts.fileTitle("notes.txt"))
+    }
+
+    // Spec 22.3.7: the screen speaks of what its owner sees and does, not of how Kestrel is built.
+    @Test
+    fun noSentenceNeedsKnowledgeOfHowKestrelIsBuilt() {
+        val constants = CustomizationTexts::class.java.declaredFields.filter { it.type == String::class.java }.map { it.isAccessible = true; it.get(null) as String }
+        val problems = FrontMatterProblem.entries.map { CustomizationTexts.notUsed(NotUsedReason.FrontMatter(2, it)) } +
+            RoutineProblem.entries.map(CustomizationTexts::routineProblem) + PathRefusal.entries.map { CustomizationTexts.notUsed(NotUsedReason.Path(it)) } +
+            TextRefusal.entries.map { CustomizationTexts.notUsed(NotUsedReason.Text(it)) } + NotUsedKind.entries.map(CustomizationTexts::notUsed) +
+            LeftOutReason.entries.map(CustomizationTexts::leftOut) +
+            listOf(NotUsedReason.NoScope, NotUsedReason.Unreachable, NotUsedReason.Scope("x"), NotUsedReason.Field("name"), NotUsedReason.MultiLine("name")).map(CustomizationTexts::notUsed)
+        val uses = listOf(Applies.Always, Applies.OnDemand).map(CustomizationTexts::applies) + listOf(true, false).map { CustomizationTexts.use(ItemRead.SkillFile(it)) }
+        val notices = listOf(Notice.Escapes(1), Notice.Datamarks(2), Notice.AllowedTools(listOf("Read")), Notice.Gate(GateResult.Placeholder), Notice.Gate(GateResult.Undecodable)).map(CustomizationTexts::notice)
+        val sentences = constants + problems + uses + notices + CustomizationTexts.stopped("Late", 1) + CustomizationTexts.outOfDate(3) + CustomizationTexts.unreadable(2)
+        assertTrue("${sentences.size}", sentences.size > 100)
+
+        for (word in listOf("front matter", "the model", "NUL", "Shadowed", "links to it", "always-on", "replay", "decode", "stored row", "placeholder", "datamark")) {
+            assertEquals(word, emptyList<String>(), sentences.filter { word in it })
+        }
     }
 
     // Spec 22.3.4 and 22.3.8: an import's group and the reasons of the files that it left out.
@@ -178,7 +210,7 @@ class CustomizationTextsTest {
     @Test
     fun theSkillsKindsReasonsAndNoticesAreSaid() {
         assertEquals(
-            "A file keeps its kind: instructions, memory, a skill's SKILL.md, a routine and a skill's other files can't become each other. Make a new file instead.",
+            "A file keeps its kind: instructions, for example, can't become memory or a part of a skill. Make a new file instead.",
             CustomizationTexts.change(ChangeResult.KindChanged),
         )
         val outside = "a skill's files are in its own folder, skills/<name>/"
@@ -189,7 +221,7 @@ class CustomizationTextsTest {
         assertEquals(name, CustomizationTexts.leftOut(LeftOutReason.SKILL_NAME))
         assertEquals("Not used: $outside", CustomizationTexts.use(ItemRead.Skill(SkillRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_SKILL)))))
         assertEquals("Not used: its name is not its folder's name", CustomizationTexts.use(ItemRead.Skill(SkillRead.NotUsed(NotUsedReason.SkillName))))
-        assertEquals("Not used: neither you nor the model can start it", CustomizationTexts.use(ItemRead.Skill(SkillRead.NotUsed(NotUsedReason.Unreachable))))
+        assertEquals("Not used: neither you nor Kestrel can start it", CustomizationTexts.use(ItemRead.Skill(SkillRead.NotUsed(NotUsedReason.Unreachable))))
         assertEquals(
             "Not used: its format is not one that this version of Kestrel reads",
             CustomizationTexts.use(ItemRead.Routine(RoutineRead.NotUsed(RoutineProblem.FORMAT))),
@@ -198,11 +230,11 @@ class CustomizationTextsTest {
             assertEquals(CustomizationTexts.routineProblem(problem), CustomizationTexts.notUsed(NotUsedReason.Routine(problem)))
         }
         assertEquals(RoutineProblem.entries.size, RoutineProblem.entries.map(CustomizationTexts::routineProblem).distinct().size)
-        assertEquals("Kept, not read by the model", CustomizationTexts.use(ItemRead.SkillFile(loadable = false)))
-        assertEquals("The model may read it when SKILL.md links to it", CustomizationTexts.use(ItemRead.SkillFile(loadable = true)))
+        assertEquals("Kept with the skill, but Kestrel does not read it", CustomizationTexts.use(ItemRead.SkillFile(loadable = false)))
+        assertEquals("Kestrel reads it when the skill's main file, SKILL.md, points to it", CustomizationTexts.use(ItemRead.SkillFile(loadable = true)))
         assertEquals("The skill's other 2 files: references/a.md, scripts/run.sh", CustomizationTexts.notice(Notice.SkillFiles(listOf("references/a.md", "scripts/run.sh"))))
         assertEquals(
-            "allowed-tools names Bash Read. Kestrel ignores allowed-tools: no file grants a tool.",
+            "It asks for tools (allowed-tools): Bash Read. Kestrel ignores that: a file can't allow Kestrel anything.",
             CustomizationTexts.notice(Notice.AllowedTools(listOf("Bash", "Read"))),
         )
         assertEquals("Version 1.2 → 1.3", CustomizationTexts.notice(Notice.Version("1.2", "1.3")))

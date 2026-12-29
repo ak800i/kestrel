@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.CheckedLaunch
+import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -1262,6 +1263,22 @@ class AgentToolsTest {
 
         assertEquals(listOf(intent.copy(packageName = clock)), harness.screen.sent)
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm for 07:30 that rings once, tomorrow."))
+    }
+
+    // Spec 15: what Kestrel says of a time takes the phone's form; what only the model reads keeps the 24-hour one.
+    @Test
+    fun aPhoneInThe12HourFormGetsItsTimesSoInTheReportAndTheModelIsAskedForThem() = runTest {
+        for ((form, said) in listOf(ClockForm.TWELVE to "set an alarm for 7:30 PM", ClockForm.TWENTY_FOUR to "set an alarm for 19:30")) {
+            val harness = opening("set_alarm", call("set_alarm", null, null, null, "hour" to 19, "minute" to 30), IntentSpec("android.intent.action.SET_ALARM"))
+            harness.screen.resolver = { "com.example.clock" }
+            harness.clock.form = form
+
+            val report = harness.run("Set an alarm for 19:30")
+
+            assertTrue("${report.ledger}", report.ledger.any { it == said })
+            assertEquals("$form", form == ClockForm.TWELVE, harness.requestText(0).contains("The phone shows times in the 12-hour form"))
+            assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("an alarm for 19:30 that rings once"))
+        }
     }
 
     @Test

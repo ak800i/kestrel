@@ -19,8 +19,7 @@ internal class FeedbackBar(private val host: OverlayHost) {
     private val fade = Runnable { view.animate().alpha(0f).setDuration(FADE_MILLIS).withEndAction(::hide) }
     private val view = TextView(host.context).apply {
         setTextColor(Color.WHITE)
-        setBackgroundColor(0xCC000000.toInt())
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setBackgroundColor(BACKGROUND)
         val padding = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, resources.displayMetrics).toInt()
         setPadding(padding, padding, padding, padding)
     }
@@ -40,6 +39,8 @@ internal class FeedbackBar(private val host: OverlayHost) {
         // While a screenshot of the display runs, host.show makes the bar transparent again until it is taken.
         view.alpha = 1f
         view.text = text
+        // The bar lives as long as the service, and the owner may have changed Android's font size since.
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         if (host.show(view, params())) {
             this.text = text
             kept = keep
@@ -78,5 +79,8 @@ internal class FeedbackBar(private val host: OverlayHost) {
 
     private companion object {
         const val FADE_MILLIS = 300L
+
+        // Nearly opaque, so that light text of a dark app below does not shine through the bar's own.
+        const val BACKGROUND = 0xE6000000.toInt()
     }
 }

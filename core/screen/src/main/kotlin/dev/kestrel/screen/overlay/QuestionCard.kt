@@ -2,7 +2,6 @@ package dev.kestrel.screen.overlay
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
@@ -32,7 +31,7 @@ import kotlinx.coroutines.launch
  * aimed at an old card's button never answers a new one (design D32 item 21 of sub-project 5); that wait runs in
  * [scope], so that it depends on no single caller. A new question replaces the card, whose caller gets
  * [CardEnd.Withdrawn]: `:app`'s card desk gives every question one card, whichever channel asks it. A long text scrolls
- * inside the card, which says so, and never takes its buttons off the screen (spec 12.4). Use it on the main thread.
+ * inside the card, which says so, and never takes its buttons off the screen (spec 12.4). Its colours are [CardLook]'s. Use it on the main thread.
  */
 internal class QuestionCard(
     private val host: OverlayHost,
@@ -110,6 +109,7 @@ internal class QuestionCard(
         private var entered: TextView? = null
         private var enter: Button? = null
         private var atTop = false
+        private val look by lazy { CardLook.of(host.context) }
 
         val open: Boolean get() = !answer.isCompleted
 
@@ -189,7 +189,7 @@ internal class QuestionCard(
         // action for it.
         @SuppressLint("ClickableViewAccessibility")
         private fun build(): LinearLayout {
-            val context = host.context
+            val context = look.context
             val padding = dp(16f).toInt()
             return LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -203,7 +203,7 @@ internal class QuestionCard(
                 }
                 setPadding(padding, padding, padding, padding)
                 background = GradientDrawable().apply {
-                    setColor(Color.WHITE)
+                    setColor(look.background)
                     cornerRadius = dp(16f)
                 }
                 elevation = dp(8f)
@@ -213,7 +213,7 @@ internal class QuestionCard(
                 // Its weight makes the text alone give way when the card would be higher than the screen.
                 val most = (context.resources.displayMetrics.heightPixels * MOST_TEXT).toInt()
                 addView(
-                    QuestionText(context, words(question.text, Color.BLACK, 18f), words(question.more, Color.DKGRAY, 14f), most),
+                    QuestionText(context, words(question.text, look.text, 18f), words(question.more, look.quietText, 14f), most),
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
                 )
                 question.pad?.let { pad -> addView(keypad(pad)) }
@@ -228,7 +228,7 @@ internal class QuestionCard(
             }
         }
 
-        private fun words(words: String, color: Int, size: Float) = TextView(host.context).apply {
+        private fun words(words: String, color: Int, size: Float) = TextView(look.context).apply {
             text = words
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
@@ -237,7 +237,7 @@ internal class QuestionCard(
         // Low, so that it covers little of the numbers: the number as the owner types it with the deletion, the entry
         // and the move, and then the digits, five to a row.
         private fun keypad(pad: NumberPad): LinearLayout {
-            val context = host.context
+            val context = look.context
             return LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(
@@ -246,7 +246,7 @@ internal class QuestionCard(
                         gravity = Gravity.CENTER_VERTICAL
                         addView(
                             TextView(context).apply {
-                                setTextColor(Color.BLACK)
+                                setTextColor(look.text)
                                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
                                 gravity = Gravity.CENTER
                                 entered = this
@@ -282,8 +282,10 @@ internal class QuestionCard(
             }
         }
 
-        private fun button(label: String, onTap: () -> Unit): Button = Button(host.context).apply {
+        private fun button(label: String, onTap: () -> Unit): Button = Button(look.context).apply {
             text = label
+            // As on Kestrel's screens, and as the owner says it.
+            isAllCaps = false
             filterTouchesWhenObscured = true
             setOnClickListener { onTap() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES

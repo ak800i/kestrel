@@ -49,9 +49,7 @@ import dev.kestrel.privacy.logs.ActivityKind
 import dev.kestrel.privacy.logs.LogEntry
 import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
-import dev.kestrel.safety.AgentFreeChanges
 import dev.kestrel.safety.Mode
-import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.overlay.NumbersMode
 import dev.kestrel.voice.VoiceChoice
 import dev.kestrel.voice.models.DownloadFailure
@@ -59,7 +57,6 @@ import dev.kestrel.voice.models.Engine
 import dev.kestrel.voice.models.Model
 import dev.kestrel.voice.models.ModelFile
 import dev.kestrel.voice.models.ModelStatus
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -195,8 +192,8 @@ class SettingsAppTest {
     @Test
     fun theSafetyPageSwitchesTestMode() {
         show(NOTHING_SET_UP)
-        compose.onNodeWithText(text(R.string.settings_test_mode_on, text(R.string.safety_mode_standard))).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.settings_safety)).performClick()
+        compose.onNodeWithText(text(R.string.settings_test_mode_on, text(R.string.safety_mode_standard))).performScrollTo().assertIsDisplayed()
+        openFromHome(R.string.settings_safety)
 
         compose.onNodeWithText(text(R.string.safety_test_mode)).assertIsOn().performClick()
 
@@ -931,151 +928,6 @@ class SettingsAppTest {
 
         compose.onNodeWithText(text(R.string.setup_models_metered_wifi)).performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText(text(R.string.setup_models_metered)).assertCountEquals(0)
-    }
-
-    private class FakeSettingsData : SettingsData {
-        override val testMode = MutableStateFlow(true)
-        override val listening = MutableStateFlow(ListeningOptions())
-        override val commandOptions = MutableStateFlow(CommandOptions())
-        override val version = "9.9.9 (99)"
-        override var providers: ProviderData? = null
-
-        // sub-project 5B: fake safety
-        override val agentFreeReviewed = MutableStateFlow(false)
-        override val folderChosen = MutableStateFlow(true)
-        override val safety = MutableStateFlow(SafetySettings())
-        override val agentFree = MutableStateFlow(AgentFreeChanges())
-        var apps = emptyList<LauncherApp>()
-        var agentFreeLate = false
-        var storedAgentFree = AgentFreeChanges()
-
-        override suspend fun setSafety(change: (SafetySettings) -> SafetySettings) {
-            safety.value = change(safety.value)
-        }
-
-        override suspend fun setAgentFree(change: (AgentFreeChanges) -> AgentFreeChanges) {
-            storedAgentFree = change(storedAgentFree)
-            if (!agentFreeLate) agentFree.value = storedAgentFree
-        }
-
-        override suspend fun launcherApps(): List<LauncherApp> = apps
-
-        override suspend fun setAgentFreeReviewed() {
-            agentFreeReviewed.value = true
-        }
-
-        // sub-project 5C: fake screenshot approvals
-        val approvals = MutableStateFlow<List<dev.kestrel.app.agent.eyes.ScreenshotApprovalRow>>(emptyList())
-
-        override val screenshotApprovals: kotlinx.coroutines.flow.Flow<List<dev.kestrel.app.agent.eyes.ScreenshotApprovalRow>>
-            get() = approvals
-
-        override suspend fun revokeScreenshots(row: dev.kestrel.app.agent.eyes.ScreenshotApprovalRow) {
-            approvals.value = approvals.value - row
-        }
-
-        // sub-project 6C: the fake Advanced settings
-        override val advanced = MutableStateFlow(AdvancedSettings())
-
-        override suspend fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) {
-            advanced.value = change(advanced.value)
-        }
-
-        // Sub-project 7: the fake Conversations page
-        override val conversations = MutableStateFlow(ConversationSettings())
-        val credits = MutableStateFlow(false)
-        var pastDeletions = 0
-
-        override val countsCredits: kotlinx.coroutines.flow.Flow<Boolean> get() = credits
-
-        override suspend fun setConversations(settings: ConversationSettings) {
-            conversations.value = settings
-        }
-
-        override val allPastDeletion = MutableStateFlow<AllPastDeletion>(AllPastDeletion.Idle)
-
-        override suspend fun deleteAllPast(): PastDeletion {
-            pastDeletions++
-            allPastDeletion.value = AllPastDeletion.Ended(PastDeletion.DELETED)
-            return PastDeletion.DELETED
-        }
-
-        // release plan: the fake model download
-        val choice = MutableStateFlow(DownloadChoice(VoiceChoice.PIPER, VoiceChoice.PIPER, mobileData = false))
-        val download = MutableStateFlow<DownloadState>(DownloadState.Idle)
-        val downloads = mutableListOf<DownloadChoice>()
-        var cancels = 0
-
-        override val downloadChoice: kotlinx.coroutines.flow.Flow<DownloadChoice> get() = choice
-
-        override suspend fun setDownloadChoice(choice: DownloadChoice) {
-            this.choice.value = choice
-        }
-
-        override val modelDownload: kotlinx.coroutines.flow.Flow<DownloadState> get() = download
-
-        override suspend fun downloadModels(choice: DownloadChoice) {
-            downloads += choice
-        }
-
-        override fun cancelModelDownload() {
-            cancels++
-        }
-        var activity = emptyList<LogEntry<ActivityEvent>>()
-        var network = emptyList<LogEntry<NetworkEvent>>()
-        var deletions = 0
-        var deletion = HistoryDeletion.DELETED
-        val opened = mutableListOf<Licence>()
-
-        override suspend fun licenceText(licence: Licence): String {
-            opened += licence
-            return "The first paragraph,\nwrapped.\n\nThe second paragraph."
-        }
-
-        override suspend fun setTestMode(on: Boolean) {
-            testMode.value = on
-        }
-
-        override val voiceOptions = MutableStateFlow(VoiceOptionsSetting())
-        val tried = mutableListOf<VoiceOptionsSetting>()
-
-        override suspend fun setVoiceOptions(options: VoiceOptionsSetting) {
-            voiceOptions.value = options
-        }
-
-        var tryFailure: Exception? = null
-
-        override suspend fun tryVoice(options: VoiceOptionsSetting) {
-            tried += options
-            tryFailure?.let { throw it }
-        }
-
-        override val kokoroFailed = MutableStateFlow(false)
-        override val kokoroSlow = MutableStateFlow<Float?>(null)
-
-        override suspend fun setListening(options: ListeningOptions) {
-            listening.value = options
-        }
-
-        override suspend fun setCommandOptions(options: CommandOptions) {
-            commandOptions.value = options
-        }
-
-        override suspend fun activityLog() = activity
-
-        override suspend fun networkLog() = network
-
-        override val logChanges = MutableStateFlow(0L)
-
-        override suspend fun deleteHistory(): HistoryDeletion {
-            deletions++
-            if (deletion == HistoryDeletion.DELETED) {
-                activity = emptyList()
-                network = emptyList()
-                logChanges.value++
-            }
-            return deletion
-        }
     }
 
     private companion object {

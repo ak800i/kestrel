@@ -5,6 +5,7 @@ import dev.kestrel.app.listen.SessionListener
 import dev.kestrel.app.listen.VoiceSessions
 import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.listen.Recognition
+import dev.kestrel.voice.speak.Cue
 import dev.kestrel.voice.speak.Spoke
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -26,8 +27,8 @@ internal class TextSessions : VoiceSessions {
 
         override fun stopMicrophone() = Unit
 
-        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> {
-            synchronized(said) { said += text }
+        override fun speak(text: String, may: () -> Boolean, cue: Cue?): Deferred<Spoke> {
+            if (text.isNotEmpty()) synchronized(said) { said += text }
             return CompletableDeferred(Spoke.FINISHED)
         }
 

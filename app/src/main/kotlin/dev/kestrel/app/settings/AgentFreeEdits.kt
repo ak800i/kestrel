@@ -27,6 +27,16 @@ internal object AgentFreeEdits {
     /** The apps that the Safety page lists, without Kestrel itself. */
     fun listed(changes: AgentFreeChanges): Set<String> = AgentFreeApps.from(changes).effective - AgentFreeApps.KESTREL
 
+    /**
+     * The [listed] apps in the page's two parts: those among the owner's launcher [apps], by name, and the packages of the
+     * others, which are not installed or have no icon: Android shows Kestrel no other app.
+     */
+    fun parts(changes: AgentFreeChanges, apps: List<LauncherApp>): Pair<List<LauncherApp>, List<String>> {
+        val listed = listed(changes)
+        val own = apps.filter { it.packageName in listed }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+        return own to (listed - own.map { it.packageName }.toSet()).sorted()
+    }
+
     /** The installed launcher apps that are not agent-free and whose label sounds like money or passwords (design D16). */
     fun suggestions(changes: AgentFreeChanges, apps: List<LauncherApp>): List<LauncherApp> {
         val list = AgentFreeApps.from(changes)

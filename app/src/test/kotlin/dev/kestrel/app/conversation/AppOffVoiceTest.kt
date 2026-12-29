@@ -115,6 +115,24 @@ class AppOffVoiceTest {
         assertTrue(voice.spoken.isEmpty())
     }
 
+    // Spec 8.4: the headset went while the voice loaded for words that only it may get.
+    @Test
+    fun aReplysOwnRuleIsReadAtItsStartToo() = runTest {
+        val offVoice = offVoice()
+        voice.finishes = true
+        loading = CompletableDeferred()
+        var headset = true
+        val speaking = launch { offVoice.speak("The task is done.", offVoice.mark(offVoice.stops)) { headset } }
+        runCurrent()
+
+        headset = false
+        loading!!.complete(Unit)
+        runCurrent()
+
+        assertTrue(speaking.isCompleted)
+        assertTrue(voice.spoken.isEmpty())
+    }
+
     // Spec 8.4: the loaded voice reads the speed at each reply, so a new speed needs no new load.
     @Test
     fun aNewSpeedKeepsTheLoadedVoice() = runTest {

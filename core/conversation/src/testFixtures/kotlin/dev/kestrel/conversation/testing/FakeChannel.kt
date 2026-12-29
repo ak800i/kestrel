@@ -2,6 +2,7 @@ package dev.kestrel.conversation.testing
 
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.CardAnswer
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.ChannelQuestion
@@ -91,6 +92,7 @@ class FakeChannel(override val kind: InputChannel) : OwnerChannel {
             is ChannelOutput.Said -> it.text
             is ChannelOutput.Shown -> it.text
             is ChannelOutput.Report -> it.text
+            is ChannelOutput.WhileLocked -> ConversationTexts.whileLocked(it.outcome)
         }
     }
 

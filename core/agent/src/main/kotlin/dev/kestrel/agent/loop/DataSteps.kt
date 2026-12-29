@@ -23,6 +23,7 @@ import dev.kestrel.safety.ShareCount
 import dev.kestrel.screen.model.ScreenTree
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.LocalTime
 import java.util.Locale
 
 /**
@@ -293,7 +294,7 @@ internal class DataSteps(private val run: TaskRun) {
             Tools.NAVIGATE -> "opened the route in ${if (done.detail == "waze") "Waze" else "Google Maps"}"
             Tools.CREATE_EVENT -> "opened a new calendar event"
             Tools.ADD_CONTACT -> "added the contact ${done.detail}"
-            Tools.SET_ALARM -> "set an alarm for ${done.detail}"
+            Tools.SET_ALARM -> done.detail?.let { "set an alarm for ${run.ports.clock.form.time(LocalTime.parse(it))}" }
             Tools.SET_TIMER -> "set a timer"
             Tools.MEDIA_CONTROL -> "pressed ${done.detail}"
             else -> null

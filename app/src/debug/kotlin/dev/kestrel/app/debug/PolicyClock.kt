@@ -26,7 +26,7 @@ internal fun interface PolicyClock {
         fun of(clock: AgentClock, boot: () -> String?) = PolicyClock { PolicyTime(clock.now(), boot(), clock.elapsedMillis()) }
 
         /** The device's clock: its boot is Android's count of boots, which every boot raises ([DeviceBoot]). */
-        fun ofDevice(context: Context): PolicyClock = of(AndroidAgentClock) { DeviceBoot.count(context.contentResolver)?.toString() }
+        fun ofDevice(context: Context): PolicyClock = of(AndroidAgentClock(context)) { DeviceBoot.count(context.contentResolver)?.toString() }
     }
 }
 

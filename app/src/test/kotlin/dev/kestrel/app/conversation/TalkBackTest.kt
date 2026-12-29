@@ -49,6 +49,14 @@ class TalkBackTest {
     }
 
     @Test
+    fun onlyAHeadsetWithoutACallIsTheOwnersAlone() {
+        val loud = PhoneSound(ringerOn = true, doNotDisturb = false, headset = false, inCall = false)
+        assertFalse(TalkBack.onlyTheOwnerHears(loud))
+        assertTrue(TalkBack.onlyTheOwnerHears(loud.copy(headset = true, ringerOn = false)))
+        assertFalse(TalkBack.onlyTheOwnerHears(loud.copy(headset = true, inCall = true)))
+    }
+
+    @Test
     fun aCallKeepsKestrelQuietAlsoInAHeadset() {
         assertFalse(TalkBack.may(PhoneSound(ringerOn = true, doNotDisturb = false, headset = true, inCall = true)))
         assertFalse(sound.read().inCall)

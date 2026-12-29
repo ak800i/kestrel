@@ -11,6 +11,7 @@ import dev.kestrel.app.MainActivity
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.models.Engine
+import dev.kestrel.voice.speak.Cue
 import dev.kestrel.voice.speak.Spoke
 import dev.kestrel.voice.speak.VoicePlayer
 import kotlinx.coroutines.CompletableDeferred
@@ -63,6 +64,19 @@ class VoicePlayerTest {
         VoiceTests.log("Voice output: finished $late ms after the estimated end")
         assertTrue("speak() returned $late ms after the reply ended", late < 700)
         assertTrue("speak() returned $late ms before the reply ended", late > -30)
+    }
+
+    // Spec 8.4: a sound never plays over Kestrel's words. The fake voice makes them at once, so only the sound can delay them.
+    @Test
+    fun aSoundPlaysBeforeItsWords() = withPlayer(FakeVoice()) { player ->
+        val asked = SystemClock.elapsedRealtime()
+
+        assertEquals(Spoke.FINISHED, runBlocking { withTimeout(10_000) { player.speak("Saved it.", cue = Cue.DONE).await() } })
+
+        val sound = Cue.DONE.samples(Cue.RATE).size * 1_000 / Cue.RATE
+        val wordsAfter = player.recent().single().startMillis - asked
+        VoiceTests.log("Voice output: the words came $wordsAfter ms after a sound of $sound ms was asked for")
+        assertTrue("The words came after $wordsAfter ms", wordsAfter >= sound + Cue.PAUSE_MILLIS)
     }
 
     @Test
