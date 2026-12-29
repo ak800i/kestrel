@@ -55,7 +55,35 @@ One build of the app makes its APKs, all with the same version code (`build-logi
 - The universal APK, `app/build/outputs/apk/<debug or release>/app-universal-<debug or release>.apk`, holds the native libraries for arm64-v8a, which phones use, and for x86_64, which the emulator uses. It is the APK that the scripts install, that the device tests run and that the A71 gets. `Get-KestrelApk` in `scripts/lib/Repository.ps1` gives its path to the scripts.
 - The release build also makes `app/build/outputs/apk/release/app-arm64-v8a-release.apk`, which holds only the arm64-v8a libraries and is about 60 MB smaller. The release publishes it for phones, and no script installs it. The debug build does not make it.
 
-Kestrel builds no libraries for other ABIs, and the APKs leave out those that dependencies bring. The audit checks each APK: `kestrelCheckApkAbis<variant>` fails when a variant lacks one of its APKs or has another one, when an APK's `lib/` folders are not the ABIs that it should hold, or when two APKs have different version codes. The scan of the native libraries reads every APK too. The check for test hooks and for classes from debug source sets reads the release's merged manifest and classes, which every one of its APKs holds alike.
+Kestrel builds no libraries for other ABIs, and the APKs leave out those that dependencies bring. The audit checks each APK: `kestrelCheckApkAbis<variant>` fails when a variant lacks one of its APKs or has another one, when an APK's `lib/` folders are not the ABIs that it should hold, or when two APKs have different version codes. The scan of the native libraries reads every APK too. The check for test hooks and for classes from debug source sets reads the release's merged manifest and its classes before R8 shrinks them, which are the same for every one of its APKs.
+
+### Shrinking
+
+R8 removes from the release build the code and the resources that nothing uses (`buildTypes.release` in `app/build.gradle.kts`). The debug build keeps everything. R8 neither renames nor optimizes (`-dontobfuscate` and `-dontoptimize` in `app/proguard-rules.pro`), so a stack trace names the source's own classes, methods, files and lines, and no mapping file is needed.
+
+Sizes of release 1.4.1 in MB (millions of bytes), measured on 29 December 2026 before and after shrinking. The native libraries and the dex files are stored uncompressed, so they take the same room in the APK and on the phone:
+
+| Part of the arm64-v8a APK | Before | After |
+| --- | --- | --- |
+| `libonnxruntime.so` (OCR) | 28.6 | 28.6 |
+| `libsherpa-onnx-jni.so` (speech, with its own ONNX Runtime) | 24.2 | 24.2 |
+| Other native libraries | 0.1 | 0.1 |
+| Dex files | 39.1 | 13.8 |
+| Resources | 0.7 | 0.3 |
+| Assets and other files | 0.3 | 0.3 |
+| **The APK** | **93.1** | **67.4** |
+
+The universal APK went from 155.3 to 129.6 MB, and its code on kestrel-api37b, with Android's compiled files, from 157.2 to 130.6 MB. The app holds no Material icon set and no model, and the licence texts take less than 0.1 MB.
+
+With optimization the APK would be 61.3 MB, 6.1 MB less. It stays off, because R8 then merges and inlines code and puts its map ID in the place of each source file's name, so that Kestrel's crash and error logs could be read only with the mapping file of that very build.
+
+**Rules.** R8 cannot see a use through JNI or reflection. Such code needs a keep rule with its reason, in the `consumer-rules.pro` of the module that brings the library: `:core:voice` keeps sherpa-onnx's classes and `:core:perception` ONNX Runtime's, which their native code finds by name. Room, kotlinx.serialization, coroutines and AndroidX bring their own rules, and the build itself keeps the components of the manifest.
+
+**The audit** reads the classes as they are before R8, so it also finds a debug class that R8 would remove, and it reads the native libraries in the finished APKs. The same sources give the same APK entries, which the release checklist's comparison needs.
+
+**Two copies of ONNX Runtime.** sherpa-onnx also publishes a library that uses a shared `libonnxruntime.so`, which would save about 19 MB for each ABI. Kestrel cannot use it now: sherpa-onnx 1.13.8 asks for the symbol version `VERS_1.28.2`, and ONNX Runtime's own Android library, whose Java classes the OCR uses, for `VERS_1.28.0`, so neither loads with the other's copy. Maven Central has no 1.28.2 of that library, and the versions from 1.29 on have telemetry. Look at this again when both exist in one version without telemetry.
+
+**Testing a change of the rules or of a library.** Unit tests and the ordinary device tests run code that is not shrunk. The update test (`scripts/upgrade-test.ps1`, below) runs the release build, but neither speech nor OCR. To run the device tests on shrunk code, give the debug build the release's settings and rules for the time of the test, without committing it, together with keep rules for what the tests themselves call (R8's `TraceReferences` writes them from the test APK).
 
 ### The JDK
 
