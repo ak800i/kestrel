@@ -400,8 +400,8 @@
     <string name="safety_agent_free">Agent-free apps</string>
     <string name="safety_agent_free_detail">Kestrel\'s agent never acts in these apps, never reads them and never opens them. Instant commands still work in them.</string>
     <plurals name="safety_other_apps">
-        <item quantity="one">And %d app that isn\'t among your apps</item>
-        <item quantity="other">And %d apps that aren\'t among your apps</item>
+        <item quantity="one">%d protected app that isn\'t among your apps</item>
+        <item quantity="other">%d protected apps that aren\'t among your apps</item>
     </plurals>
     <string name="safety_other_apps_detail">Most of them aren\'t installed. A few may be parts of the phone without an icon, which Kestrel can\'t tell apart. All of them are agent-free too.</string>
     <string name="safety_remove">Remove</string>
