@@ -144,8 +144,8 @@ object SystemPrompt {
     private const val FILES_ON = "- All-files access is on. Find a file with ${Tools.LIST_FILES} and use its number, such as f1, with ${Tools.READ_FILE}, ${Tools.OPEN_FILE}, " +
         "${Tools.MOVE_FILE}, ${Tools.DELETE_FILE} or ${Tools.INSTALL_APK}, never a file manager's screen. The latest file is the newest one; when two could be meant, ask. In Android's installer the owner taps Install himself; never tap there."
 
-    // Only the fact: the setting's name stands in the refusal of a file tool ([FilePort.OFF]), and what to do instead is the model's to choose.
-    private const val FILES_OFF = "- All-files access is off, so Kestrel has no file tools."
+    // Only the fact, with its place: what to do about it is the model's to choose. The refusal of a file tool ([FilePort.OFF]) says how to turn it on.
+    private const val FILES_OFF = "- All-files access is off in Kestrel's settings, so Kestrel has no file tools."
 
     private val PLAIN: Map<Capabilities, String> = Capabilities.POSSIBLE.associateWith {
         val web = when {
