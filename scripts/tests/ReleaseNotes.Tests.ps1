@@ -1,5 +1,4 @@
-# Tests of scripts\lib\ReleaseNotes.ps1, which checks that a release's notes name its known gaps, and of the notes in
-# docs\release-notes. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
+# Tests of the tag check and the release notes written since the gap list moved out of them.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -7,6 +6,8 @@ param()
 BeforeAll {
     . "$PSScriptRoot\..\lib\ReleaseNotes.ps1"
     $repository = (Resolve-Path "$PSScriptRoot\..\..").Path
+    $link = 'https://github.com/ak800i/kestrel/blob/main/docs/known-gaps.md'
+    $gaps = "- **G12** (1.7.1) A new gap.`n<!-- Closed G3 in 1.7.1 -->"
 }
 
 Describe 'The release notes' {
@@ -19,30 +20,56 @@ Describe 'The release notes' {
         { Get-ReleaseNotesPath -Tag 'v1.1' -Root $TestDrive } | Should -Throw "*is not a release tag*"
     }
 
-    It 'accepts notes that name their known gaps and says what is missing otherwise' {
-        $good = "Kestrel 1.1.0 adds conversations.`n`n## Known gaps`n`n- Telegram's photos: test mode blocks the share picker.`n`n## Installing`n`nAs before.`n"
-
-        Get-ReleaseNotesProblem $good | Should -BeNullOrEmpty
-        Get-ReleaseNotesProblem "## Known gaps`r`n`r`n- None known.`r`n" | Should -BeNullOrEmpty
-        Get-ReleaseNotesProblem "Kestrel 1.1.0.`n" | Should -BeLike "*no section '## Known gaps'*"
-        Get-ReleaseNotesProblem "## Known gaps`n`nNone.`n`n## Installing`n`n- not a gap`n" | Should -BeLike '*names no gap*'
-        Get-ReleaseNotesProblem "## Known gaps`n`n- one`n`n## Known gaps`n`n- two`n" | Should -BeLike '*2 sections*'
-        $ticks = '```'
-        Get-ReleaseNotesProblem "## Known gaps`n`n- one`n`n${ticks}markdown`n## Known gaps`n`n- an example`n$ticks`n" | Should -BeNullOrEmpty
-        Get-ReleaseNotesProblem "## Known gaps`n`n~~~`n- only an example`n$ticks`n- still the example`n~~~~`n`nNone.`n" | Should -BeLike '*names no gap*'
-        Get-ReleaseNotesProblem "$ticks`n## Known gaps`n`n- an example`n$ticks`n" | Should -BeLike "*no section '## Known gaps'*"
+    It 'allows a link alone or one line per new or closed gap' {
+        Get-ReleaseNotesProblem "A smaller download.`r`n`r`n$link`r`n" $gaps | Should -BeNullOrEmpty
+        Get-ReleaseNotesProblem "- New G12: Scroll up.`n- Closed G3: Fixed.`n`n$link" $gaps | Should -BeNullOrEmpty
     }
 
-    It 'refuses a release without notes, and every committed release''s notes name their known gaps' {
+    It 'requires a full address outside examples' {
+        Get-ReleaseNotesProblem "[Known gaps](../known-gaps.md)`n~~~`n$link`n~~~~" $gaps | Should -BeLike '*link*'
+    }
+
+    It 'refuses copied gap lists and catch-all references' {
+        Get-ReleaseNotesProblem "## Known gaps`n- old`n$link" $gaps | Should -BeLike '*list*'
+        Get-ReleaseNotesProblem "The known gaps of 1.7.0 remain.`n$link" $gaps | Should -BeLike '*list*'
+    }
+
+    It 'rejects repeated changes and references that are not entries' {
+        Get-ReleaseNotesProblem "- New G1: Missing.`n$link" "$gaps`nSee G1." | Should -BeLike '*G1 *'
+        Get-ReleaseNotesProblem "- New G12: One.`n- New G12: Two.`n$link" $gaps | Should -BeLike '*twice*'
+        Get-ReleaseNotesProblem "G12 is unchanged.`n$link" $gaps | Should -BeLike '*New G*'
+    }
+
+    It 'refuses to reuse a closed number or present an old gap as new' {
+        $notes = "- New G12: Repeated.`n$link"
+        Get-ReleaseNotesProblem $notes $gaps '1.7.2' | Should -BeLike '*G12*1.7.2*'
+        Get-ReleaseNotesProblem "- New G3: Reused.`n$link" $gaps '1.7.1' | Should -BeLike '*G3*1.7.1*'
+        Get-ReleaseNotesProblem "- Closed G12: Wrong.`n$link" $gaps '1.7.1' | Should -BeLike '*G12*1.7.1*'
+        Get-ReleaseNotesProblem $notes "$gaps`n<!-- Closed G12 in 1.7.1 -->" | Should -BeLike '*G12*twice*'
+    }
+
+    It 'requires the register to contain numbered, dated entries' {
+        Get-ReleaseNotesProblem $link '# Known gaps' | Should -BeLike '*no entries*'
+        Get-ReleaseNotesProblem $link "$gaps`n- **G55** Missing version." | Should -BeLike '*entry*'
+    }
+
+    It 'checks the tag against the list in its checkout' {
         { Assert-ReleaseNotes -Tag 'v9.9.9' -Root $TestDrive } | Should -Throw '*has no notes*'
         New-Item -ItemType Directory (Join-Path $TestDrive 'docs\release-notes') -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $TestDrive 'docs\release-notes\9.9.9.md') -Value 'Kestrel 9.9.9.' -Encoding UTF8
-        { Assert-ReleaseNotes -Tag 'v9.9.9' -Root $TestDrive } | Should -Throw "*no section '## Known gaps'*"
+        $notes = Join-Path $TestDrive 'docs\release-notes\9.9.9.md'
+        Set-Content -LiteralPath $notes -Value "- New G12: Scroll up.`n$link" -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path $TestDrive 'docs\known-gaps.md') -Value $gaps.Replace('1.7.1', '9.9.9') -Encoding UTF8
+        Assert-ReleaseNotes -Tag 'v9.9.9-rc.1' -Root $TestDrive | Should -BeExactly $notes
+        Add-Content -LiteralPath $notes -Value '- Closed G9: Unknown.'
+        { Assert-ReleaseNotes -Tag 'v9.9.9' -Root $TestDrive } | Should -Throw '*G9 *'
+    }
 
-        $committed = @(Get-ChildItem -LiteralPath (Join-Path $repository 'docs\release-notes') -Filter '*.md')
-        $committed.Count | Should -BeGreaterThan 0
-        foreach ($file in $committed) {
-            Assert-ReleaseNotes -Tag "v$($file.BaseName)" -Root $repository | Should -BeExactly $file.FullName
+    It 'checks the real register even before the first new notes, and keeps older references valid' {
+        $register = Get-Content -LiteralPath (Join-Path $repository 'docs\known-gaps.md') -Raw -Encoding UTF8
+        Get-ReleaseNotesProblem $link $register | Should -BeNullOrEmpty
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repository 'docs\release-notes') -Filter '*.md') {
+            if ([version]$file.BaseName -le [version]'1.7.0') { continue }
+            Get-ReleaseNotesProblem (Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8) $register | Should -BeNullOrEmpty -Because $file.Name
         }
     }
 }

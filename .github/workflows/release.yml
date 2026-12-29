@@ -2,7 +2,7 @@ name: Release
 
 # Builds the signed release APKs for a pushed tag v<version>, kestrel-<version>.apk (the universal APK) and
 # kestrel-<version>-arm64-v8a.apk, and publishes them with their SHA-256 hashes as a GitHub release whose text is the
-# version's notes, docs/release-notes/<x.y.z>.md, which must name the release's known gaps
+# version's notes, docs/release-notes/<x.y.z>.md, which must link to docs/known-gaps.md
 # (scripts/lib/ReleaseNotes.ps1); a tag without such notes fails at its first step (design spec, section 17;
 # docs/building.md, "Releasing"). A tag with a hyphen, such as v1.0.0-rc.1, makes a pre-release.
 # The job never caches the project's .gradle folder or the build output: the configuration cache there stores the
@@ -26,10 +26,7 @@ jobs:
         with:
           # The job's write token stays out of .git/config, where the build's plugins could read it.
           persist-credentials: false
-      - name: Check the release notes
-        # Every release's text is its notes, docs/release-notes/<version>.md, which must name its known gaps
-        # (docs/release-checklist.md). The step's output path is the file that the step "Create the GitHub release"
-        # publishes, so that scripts/lib/ReleaseNotes.ps1 alone knows where the notes are.
+      - name: Check the release notes, link and gap numbers
         id: notes
         shell: pwsh
         run: |

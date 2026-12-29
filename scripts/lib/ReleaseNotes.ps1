@@ -1,7 +1,6 @@
 # The release notes of Kestrel's releases (design spec, sections 17 and 18.6; docs\release-checklist.md). The notes of
 # version <x.y.z> are docs\release-notes\<x.y.z>.md, which .github\workflows\release.yml publishes as the GitHub release's
-# text, also for the pre-releases of that version, such as v1.1.0-rc.1. Every release's notes name its known gaps in a
-# section '## Known gaps', with one line '- ...' per gap, or '- None known.' when there is none.
+# text, also for the pre-releases of that version, such as v1.1.0-rc.1.
 
 # The notes file of a release tag, such as v1.1.0 or v1.1.0-rc.1, below the repository's folder $Root.
 function Get-ReleaseNotesPath([string]$Tag, [string]$Root) {
@@ -9,40 +8,56 @@ function Get-ReleaseNotesPath([string]$Tag, [string]$Root) {
     Join-Path (Join-Path (Join-Path $Root 'docs') 'release-notes') "$($Matches[1]).md"
 }
 
-# What is wrong with a release's notes, or $null when nothing is: they need exactly one section '## Known gaps' that
-# holds at least one item. The section ends at the next heading of level 1 or 2. Lines in a fenced code block, such as an
-# example of a heading or an item, are neither: as in Markdown, the block opens with a line of at least three backticks
-# or tildes and closes with a line of the same character, at least as long, and nothing else.
-function Get-ReleaseNotesProblem([string]$Text) {
-    $sections = 0
-    $items = 0
-    $inGaps = $false
+# Closed numbers stay in comments so earlier notes still validate after their entries have gone.
+function Get-ReleaseNotesProblem([string]$Text, [string]$Gaps, [string]$Version) {
+    $address = 'https://github.com/ak800i/kestrel/blob/main/docs/known-gaps.md'
+    $linked = $false
+    $known = @{}
+    foreach ($entry in $Gaps -split '\r?\n') {
+        if ($entry -cmatch '^- \*\*(G[1-9]\d*)\*\* \((\d+\.\d+\.\d+)\) \S') {
+            $change = 'New'
+        } elseif ($entry -cmatch '^<!-- Closed (G[1-9]\d*) in (\d+\.\d+\.\d+) -->$') {
+            $change = 'Closed'
+        } elseif ($entry -match '^- |^<!-- Closed ') {
+            return "Invalid entry in known-gaps.md: $entry"
+        } else { continue }
+        $id = $Matches[1]
+        if ($known.ContainsKey($id)) { return "$id appears twice in known-gaps.md." }
+        $known[$id] = "$change $($Matches[2])"
+    }
+    if (!$known.Count) { return 'The file known-gaps.md has no entries.' }
+    $seen = @{}
     $fence = $null
     foreach ($line in "$Text" -split '\r?\n') {
         if ($fence) {
             if ($line -match '^ {0,3}(`{3,}|~{3,})\s*$' -and $Matches[1][0] -eq $fence[0] -and $Matches[1].Length -ge $fence.Length) { $fence = $null }
         } elseif ($line -match '^ {0,3}(`{3,}|~{3,})') {
             $fence = $Matches[1]
-        } elseif ($line -match '^#{1,2} ') {
-            $inGaps = $line.TrimEnd() -eq '## Known gaps'
-            if ($inGaps) { $sections++ }
-        } elseif ($inGaps -and $line -match '^- \S') {
-            $items++
+        } elseif ($line.TrimEnd() -ceq $address) {
+            $linked = $true
+        } elseif ($line -match '^\s*#{1,6}\s+Known gaps\b|known gaps of .+ remain') {
+            return 'Link to the list instead of repeating it.'
+        } elseif ($line -match '\bG\d+\b') {
+            if ($line -cnotmatch '^- (New|Closed) (G[1-9]\d*): \S' -or [regex]::Matches($line, '\bG\d+\b').Count -ne 1) {
+                return "Use one line per change: '- New G1: ...' or '- Closed G1: ...'."
+            }
+            $id = $Matches[2]
+            if (!$known.ContainsKey($id)) { return "$id is missing from known-gaps.md." }
+            if ($Version -and $known[$id] -ne "$($Matches[1]) $Version") { return "$id does not match the change for $Version in known-gaps.md." }
+            if ($seen.ContainsKey($id)) { return "$id appears twice in the notes." }
+            $seen[$id] = $true
         }
     }
-    if ($sections -eq 0) { return "The notes have no section '## Known gaps'." }
-    if ($sections -gt 1) { return "The notes have $sections sections '## Known gaps'; keep one." }
-    if ($items -eq 0) { return "The section '## Known gaps' names no gap: write each gap as a line that starts with '- ', or '- None known.'." }
+    if (!$linked) { return "Add the link on its own line: $address" }
     $null
 }
 
-# Returns the notes file of the tag, or throws when it is missing or names no known gap. The release workflow runs it
-# first, right after the checkout, and publishes the file whose path it returns, so that no release goes out without its
-# known gaps.
+# The release workflow publishes the same file that passed this check.
 function Assert-ReleaseNotes([string]$Tag, [string]$Root) {
     $path = Get-ReleaseNotesPath -Tag $Tag -Root $Root
-    if (-not (Test-Path -LiteralPath $path)) { throw "The release $Tag has no notes: write $path with a section '## Known gaps'." }
-    $problem = Get-ReleaseNotesProblem (Get-Content -LiteralPath $path -Raw -Encoding UTF8)
+    if (-not (Test-Path -LiteralPath $path)) { throw "The release $Tag has no notes: write $path." }
+    $gaps = Get-Content -LiteralPath (Join-Path $Root 'docs/known-gaps.md') -Raw -Encoding UTF8 -ErrorAction Stop
+    $problem = Get-ReleaseNotesProblem (Get-Content -LiteralPath $path -Raw -Encoding UTF8) $gaps ([IO.Path]::GetFileNameWithoutExtension($path))
     if ($problem) { throw "$path`: $problem" }
     $path
 }
