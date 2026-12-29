@@ -2326,6 +2326,36 @@ class ConversationEngineTest {
         assertEquals(1, environment.starts.size)
     }
 
+    // Spec 8.4: a short unlock releases the report while the lock screen's sentence still plays, and the next lock comes first.
+    @Test
+    fun aReportWhoseTurnComesOnALockedPhoneWaitsForTheNextUnlock() = scope.runTest {
+        val sentence = CompletableDeferred<Unit>()
+        voice.onShow = { if (it is ChannelOutput.WhileLocked) sentence.await() }
+        val reports = { voice.shown.filterIsInstance<ChannelOutput.Report>() }
+        val engine = engine(environment(listSms, listSms, finish(2)).apply { beforeCall = { if (it == 1) awaitCancellation() } })
+        engine.restore()
+        engine.submit(spoken("Read my latest SMS"))
+        runCurrent()
+        engine.signal(PhoneSignal.LOCKED)
+        engine.submit(input(InputChannel.VOICE, InputIntent.Stop))
+        runCurrent()
+        assertEquals(EndReason.CANCELLED, engine.view.value.records.single().end)
+
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+        engine.signal(PhoneSignal.LOCKED)
+        runCurrent()
+        sentence.complete(Unit)
+        runCurrent()
+        assertTrue("the report started on a locked phone", reports().isEmpty())
+        assertTrue(engine.view.value.keptForOwner)
+
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+        assertEquals(1, reports().size)
+        assertFalse(engine.view.value.keptForOwner)
+    }
+
     // Plan 7E: a lock pauses the goal while the step that its gate let through still runs, here while Kestrel speaks. The
     // step may still act, so the round keeps the screen's turn and no instant command starts beside it; once the step has
     // ended, the round's next gate is a wait for the owner, and the turn goes. The round takes it again before it acts.

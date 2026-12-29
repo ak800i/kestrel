@@ -101,7 +101,7 @@ internal object GoalRules {
                 timers = state.timers.copy(hold = number),
             ),
             listOfNotNull(
-                ConversationEffect.Output(words).takeUnless { waits },
+                ConversationEffect.Output(words, forOwner = true).takeUnless { waits },
                 ConversationEffect.AddLine(state.openId, goal.record, LineKind.KESTREL_SAID, words.text, null),
                 ConversationEffect.StartTimer(Timer.HOLD, number, HOLD_MILLIS),
             ),
@@ -348,11 +348,27 @@ internal object GoalRules {
     private fun back(state: ConversationState): MachineStep {
         if (!state.phone.present) return MachineStep(state)
         val kept = state.heldReports + listOfNotNull(state.heldWords)
-        val shown = MachineStep(state.copy(heldReports = emptyList(), heldWords = null), kept.map { ConversationEffect.Output(it) })
+        val shown = MachineStep(state.copy(heldReports = emptyList(), heldWords = null), kept.map { ConversationEffect.Output(it, forOwner = true) })
         return shown.then { current ->
             val goal = current.goal
             val asks = goal != null && goal.ending == null && !current.asksContinue && (goal.phase == GoalPhase.PAUSED || goal.hold == GoalHold.RESTART)
             if (asks) askContinue(current) else MachineStep(current)
+        }
+    }
+
+    /**
+     * A task's report whose turn came after the owner left again is kept for his return, in the order of the commands, and given
+     * at once when he is back already. A held goal's words go once the goal goes on or starts to end.
+     */
+    fun ownerLeft(state: ConversationState, output: ChannelOutput): MachineStep {
+        val holds = state.goal?.let { it.ending == null && it.phase in GoalState.HELD && it.phase != GoalPhase.PAUSED } == true
+        return when {
+            output is ChannelOutput.Said && !holds -> MachineStep(state)
+            state.phone.present -> MachineStep(state, listOf(ConversationEffect.Output(output, forOwner = true)))
+            output is ChannelOutput.Report -> MachineStep(state.copy(heldReports = (state.heldReports + output).sortedBy { it.command }))
+            output is ChannelOutput.Said ->
+                MachineStep(state.copy(heldWords = ChannelOutput.Said(listOfNotNull(output.text, state.heldWords?.text).joinToString(" "))))
+            else -> MachineStep(state)
         }
     }
 

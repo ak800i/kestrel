@@ -373,6 +373,22 @@ class GoalRulesTest : MachineTesting() {
         assertTrue(signal(stopped.state, PhoneSignal.UNLOCKED).outputs().isEmpty())
     }
 
+    // A held goal's words can name what the round found, so they too wait when their turn comes after he left again.
+    @Test
+    fun aHeldGoalsWordsWhoseTurnComesAfterTheOwnerLeftWaitUntilTheGoalGoesOn() {
+        val held = ended(acting(), TaskReport(EndReason.PAUSED_AT_LIMIT), "Limit.")
+        val words = held.outputs().single()
+        val away = signal(held.state, PhoneSignal.LOCKED).state
+
+        val kept = step(away, ConversationEvent.OwnerLeft(words))
+        assertTrue(kept.outputs().isEmpty())
+        assertEquals(listOf(words), signal(kept.state, PhoneSignal.UNLOCKED).outputs())
+        assertEquals("he is back already", listOf(words), step(held.state, ConversationEvent.OwnerLeft(words)).outputs())
+
+        val stopped = step(away, spoken(InputIntent.Stop)).state
+        assertNull(step(stopped, ConversationEvent.OwnerLeft(words)).state.heldWords)
+    }
+
     @Test
     fun aTouchWhileContinueTheGoalIsAskedChangesNothing() {
         // Design 6.5 and D13 change today's rule on purpose: a touch no longer answers "Continue the task?".

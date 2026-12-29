@@ -1,8 +1,12 @@
 package dev.kestrel.voice.speak
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.SystemClock
@@ -54,8 +58,8 @@ enum class Spoke {
 
     /**
      * Android took Kestrel's audio focus away while the reply played or waited, as for a ringing call or an app that asks
-     * for exclusive focus, so Kestrel stopped it as [VoicePlayer.stop] would (design spec, section 14.6). The caller shows
-     * its text instead.
+     * for exclusive focus, or the headset went, so Kestrel stopped it as [VoicePlayer.stop] would (design spec, section 14.6).
+     * The caller shows its text instead.
      */
     INTERRUPTED,
 }
@@ -69,7 +73,8 @@ enum class Spoke {
  * and returns [Spoke.REFUSED]. When another app only lets Kestrel lower its volume, as for a notification's sound, the
  * player speaks on more quietly until the focus comes back. When Android takes the focus away while Kestrel speaks, for
  * a ringing call or an app that asks for exclusive focus, the player stops at once, and the replies that played or
- * waited return [Spoke.INTERRUPTED]. One reply plays at a time, in the order of the [speak] calls.
+ * waited return [Spoke.INTERRUPTED]; so they do when the headset goes, before the rest would come from the loudspeaker
+ * ([AudioManager.ACTION_AUDIO_BECOMING_NOISY]). One reply plays at a time, in the order of the [speak] calls.
  *
  * The player skips every sentence that has no letter and no digit, such as "…", "!?" or an emoji, because there is
  * nothing in it to say, and sherpa-onnx would write such a sentence to the log (design spec, section 13.5). A skipped
@@ -79,7 +84,7 @@ enum class Spoke {
  * there or a [stop] ends its generation, which ends it at once; a voice that failed to load ends it with the load's
  * exception. A reply that waits for the voice holds no audio focus yet, so no loss of the focus can end it.
  */
-class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
+class VoicePlayer(private val context: Context, private val voice: Deferred<Synthesizer>) {
     /** A player whose voice has loaded already. */
     constructor(context: Context, synthesizer: Synthesizer) : this(context, CompletableDeferred(synthesizer))
 
@@ -197,11 +202,20 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             FocusChange.NONE -> Unit
             FocusChange.LOWER, FocusChange.RESTORE -> synchronized(lock) { track?.setVolume(focus.volume()) }
             FocusChange.STOP -> synchronized(lock) {
-                interruptedGenerations += generation.get()
-                endGeneration()
+                interrupt()
                 focus.lost()
             }
         }
+    }
+
+    // The caller holds [lock].
+    private fun interrupt() {
+        interruptedGenerations += generation.get()
+        endGeneration()
+    }
+
+    private inner class HeadsetGone : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = synchronized(lock) { interrupt() }
     }
 
     // A reply that reads the new generation hands over its channel and track only after the caller's section, so a stop
@@ -257,9 +271,13 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             // A reply that starts while another app speaks over Kestrel starts quietly too (section 8.4).
             output.setVolume(focus.volume())
         }
+        // Before the reply reads its rule, so that a headset that goes after that is never missed.
+        val gone = HeadsetGone()
+        context.registerReceiver(gone, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), Context.RECEIVER_NOT_EXPORTED)
         try {
             return speak(output)
         } finally {
+            context.unregisterReceiver(gone)
             synchronized(lock) { track = null }
             output.pause()
             output.flush()

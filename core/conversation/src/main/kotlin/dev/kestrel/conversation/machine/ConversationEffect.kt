@@ -84,7 +84,11 @@ sealed interface ConversationEffect {
     /** Withdraws "Continue the task?". */
     data object CancelContinueQuestion : ConversationEffect
 
-    data class Output(val output: ChannelOutput) : ConversationEffect
+    /**
+     * Emits [output]. [forOwner]: it reports a task, so it starts only while the owner is there ([PhoneState.present]); when its
+     * turn comes after he left, it comes back as [ConversationEvent.OwnerLeft] (spec 8.4).
+     */
+    data class Output(val output: ChannelOutput, val forOwner: Boolean = false) : ConversationEffect
 
     /**
      * Adds a line to record [record] of conversation [conversation]; an owner's line is redacted into its record's form

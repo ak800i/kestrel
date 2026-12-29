@@ -42,6 +42,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             ConversationEvent.Touched -> GoalRules.touched(state)
             is ConversationEvent.BackgroundRefused -> GoalRules.backgroundRefused(state, event.command)
             is ConversationEvent.ReplyShown -> MachineStep(if (state.replying == event.command) state.copy(replying = null) else state)
+            is ConversationEvent.OwnerLeft -> GoalRules.ownerLeft(state, event.output)
             is ConversationEvent.TimerEnded ->
                 if (event.timer == Timer.QUIET) quietEnded(state, event.number) else GoalRules.timerEnded(state, event.timer, event.number)
             is ConversationEvent.Composing -> GoalRules.composing(state.copy(composing = event.active))
@@ -413,7 +414,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
     }
 
     private fun reply(state: ConversationState, command: Int, text: String, outcome: TaskOutcome? = null): MachineStep =
-        MachineStep(state.copy(replying = command), listOf(ConversationEffect.Output(ChannelOutput.Report(command, text, outcome))))
+        MachineStep(state.copy(replying = command), listOf(ConversationEffect.Output(ChannelOutput.Report(command, text, outcome), forOwner = outcome != null)))
 
     private fun refuse(state: ConversationState, text: String): MachineStep =
         MachineStep(state, listOf(ConversationEffect.Output(ChannelOutput.Said(text))))
