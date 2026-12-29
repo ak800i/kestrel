@@ -29,6 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
+import dev.kestrel.app.clockForm
+import dev.kestrel.app.dateAndTime
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.privacy.logs.ActivityKind
 import dev.kestrel.privacy.logs.LogEntry
@@ -37,10 +39,6 @@ import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 /** The activity log, newest entry first (design spec, section 13.5). */
 @Composable
@@ -157,8 +155,7 @@ private fun <T> LogPage(
 
 @Composable
 private fun EntryCard(heading: String, timeMillis: Long, lines: List<String>) {
-    val time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-        .format(Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()))
+    val time = LocalContext.current.clockForm.dateAndTime(timeMillis)
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text(heading, style = MaterialTheme.typography.titleSmall)

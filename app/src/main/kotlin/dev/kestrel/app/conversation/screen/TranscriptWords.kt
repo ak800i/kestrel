@@ -1,6 +1,7 @@
 package dev.kestrel.app.conversation.screen
 
 import dev.kestrel.agent.guidance.GuidanceReference
+import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
@@ -12,7 +13,6 @@ import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.providers.profiles.ModelRole
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** The transcript's words (spec 22.2.1; plan 8B): every text that its items show, so that the tests read the owner's words. */
@@ -151,8 +151,8 @@ internal object TranscriptWords {
         CostUnit.TOKENS -> String.format(Locale.ROOT, "%,d tokens", tokens)
     }
 
-    fun asked(model: String, role: ModelRole?, atWall: Long, zone: ZoneId): String =
-        "Asked $model${role?.let { " (${it.name.lowercase()})" }.orEmpty()} at ${CLOCK.format(Instant.ofEpochMilli(atWall).atZone(zone))}"
+    fun asked(model: String, role: ModelRole?, atWall: Long, zone: ZoneId, form: ClockForm): String =
+        "Asked $model${role?.let { " (${it.name.lowercase()})" }.orEmpty()} at ${form.timeWithSeconds(Instant.ofEpochMilli(atWall).atZone(zone))}"
 
     fun reply(millis: Long): String = "Reply in ${time(millis)}"
 
@@ -195,6 +195,4 @@ internal object TranscriptWords {
 
     // 1 AI Credit is $0.01 (spec 10.6).
     private const val CREDITS_PER_DOLLAR = 100.0
-
-    private val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ENGLISH)
 }

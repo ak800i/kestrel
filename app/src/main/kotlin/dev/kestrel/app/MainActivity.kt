@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
             SetupAction.DEFAULT_APPS -> startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             // Design D26 of sub-project 5: Android's page for Kestrel's notification listener.
             SetupAction.NOTIFICATION_ACCESS -> startActivity(KestrelNotificationListener.accessSettings(this))
+            SetupAction.CUSTOMIZATIONS -> CustomizationsActivity.open(this)
             // Spec 22.4.1: the setup step opens the one picker of Kestrel's folder, on the Customizations screen.
             SetupAction.CHOOSE_FOLDER -> CustomizationsActivity.open(this, choose = true)
             // Spec 8.4: the class of a Bluetooth device tells earbuds from a speaker or a car.

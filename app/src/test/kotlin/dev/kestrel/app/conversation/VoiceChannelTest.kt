@@ -17,6 +17,7 @@ import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.ConfirmationBuilder
@@ -54,6 +55,8 @@ class VoiceChannelTest {
     private var offHeld: CompletableDeferred<Unit>? = null
     private var offLoaded = true
     private var mayTalk = true
+    private var inHeadset = false
+    private val offRules = mutableListOf<() -> Boolean>()
     private val offVoice = object : OffVoice {
         override val stops: Long get() = offStops.toLong()
 
@@ -61,8 +64,9 @@ class VoiceChannelTest {
         override fun mark(asked: Long) = OwnVoiceMark(asked, offEnds.toLong())
 
         // As AppOffVoice: a switch of voice after the mark gives the words back for the voice session.
-        override suspend fun speak(text: String, mark: OwnVoiceMark): Boolean {
+        override suspend fun speak(text: String, mark: OwnVoiceMark, may: () -> Boolean): Boolean {
             offAsked += mark.stops
+            offRules += may
             if (mark.stops != stops) return true
             if (mark.switches != offEnds.toLong()) return false
             offSpoken += text
@@ -89,7 +93,7 @@ class VoiceChannelTest {
     // The voice's cards go through the real desk, which numbers each tap with the next of the owner's inputs.
     private fun TestScope.channel(): VoiceChannel {
         val desk = CardDesk(support, backgroundScope, { _, error -> throw error }, inputIds = { ++taps })
-        return VoiceChannel(voice, support, desk, support, support, support, offVoice, { mayTalk }, audioSettleMillis = AUDIO_SETTLE_MILLIS)
+        return VoiceChannel(voice, support, desk, support, support, support, offVoice, { mayTalk }, { inHeadset }, audioSettleMillis = AUDIO_SETTLE_MILLIS)
     }
 
     // As the engine: it hands each output over as it emits it ([VoiceChannel.take]), and shows them one after another.
@@ -109,6 +113,50 @@ class VoiceChannelTest {
         // Only the final reply opens the follow-up window (design 6.6 of sub-project 7).
         assertEquals(listOf(false, true), voice.finals)
         assertEquals(listOf("Got it."), voice.shown)
+    }
+
+    // Spec 8.4: the sound of a task that is done never goes with one that failed, was stopped or was not checked.
+    @Test
+    fun onlyTheReportOfATaskThatIsDoneIsMarkedAsDone() = runTest {
+        val channel = channel()
+        for (outcome in TaskOutcome.entries) channel.show(ChannelOutput.Report(3, "$outcome", outcome))
+        channel.show(ChannelOutput.Report(4, "Kestrel's own request"))
+
+        assertEquals(listOf("DONE"), voice.doneReports)
+    }
+
+    // Spec 8.4: on the lock screen only a headset gets a task's end, by the voice that fits, and only while it stays connected.
+    @Test
+    fun aTasksEndOnTheLockScreenIsSaidOnlyInAHeadset() = runTest {
+        val channel = channel()
+        val spoken = ChannelOutput.WhileLocked(TaskOutcome.DONE)
+        voice.turnOn()
+        channel.show(spoken)
+        assertTrue(voice.said.isEmpty() && voice.shown.isEmpty())
+
+        inHeadset = true
+        channel.show(spoken)
+        assertEquals(listOf("The task is done. Unlock the phone to hear more."), voice.said)
+        assertEquals(voice.said, voice.doneReports)
+        assertEquals(listOf(false), voice.finals)
+        inHeadset = false
+        assertFalse(voice.rules.single()())
+
+        inHeadset = true
+        channel.show(ChannelOutput.WhileLocked(outcome = null))
+        assertEquals("The task is waiting. Unlock the phone to go on.", voice.said.last())
+        assertEquals("no sound of a task that is done", 1, voice.doneReports.size)
+    }
+
+    @Test
+    fun aTypedTasksEndOnTheLockScreenIsSaidByKestrelsOwnVoiceWhileItIsOff() = runTest {
+        inHeadset = true
+        channel().show(ChannelOutput.WhileLocked(TaskOutcome.COULD_NOT, typedCopy = true))
+
+        assertEquals(listOf("I couldn't do the task. Unlock the phone to hear more."), offSpoken)
+        assertTrue(voice.said.isEmpty())
+        inHeadset = false
+        assertFalse(offRules.single()())
     }
 
     // Spec 22.2.5: Kestrel speaks its Markdown words without their marks, a link by its words.
@@ -805,6 +853,7 @@ class VoiceChannelTest {
         }
 
         val questions = mutableListOf<Int?>()
+        val doneReports = mutableListOf<String>()
 
         /** The questions whose guard passed. */
         val cleared = mutableListOf<Int>()
@@ -817,15 +866,16 @@ class VoiceChannelTest {
         val rules = mutableListOf<() -> Boolean>()
 
         override suspend fun narrate(text: String, arrival: Long, may: () -> Boolean) = try {
-            say(text, arrival, final = false, question = null, may)
+            say(text, arrival, may = may)
             Unit
         } catch (e: CancellationException) {
             narrationsCut++
             throw e
         }
 
-        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, may: () -> Boolean): Boolean {
+        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, done: Boolean, may: () -> Boolean): Boolean {
             rules += may
+            if (done) doneReports += text
             order += "says $arrival"
             if (arrival <= stoppedThrough) return false
             said += text

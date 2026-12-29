@@ -37,5 +37,5 @@ internal fun FilesPage(status: SetupStatus, onAction: (SetupAction) -> Unit, onB
 private fun Access(@StringRes title: Int, on: Boolean, @StringRes detail: Int, @StringRes button: Int, onOpen: () -> Unit) {
     SectionTitle(stringResource(title))
     Text("${stringResource(if (on) R.string.files_on else R.string.files_off)}: ${stringResource(detail)}", style = MaterialTheme.typography.bodyMedium)
-    OutlinedButton(onClick = onOpen) { Text(stringResource(button)) }
+    OutlinedButton(onClick = onOpen, Modifier.padding(top = 8.dp)) { Text(stringResource(button)) }
 }

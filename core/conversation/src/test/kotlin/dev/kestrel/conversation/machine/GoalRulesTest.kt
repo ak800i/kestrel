@@ -24,6 +24,7 @@ import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.OwnerInput
 import dev.kestrel.conversation.model.PhoneSignal
 import dev.kestrel.conversation.model.RoundEnd
+import dev.kestrel.conversation.model.TaskOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -194,6 +195,44 @@ class GoalRulesTest : MachineTesting() {
         assertEquals(ConversationEffect.AnswerQuestion(9, ChannelAnswer.Yes), step(asking, spoken(InputIntent.Continue)).effect<ConversationEffect.AnswerQuestion>())
     }
 
+    // Spec 8.4: the lock screen says once that the task waits, and again only after the owner let it go on.
+    @Test
+    fun aLockSaysOnceThatTheTaskWaits() {
+        val waits = listOf(ChannelOutput.WhileLocked(outcome = null))
+        val paused = signal(acting(), PhoneSignal.LOCKED)
+        assertEquals(waits, paused.outputs())
+        val back = signal(paused.state, PhoneSignal.UNLOCKED).state
+        assertTrue("the next lock of a task that still waits", signal(back, PhoneSignal.LOCKED).outputs().isEmpty())
+
+        val resumed = continueAnswered(back, 9, ChannelAnswer.Yes).state
+        assertEquals(waits, signal(resumed, PhoneSignal.LOCKED).outputs())
+
+        val ringing = signal(acting(), PhoneSignal.RINGING).state
+        assertTrue("a task that a call paused", signal(ringing, PhoneSignal.LOCKED).outputs().isEmpty())
+        val calling = acting().let { it.copy(phone = it.phone.copy(inCall = true)) }
+        assertTrue("during a call", signal(calling, PhoneSignal.LOCKED).outputs().isEmpty())
+        val handedOver = step(acting(), ConversationEvent.Dialogue(DialogueEvent.HandedOver(3))).state
+        assertTrue("a step that is the owner's", signal(handedOver, PhoneSignal.LOCKED).outputs().isEmpty())
+    }
+
+    // The owner knows already that the phone waits for him, so the task's end adds no second sentence.
+    @Test
+    fun aTaskThatEndsAfterItSaidThatItWaitsSaysNothingMoreOnTheLockScreen() {
+        val paused = signal(acting(), PhoneSignal.LOCKED).state
+        val finished = ended(paused)
+        assertTrue(finished.outputs().isEmpty())
+        assertEquals(1, finished.state.heldReports.size)
+
+        // Its round met a limit as the lock came, so another hold replaced the lock's.
+        val limited = ended(paused, TaskReport(EndReason.PAUSED_AT_LIMIT), "Limit.").state
+        val expired = step(limited, ConversationEvent.TimerEnded(Timer.HOLD, limited.timers.hold)).state
+        assertTrue(ended(expired, TaskReport(EndReason.PAUSED_TOO_LONG)).outputs().isEmpty())
+
+        // A hand-over takes the pause back: the task went on, so its end is news.
+        val handedOver = step(paused, ConversationEvent.Dialogue(DialogueEvent.HandedOver(5))).state
+        assertEquals(listOf(ChannelOutput.WhileLocked(TaskOutcome.DONE)), ended(handedOver).outputs())
+    }
+
     @Test
     fun aCallPausesTheGoalAndItsEndAsksToContinue() {
         val ringing = signal(asked(acting(), 2, QuestionKind.YES_NO), PhoneSignal.RINGING)
@@ -316,7 +355,7 @@ class GoalRulesTest : MachineTesting() {
         val expired = step(held.state, ConversationEvent.TimerEnded(Timer.HOLD, held.state.timers.hold)).state
         val final = ended(expired, TaskReport(EndReason.PAUSED_TOO_LONG), "Too long.")
         assertNull(final.state.heldWords)
-        assertEquals(listOf(ChannelOutput.Report(1, "Too long.")), final.state.heldReports)
+        assertEquals(listOf(ChannelOutput.Report(1, "Too long.", TaskOutcome.STOPPED)), final.state.heldReports)
     }
 
     @Test
@@ -332,6 +371,22 @@ class GoalRulesTest : MachineTesting() {
         val stopped = step(held.state, spoken(InputIntent.Stop))
         assertNull(stopped.state.heldWords)
         assertTrue(signal(stopped.state, PhoneSignal.UNLOCKED).outputs().isEmpty())
+    }
+
+    // A held goal's words can name what the round found, so they too wait when their turn comes after he left again.
+    @Test
+    fun aHeldGoalsWordsWhoseTurnComesAfterTheOwnerLeftWaitUntilTheGoalGoesOn() {
+        val held = ended(acting(), TaskReport(EndReason.PAUSED_AT_LIMIT), "Limit.")
+        val words = held.outputs().single()
+        val away = signal(held.state, PhoneSignal.LOCKED).state
+
+        val kept = step(away, ConversationEvent.OwnerLeft(words))
+        assertTrue(kept.outputs().isEmpty())
+        assertEquals(listOf(words), signal(kept.state, PhoneSignal.UNLOCKED).outputs())
+        assertEquals("he is back already", listOf(words), step(held.state, ConversationEvent.OwnerLeft(words)).outputs())
+
+        val stopped = step(away, spoken(InputIntent.Stop)).state
+        assertNull(step(stopped, ConversationEvent.OwnerLeft(words)).state.heldWords)
     }
 
     @Test
@@ -372,12 +427,13 @@ class GoalRulesTest : MachineTesting() {
 
         val report = "I stopped the task because it was paused for a long time. I opened Viber."
         val waiting = ended(expired.state, TaskReport(EndReason.PAUSED_TOO_LONG), report)
+        // The lock screen said already that the task waits (spec 8.4).
         assertTrue(waiting.outputs().isEmpty())
-        assertEquals(listOf(ChannelOutput.Report(1, report)), waiting.state.heldReports)
+        assertEquals(listOf(ChannelOutput.Report(1, report, TaskOutcome.STOPPED)), waiting.state.heldReports)
         assertEquals(QuietClock.Held(HoldReason.REPLYING), waiting.state.quiet)
 
         val back = signal(waiting.state, PhoneSignal.UNLOCKED)
-        assertEquals(listOf(ChannelOutput.Report(1, report)), back.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, report, TaskOutcome.STOPPED)), back.outputs())
         assertTrue(back.state.heldReports.isEmpty())
 
         val limited = ended(acting(), TaskReport(EndReason.PAUSED_AT_LIMIT), "Limit.").state
@@ -442,7 +498,7 @@ class GoalRulesTest : MachineTesting() {
     fun aGoalThatEndsForGoodEndsItsRecordAndAReplyThatWasSaidLetsTheClockRun() {
         val final = ended(acting(), TaskReport(EndReason.FINISHED), "Wi-Fi is on.")
         assertEquals(ConversationEffect.EndRecord(id, 1, EndReason.FINISHED, "Wi-Fi is on."), final.effect<ConversationEffect.EndRecord>())
-        assertEquals(listOf(ChannelOutput.Report(1, "Wi-Fi is on.")), final.outputs())
+        assertEquals(listOf(ChannelOutput.Report(1, "Wi-Fi is on.", TaskOutcome.DONE)), final.outputs())
 
         // After the routine offer, the report was said before it, and its record keeps it.
         val offered = step(acting(), ConversationEvent.GoalEnded(RoundEnd(1, TaskReport(EndReason.FINISHED), answer = "Wi-Fi is on.", reply = null)))
@@ -467,7 +523,7 @@ class GoalRulesTest : MachineTesting() {
             ConversationEffect.AnswerQuestion(1, ChannelAnswer.Text(marker)),
             ConversationEffect.Output(ChannelOutput.Said(marker)),
             ConversationEffect.Output(ChannelOutput.Shown(marker)),
-            ConversationEffect.Output(ChannelOutput.Report(1, marker)),
+            ConversationEffect.Output(ChannelOutput.Report(1, marker, TaskOutcome.DONE)),
             ConversationEffect.AddLine(id, 1, LineKind.NOTE, marker, null),
             ConversationEffect.EndRecord(id, 1, EndReason.FINISHED, marker),
             ConversationEffect.RunLocal(1, 1, LocalRequest.Remember(marker, marker), input),
@@ -475,7 +531,7 @@ class GoalRulesTest : MachineTesting() {
             ConversationEffect.SwitchTo(1, other, input),
             ChannelQuestion(1, marker, QuestionKind.YES_NO, marker),
             ConversationState(
-                heldReports = listOf(ChannelOutput.Report(1, marker)),
+                heldReports = listOf(ChannelOutput.Report(1, marker, TaskOutcome.DONE)),
                 heldWords = ChannelOutput.Said(marker),
                 continueAnswer = input,
                 local = LocalRun(1, null, input),

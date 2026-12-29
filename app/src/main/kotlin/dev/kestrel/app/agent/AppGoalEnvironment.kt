@@ -193,7 +193,7 @@ internal class AppGoalEnvironment(
                 space.contacts,
                 space.screenshots,
                 log,
-                AndroidAgentClock,
+                AndroidAgentClock(context),
                 WatchedGoal(start.goal, watcher),
                 start.history,
                 guidance,
@@ -220,7 +220,7 @@ internal class AppGoalEnvironment(
         val data = AndroidDataPort(context, agentSettings.agentFree::isAgentFree)
         val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, acted = {})
         val ports = AgentPorts(
-            screen, NoEyes, data, start.owner, model, apps, NoRecentContacts, NoScreenshotConsent, log, AndroidAgentClock, start.goal, start.history,
+            screen, NoEyes, data, start.owner, model, apps, NoRecentContacts, NoScreenshotConsent, log, AndroidAgentClock(context), start.goal, start.history,
             RoutinesOnly(space.routineWrites), clockPolicy = space.clockPolicy,
         )
         return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), asksAfterReport = false, context = space.context, pin = null) {}

@@ -37,6 +37,7 @@ import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
 import dev.kestrel.app.agent.PickerModel
 import dev.kestrel.app.agent.PickerProfile
+import dev.kestrel.app.clockForm
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.customization.screen.CustomizationTexts
@@ -56,6 +57,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -94,6 +96,8 @@ class ConversationViewsTest {
         nowWall = { 0L },
         openReference = { reference -> done += "reference ${reference.path}" },
     )
+
+    private fun phoneTime(wall: Long): String = compose.activity.clockForm.time(Instant.ofEpochMilli(wall).atZone(zone))
 
     private fun text(@StringRes id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
 
@@ -152,7 +156,7 @@ class ConversationViewsTest {
         show(mutableStateOf(ui()), items, total = "Total: 0.60 credits · 2 steps")
 
         compose.onNodeWithText("Read my latest SMS").assertIsDisplayed()
-        compose.onNodeWithText("${text(R.string.conversation_typed)} · 18:04").assertIsDisplayed()
+        compose.onNodeWithText("${text(R.string.conversation_typed)} · ${phoneTime(at)}").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_kestrel_asked)).assertIsDisplayed()
         compose.onNodeWithText("${text(R.string.conversation_you_answered)} · ${text(R.string.conversation_spoken)}").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_checklist, 1, 1)).assertIsDisplayed()
@@ -160,7 +164,7 @@ class ConversationViewsTest {
         compose.onNodeWithText("Mila wrote: Ambar at 8.").assertIsDisplayed()
         compose.onNodeWithText("GPT-6 Luna · 2 steps · 4.0 s · 0.60 credits").assertIsDisplayed()
         compose.onNodeWithText("Total: 0.60 credits · 2 steps").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.conversation_ended, "18:05")).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.conversation_ended, phoneTime(at + 60_000))).assertIsDisplayed()
     }
 
     // Spec 22.2.1 item 2 (plan 8C): a reference row of the owner's instructions opens its file.

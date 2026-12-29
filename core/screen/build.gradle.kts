@@ -5,6 +5,8 @@ plugins {
 
 android {
     namespace = "dev.kestrel.screen"
+    // Robolectric reads the Android version of its tests from the merged manifest.
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 dependencies {
@@ -14,4 +16,5 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
 }

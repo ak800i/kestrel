@@ -1,6 +1,7 @@
 package dev.kestrel.conversation.machine
 
 import dev.kestrel.agent.port.ModelChoice
+import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.DialogueEvent
 import dev.kestrel.conversation.local.LocalOutcome
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -34,6 +35,9 @@ sealed interface ConversationEvent {
 
     /** The final reply of [command] has been spoken or shown. */
     data class ReplyShown(val command: Int) : ConversationEvent
+
+    /** The turn of [output], a task's report, came when the owner was no longer there, so it was neither spoken nor shown. */
+    data class OwnerLeft(val output: ChannelOutput) : ConversationEvent
 
     data class TimerEnded(val timer: Timer, val number: Int) : ConversationEvent
 

@@ -101,7 +101,7 @@ function Get-UpgradeFactLines {
     @("upgradefactstart colour = blue, $filler", "the second line, $filler upgradefactend")
 }
 
-# The customizations that the test makes in 1.2.x through 1.5.0, which a later release keeps as they are (design spec, 18.8's
+# The customizations that the test makes in 1.2.x through 1.5.1, which a later release keeps as they are (design spec, 18.8's
 # plan R4): a memory file of the Customizations screen (Get-UpgradeMemoryFileName) with the alias and a fact of one line
 # with an '=', which the memory's one entry rule (EntryText, spec 22.3.5) writes as a JSON string; the route line of the
 # two verified runs, which the old release suggests and the test accepts; and the routine that "Save that as" saves.
@@ -755,7 +755,7 @@ function Get-UpgradeDataChange($Before, $After) {
 
 # The data that the test makes in the old release $From for the new release $To (version names), by the old release's
 # version: 'memory', 1.1.x's memory, which 1.2.0 and every later release convert at their first start (plan R3); or
-# 'customizations', the customizations of 1.2.x through 1.5.0, which every later release keeps as they are (plan R4). $null for any other
+# 'customizations', the customizations of 1.2.x through 1.5.1, which every later release keeps as they are (plan R4). $null for any other
 # pair, and when $To is not newer than $From: a release that follows another version first teaches the test the data of
 # that version.
 function Get-UpgradeScenario([string]$From, [string]$To) {
@@ -764,7 +764,7 @@ function Get-UpgradeScenario([string]$From, [string]$To) {
     $new = & $parse $To
     if ($null -eq $old -or $null -eq $new -or $new -le $old -or $old.Major -ne 1) { return $null }
     if ($old.Minor -eq 1 -and $new -ge [version]'1.2.0') { return 'memory' }
-    if ($old -ge [version]'1.2.0' -and $old -le [version]'1.5.0') { return 'customizations' }
+    if ($old -ge [version]'1.2.0' -and $old -le [version]'1.5.1') { return 'customizations' }
     $null
 }
 

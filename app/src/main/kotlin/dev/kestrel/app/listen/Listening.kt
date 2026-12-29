@@ -30,6 +30,7 @@ import dev.kestrel.voice.ModelsNotReadyException
 import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.listen.MicrophoneBusyException
+import dev.kestrel.voice.speak.Cue
 import dev.kestrel.voice.speak.Spoke
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -546,8 +547,8 @@ class Listening internal constructor(
 
         override fun came(): Long = synchronized(arrivalLock) { (++arrivals).also { send(Event.ChannelCame(it)) } }
 
-        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, may: () -> Boolean) =
-            spoken(may) { reply -> Event.ChannelSays(reply, text, arrival, final, question) }
+        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, done: Boolean, may: () -> Boolean) =
+            spoken(may) { reply -> Event.ChannelSays(reply, text, arrival, final, question, done) }
 
         override suspend fun narrate(text: String, arrival: Long, may: () -> Boolean) {
             var number = 0
@@ -1294,7 +1295,7 @@ class Listening internal constructor(
 
     private fun performUnguarded(effect: Effect) {
         when (effect) {
-            is Effect.Say -> say(effect.reply)
+            is Effect.Say -> say(effect.reply, effect.cue)
             Effect.StopSaying -> {
                 session?.stopSpeaking()
                 speechStopped()
@@ -1421,9 +1422,10 @@ class Listening internal constructor(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun say(reply: Reply) {
+    private fun say(reply: Reply, cue: Cue?) {
         val text = when (reply) {
             Reply.Yes -> ListeningTexts.YES
+            Reply.Heard -> ""
             Reply.SettingsNeedService -> ListeningTexts.SETTINGS_NEED_SERVICE
             Reply.SettingsBlocked -> ListeningTexts.SETTINGS_BLOCKED
             is Reply.Text -> reply.text
@@ -1441,8 +1443,8 @@ class Listening internal constructor(
         // Section 14.6: a reply that Kestrel cannot speak, or that Android interrupted, goes to the bar, except "Yes?",
         // which the bar shows already at the start of the wait for the task (Feedback.AwaitingTask), and the texts that
         // the Rules showed already: a command's text, and what the conversation says, asks or hands over (design 11 of
-        // sub-project 7).
-        val kept = reply is Reply.Command || reply is Reply.Channel || reply is Reply.Question || (reply as? Reply.Text)?.kept == true
+        // sub-project 7). A sound without words has none.
+        val kept = reply == Reply.Heard || reply is Reply.Command || reply is Reply.Channel || reply is Reply.Question || (reply as? Reply.Text)?.kept == true
         val showInstead = { if (reply != Reply.Yes && !kept) bar.show(text) }
         val current = session
         if (current == null) {
@@ -1458,7 +1460,7 @@ class Listening internal constructor(
             spoke == Spoke.REFUSED || spoke == Spoke.INTERRUPTED || (spoke == Spoke.STOPPED && state.value.inCall)
         }
         val spoken = try {
-            if (waiting != null) current.speak(text, waiting.may) else current.speak(text)
+            if (waiting != null) current.speak(text, waiting.may, cue) else current.speak(text, cue = cue)
         } catch (e: Exception) {
             end(false)
             throw e

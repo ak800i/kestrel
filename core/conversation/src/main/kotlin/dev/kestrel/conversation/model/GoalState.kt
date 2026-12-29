@@ -62,7 +62,8 @@ data class GoalStop(val reason: EndReason, val sentence: String? = null) {
  * is held, when it last changed on the wall clock (a restored goal is held for 30 minutes from then, design 6.7), how
  * many rounds it has had and how many steps its ended rounds took ([stepsBefore], which the bar's step adds to the running
  * round's, design 10.5). [command] (the number of the input that started or last resumed it), [ending], [stop] (exactly
- * while it is stopping) and [handOver] (the open hand-over's number) belong to this process and are not stored.
+ * while it is stopping), [handOver] (the open hand-over's number) and [saidWaiting] (whether the lock screen said that the
+ * task waits, spec 8.4, until it goes on) belong to this process and are not stored.
  */
 @Serializable
 data class GoalState(
@@ -76,6 +77,7 @@ data class GoalState(
     @Transient val ending: GoalEnding? = null,
     @Transient val handOver: Int? = null,
     @Transient val stop: GoalStop? = null,
+    @Transient val saidWaiting: Boolean = false,
 ) {
     init {
         require(hold?.phase == phase || (hold == null && phase !in HELD)) { "A goal is held exactly in a held phase, by its hold" }

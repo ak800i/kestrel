@@ -68,6 +68,7 @@ import dev.kestrel.conversation.model.PendingSteer
 import dev.kestrel.conversation.model.PhoneSignal
 import dev.kestrel.conversation.model.ProcessEnd
 import dev.kestrel.conversation.model.RecordLine
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.conversation.store.ArchivedConversationStore
 import dev.kestrel.conversation.store.ConversationStore
 import dev.kestrel.conversation.store.HistorySearch
@@ -196,7 +197,7 @@ class ConversationEngineTest {
         assertEquals(1, record.data.size)
         val outcome = engine.outcome(1)!!
         val reply = FakeGoalEnvironment.sentenceOf(outcome.report)
-        assertEquals(ChannelOutput.Report(1, reply), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, reply, TaskOutcome.DONE), text.shown.last())
         // Spec 8.4: the phone talks back to a typed request too, unless the owner turned that off.
         assertEquals(listOf(ChannelOutput.Said(reply, typedCopy = true)), voice.shown)
         assertNull(view.goal)
@@ -2108,7 +2109,7 @@ class ConversationEngineTest {
         assertTrue(engine.view.value.testMode)
         val record = store.get(id)!!.records.single()
         assertEquals(EndReason.CANCELLED, record.end)
-        assertEquals(ChannelOutput.Report(1, record.answer!!), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, record.answer!!, TaskOutcome.STOPPED), text.shown.last())
         assertNull(store.open())
     }
 
@@ -2159,6 +2160,38 @@ class ConversationEngineTest {
         assertTrue(archive.rows.isNotEmpty())
         assertEquals(listOf("Read my latest SMS", "Read it again"), engine.view.value.records.map { it.request })
         assertEquals(listOf(EndReason.FINISHED, EndReason.FINISHED), engine.view.value.records.map { it.end })
+    }
+
+    // Spec 11.10: a correction by voice is acknowledged by voice; a typed one only on the bar, whatever the talk-back setting.
+    @Test
+    fun aSpokenCorrectionGetsASpokenGotItAndATypedOneOnlyAShownOne() = scope.runTest {
+        for (channel in InputChannel.entries) {
+            voice.shown.clear()
+            text.shown.clear()
+            val engine = engine(environment(say("Looking."), listSms, finish(1)))
+            engine.restore()
+            var steered = false
+            val steer: suspend (ChannelOutput) -> Unit = {
+                if (it == ChannelOutput.Said("Looking.") && !steered) {
+                    steered = true
+                    engine.submit(input(channel, InputIntent.Command("Only from Ana")))
+                }
+            }
+            voice.onShow = steer
+            text.onShow = steer
+
+            engine.submit(input(channel, InputIntent.Command("Read my latest SMS")))
+            runCurrent()
+
+            assertTrue("$channel", steered)
+            val got = (voice.shown + text.shown).filter { it == ChannelOutput.Said(ConversationTexts.GOT_IT) || it is ChannelOutput.Shown }
+            val expected = if (channel == InputChannel.VOICE) ChannelOutput.Said(ConversationTexts.GOT_IT) else ChannelOutput.Shown(ConversationTexts.GOT_IT)
+            assertEquals("$channel", setOf<ChannelOutput>(expected), got.toSet())
+            assertEquals("$channel", listOf(ConversationTexts.GOT_IT), (if (channel == InputChannel.VOICE) voice else text).texts().filter { it == ConversationTexts.GOT_IT })
+            assertFalse("$channel", channel == InputChannel.TEXT && ChannelOutput.Said(ConversationTexts.GOT_IT, typedCopy = true) in voice.shown)
+            engine.endQuietTime()
+            runCurrent()
+        }
     }
 
     // A message that comes after the round gave its final words, here while its skill offer's report is shown, is named
@@ -2241,7 +2274,7 @@ class ConversationEngineTest {
         assertNull(engine.view.value.goal)
         val record = engine.view.value.records.single()
         assertEquals(EndReason.PAUSED_TOO_LONG, record.end)
-        assertEquals(ChannelOutput.Report(1, record.answer!!), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, record.answer!!, TaskOutcome.STOPPED), text.shown.last())
     }
 
     @Test
@@ -2259,7 +2292,7 @@ class ConversationEngineTest {
         assertNull(engine.view.value.goal)
         val record = engine.view.value.records.single()
         assertEquals(EndReason.CANCELLED, record.end)
-        assertEquals(ChannelOutput.Report(1, record.answer!!), text.shown.last())
+        assertEquals(ChannelOutput.Report(1, record.answer!!, TaskOutcome.STOPPED), text.shown.last())
         assertEquals(1, environment.model.requests.size)
         assertEquals(EndReason.CANCELLED, store.open()!!.records.single().end)
     }
@@ -2291,6 +2324,36 @@ class ConversationEngineTest {
         assertNull(engine.view.value.goal)
         assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
         assertEquals(1, environment.starts.size)
+    }
+
+    // Spec 8.4: a short unlock releases the report while the lock screen's sentence still plays, and the next lock comes first.
+    @Test
+    fun aReportWhoseTurnComesOnALockedPhoneWaitsForTheNextUnlock() = scope.runTest {
+        val sentence = CompletableDeferred<Unit>()
+        voice.onShow = { if (it is ChannelOutput.WhileLocked) sentence.await() }
+        val reports = { voice.shown.filterIsInstance<ChannelOutput.Report>() }
+        val engine = engine(environment(listSms, listSms, finish(2)).apply { beforeCall = { if (it == 1) awaitCancellation() } })
+        engine.restore()
+        engine.submit(spoken("Read my latest SMS"))
+        runCurrent()
+        engine.signal(PhoneSignal.LOCKED)
+        engine.submit(input(InputChannel.VOICE, InputIntent.Stop))
+        runCurrent()
+        assertEquals(EndReason.CANCELLED, engine.view.value.records.single().end)
+
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+        engine.signal(PhoneSignal.LOCKED)
+        runCurrent()
+        sentence.complete(Unit)
+        runCurrent()
+        assertTrue("the report started on a locked phone", reports().isEmpty())
+        assertTrue(engine.view.value.keptForOwner)
+
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+        assertEquals(1, reports().size)
+        assertFalse(engine.view.value.keptForOwner)
     }
 
     // Plan 7E: a lock pauses the goal while the step that its gate let through still runs, here while Kestrel speaks. The
@@ -2412,7 +2475,7 @@ class ConversationEngineTest {
 
         assertNull(engine.view.value.goal)
         assertTrue(failures.single() is IllegalStateException)
-        assertEquals(ChannelOutput.Report(1, ConversationTexts.COULD_NOT), voice.shown.last())
+        assertEquals(ChannelOutput.Report(1, ConversationTexts.COULD_NOT, TaskOutcome.COULD_NOT), voice.shown.last())
         assertEquals(EndReason.KESTREL_ERROR, engine.outcome(1)!!.report.end)
         assertTrue(environment.starts.isEmpty())
     }

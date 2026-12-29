@@ -16,6 +16,7 @@ import dev.kestrel.conversation.channel.OwnerChannel
 import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.safety.HandOver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -43,7 +44,8 @@ import kotlinx.coroutines.withContext
  * of a typed conversation's, one guard ([guard]) looks for another app's audio and pauses it, and says [AUDIO_PAUSED] first;
  * only a guard that passed clears the question for a spoken answer ([VoicePath.cleared]; spec 12.4). What Kestrel says
  * unasked, a typed conversation's words and a task's progress, it says only while [mayTalk] holds, read again after each wait
- * and right before each sentence plays (spec 8.4). The bar lets a question's or a hand-over's text go once it has ended.
+ * and right before each sentence plays (spec 8.4). What became of a task while the phone is locked is said only while [inHeadset]
+ * holds: where only the owner hears it. The bar lets a question's or a hand-over's text go once it has ended.
  */
 internal class VoiceChannel(
     private val voice: VoicePath,
@@ -54,6 +56,7 @@ internal class VoiceChannel(
     private val permissions: PermissionDialog,
     private val offVoice: OffVoice,
     private val mayTalk: () -> Boolean = { true },
+    private val inHeadset: () -> Boolean = { false },
     private val audioSettleMillis: Long = AUDIO_SETTLE_MILLIS,
 ) : OwnerChannel {
     override val kind: InputChannel = InputChannel.VOICE
@@ -91,9 +94,19 @@ internal class VoiceChannel(
         when (output) {
             is ChannelOutput.Said -> said(output, marks)
             // A spoken final reply's end opens the follow-up window (design 6.6 of sub-project 7).
-            is ChannelOutput.Report -> inTurn { voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, final = true) }
+            is ChannelOutput.Report -> inTurn {
+                voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, final = true, done = output.outcome == TaskOutcome.DONE)
+            }
             is ChannelOutput.Shown -> voice.show(output.words)
+            is ChannelOutput.WhileLocked -> inTurn { whileLocked(output, marks) }
         }
+    }
+
+    private suspend fun whileLocked(output: ChannelOutput.WhileLocked, marks: Marks) {
+        if (!inHeadset()) return
+        val own = offVoice.mark(marks.ownStops)
+        if (output.typedCopy && !voice.kestrelOn && offVoice.speak(output.words, own, inHeadset)) return
+        voice.say(output.words, marks.arrival, done = !output.typedCopy && output.outcome == TaskOutcome.DONE, may = inHeadset)
     }
 
     // Kestrel's own voice speaks only a typed conversation's words while Kestrel is off at their turn (design 10.6 and 11

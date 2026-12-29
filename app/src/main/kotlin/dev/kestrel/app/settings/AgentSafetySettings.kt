@@ -26,12 +26,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.app.R
 import dev.kestrel.safety.AgentFreeApps
+import dev.kestrel.safety.AgentFreeChanges
 import dev.kestrel.safety.Mode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -117,28 +119,42 @@ private fun NameField(@StringRes label: Int, value: String, onChange: (String) -
     )
 }
 
+// The owner's apps by their names, and one line that opens the others by their packages, the only name that Kestrel has for them.
+@Composable
+private fun AgentFreeRows(changes: AgentFreeChanges, apps: List<LauncherApp>, onRemove: (String) -> Unit) {
+    var othersOpen by rememberSaveable { mutableStateOf(false) }
+    val (own, others) = AgentFreeEdits.parts(changes, apps)
+    for (app in own) AgentFreeRow(app.label) { onRemove(app.packageName) }
+    if (others.isEmpty()) return
+    TextButton(onClick = { othersOpen = !othersOpen }) { Text(pluralStringResource(R.plurals.safety_other_apps, others.size, others.size)) }
+    if (othersOpen) {
+        Text(stringResource(R.string.safety_other_apps_detail), style = MaterialTheme.typography.bodySmall)
+        for (packageName in others) AgentFreeRow(packageName) { onRemove(packageName) }
+    }
+}
+
+@Composable
+private fun AgentFreeRow(name: String, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = onRemove) { Text(stringResource(R.string.safety_remove)) }
+    }
+}
+
 @Composable
 private fun AgentFreeList(data: SettingsData) {
     val changes by data.agentFree.collectAsState(initial = null)
-    var apps by remember { mutableStateOf<List<LauncherApp>>(emptyList()) }
-    LaunchedEffect(Unit) { apps = data.launcherApps() }
+    var read by remember { mutableStateOf<List<LauncherApp>?>(null) }
+    LaunchedEffect(Unit) { read = data.launcherApps() }
     var adding by rememberSaveable { mutableStateOf(false) }
     var suggesting by rememberSaveable { mutableStateOf(false) }
     val ticked = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
     val current = changes ?: return
-    val labels = apps.associate { it.packageName to it.label }
+    val apps = read.orEmpty()
     SectionTitle(stringResource(R.string.safety_agent_free))
     Text(stringResource(R.string.safety_agent_free_detail), style = MaterialTheme.typography.bodySmall)
-    // By the app's label, or by its package when it is not installed (design D16).
-    for (packageName in AgentFreeEdits.listed(current).sortedBy { (labels[it] ?: it).lowercase() }) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(labels[packageName] ?: packageName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = { now(scope) { data.setAgentFree { AgentFreeEdits.remove(it, packageName) } } }) {
-                Text(stringResource(R.string.safety_remove))
-            }
-        }
-    }
+    if (read != null) AgentFreeRows(current, apps) { packageName -> now(scope) { data.setAgentFree { AgentFreeEdits.remove(it, packageName) } } }
     Row {
         Button(onClick = { adding = !adding }, Modifier.padding(end = 8.dp)) { Text(stringResource(R.string.safety_add_app)) }
         Button(onClick = { suggesting = !suggesting }) { Text(stringResource(R.string.safety_suggestions)) }

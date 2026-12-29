@@ -45,6 +45,17 @@ class TalkingBackTest {
         assertEquals(listOf(stored.copy(speakTypedReplies = false), stored.copy(speakTypedReplies = false, speakProgress = true)), written)
     }
 
+    @Test
+    fun theSoundsForSpokenRequestsAreOnByDefaultAndHaveOneSwitch() {
+        val written = mutableListOf<ConversationSettings>()
+        compose.setContent { MaterialTheme { Column { TalkingBack(flowOf(ConversationSettings()), bluetoothAllowed = true, {}) { written += it } } } }
+
+        switch(R.string.voice_sounds).assertIsOn().performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf(ConversationSettings(sounds = false)), written)
+    }
+
     private fun allowButtons() = compose.onAllNodesWithText(context.getString(R.string.voice_allow_nearby)).fetchSemanticsNodes().size
 
     @Test

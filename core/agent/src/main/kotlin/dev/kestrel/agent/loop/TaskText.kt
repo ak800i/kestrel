@@ -11,6 +11,7 @@ import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.WrittenBy
+import dev.kestrel.agent.port.ClockForm
 import dev.kestrel.agent.transcript.InputPart
 import dev.kestrel.agent.transcript.InputPartKind
 import dev.kestrel.commands.text.Normalizer
@@ -80,17 +81,20 @@ internal object TaskText {
      * [note] are built from parts that were redacted already. A resumed goal's message starts with Kestrel's own lines instead (design 7.6 of sub-project 7), whose data
      * [quoting] marks with datamarking (design D13 of sub-project 6). A command that the owner [started] with a skill's `/`
      * holds that skill in its context; his words are only the task after its name ([owner]). The round's [steps] follow, so
-     * that the model plans within them (plan 9B, A79): a model that did not know them spent them checking rows one by one.
+     * that the model plans within them (plan 9B, A79): a model that did not know them spent them checking rows one by one. The
+     * date's own time shows the 24-hour [form]; a phone in the 12-hour form gets a line that asks for it.
      */
-    fun message(task: TaskRequest, request: Redacted, date: String, allowance: String, note: String?, quoting: Quoting, started: Boolean, steps: Int): Redacted {
+    fun message(task: TaskRequest, request: Redacted, date: String, allowance: String, note: String?, quoting: Quoting, started: Boolean, steps: Int, form: ClockForm): Redacted {
         val resume = task.resume
         val opening = when {
             resume != null -> resumed(task, request, resume, quoting, started)
             task.conversation == null -> owner(task, request.text, started, OwnerLines::task)
             else -> owner(task, request.text, started, OwnerLines::newCommand)
         }
-        return Redacted.kestrel((opening + listOfNotNull("Today is $date.", allowance, steps(steps), note)).joinToString("\n"))
+        return Redacted.kestrel((opening + listOfNotNull("Today is $date.", TWELVE_HOURS.takeIf { form == ClockForm.TWELVE }, allowance, steps(steps), note)).joinToString("\n"))
     }
+
+    private const val TWELVE_HOURS = "The phone shows times in the 12-hour form: tell the owner 6:04 PM, not 18:04."
 
     // The round's step budget in Kestrel's words: the result lines name each step, and a loop's actions count one by one.
     private fun steps(steps: Int): String =

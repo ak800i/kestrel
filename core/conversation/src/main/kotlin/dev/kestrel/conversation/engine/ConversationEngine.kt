@@ -692,7 +692,7 @@ class ConversationEngine(
             }
             is ConversationEffect.AskContinueGoal -> askContinue(effect.ask)
             ConversationEffect.CancelContinueQuestion -> continueJob?.cancel()
-            is ConversationEffect.Output -> emit(effect.output)
+            is ConversationEffect.Output -> emit(effect.output, effect.forOwner)
             is ConversationEffect.AddLine -> edit(effect.conversation, effect.record) {
                 RecordBuilder.line(it, effect.kind, if (effect.kind.owners) RecordText.of(effect.text) else effect.text, effect.channel)
             }
@@ -799,7 +799,7 @@ class ConversationEngine(
         goals.run(scope, goal, plan, owner)
     }
 
-    // Design 7.3: the message waits for the goal's next turn, and "Got it." says so. A goal that has given its final words
+    // Design 7.3: the message waits for the goal's next turn, and "Got it." says so, aloud when he spoke it. A goal that has given its final words
     // takes no more: Kestrel says at once that the message came too late, and the record keeps it as such. The message's
     // record form is made once, here, where it arrives (review of plan 7B: C1).
     private fun steering(effect: ConversationEffect.SteerGoal) {
@@ -807,7 +807,7 @@ class ConversationEngine(
         val message = SteeringMessage.of(effect.text, effect.channel)
         val goal = running
         if (goal != null && steer(id, goal, message)) {
-            emit(ChannelOutput.Shown(ConversationTexts.GOT_IT))
+            emit(if (effect.channel == InputChannel.VOICE) ChannelOutput.Said(ConversationTexts.GOT_IT) else ChannelOutput.Shown(ConversationTexts.GOT_IT))
             return
         }
         state.goal?.let { open -> edit(id, open.record) { RecordBuilder.line(it, LineKind.OWNER_TOO_LATE, message.recorded, message.channel) } }
@@ -1420,14 +1420,19 @@ class ConversationEngine(
     )
 
     /** An output as the engine emitted it, and its channels' part, which they took at that moment ([OwnerChannel.take]). */
-    private class Emitted(val output: ChannelOutput, val taken: TakenOutput)
+    private class Emitted(val output: ChannelOutput, val taken: TakenOutput, val forOwner: Boolean)
 
-    private fun emit(output: ChannelOutput) {
+    private fun emit(output: ChannelOutput, forOwner: Boolean = false) {
         if (output !is ChannelOutput.Shown) narrating?.cancel()
-        outputs.trySend(Emitted(output, owner.take(output)))
+        outputs.trySend(Emitted(output, owner.take(output), forOwner))
     }
 
+    // Only a start asks whether the owner is there: a report that plays goes on to its end, also when the screen times out.
     private suspend fun show(emitted: Emitted) {
+        if (emitted.forOwner && !state.phone.present) {
+            post(ConversationEvent.OwnerLeft(emitted.output))
+            return
+        }
         try {
             emitted.taken.show()
         } catch (e: CancellationException) {
@@ -1462,7 +1467,7 @@ class ConversationEngine(
             continuedAtWall = current.continuedAtWall,
             testMode = if (current.id != null) current.testMode else current.safetyTestMode,
             quiet = current.quiet,
-            keptForOwner = current.heldReports.isNotEmpty() || current.heldWords != null,
+            keptForOwner = current.heldReports.isNotEmpty() || current.heldWords != null || current.replying != null,
             ownRequest = current.local?.cancelled == false,
             hold = current.goal?.hold,
             goalEnding = current.goal?.ending,

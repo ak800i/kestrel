@@ -2,8 +2,10 @@ package dev.kestrel.conversation.channel
 
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 
@@ -106,15 +108,25 @@ sealed interface ChannelOutput {
         override fun toString(): String = "Said(${text.length} chars, typedCopy=$typedCopy, question=$question)"
     }
 
-    /** Shown on the bar and in the transcript, never spoken: "Got it." for steering, a replaced goal's report. */
+    /** Shown on the bar and in the transcript, never spoken: "Got it." for typed steering, a replaced goal's report. */
     data class Shown(val text: String) : ChannelOutput {
         override fun toString(): String = "Shown(${text.length} chars)"
     }
 
-    /** The final reply of [command]; a spoken one opens the follow-up window (design 6.6). */
-    data class Report(val command: Int, val text: String) : ChannelOutput {
-        override fun toString(): String = "Report(command=$command, ${text.length} chars)"
+    /**
+     * The final reply of [command]; a spoken one opens the follow-up window (design 6.6). [outcome] is how its task ended, null
+     * for one of Kestrel's own requests.
+     */
+    data class Report(val command: Int, val text: String, val outcome: TaskOutcome? = null) : ChannelOutput {
+        override fun toString(): String = "Report(command=$command, ${text.length} chars, outcome=$outcome)"
     }
+
+    /**
+     * What became of a task while the phone is locked (spec 8.4): [outcome] is how it ended, null when the lock paused it. The
+     * voice says it, only in a headset, in words that name nothing of the task ([ConversationTexts.whileLocked]). The task's own
+     * [Report] waits for the unlock. [typedCopy] is [Said]'s.
+     */
+    data class WhileLocked(val outcome: TaskOutcome?, val typedCopy: Boolean = false) : ChannelOutput
 }
 
 /**

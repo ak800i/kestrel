@@ -12,6 +12,7 @@ import dev.kestrel.customization.folder.Holding
 import dev.kestrel.customization.folder.NotUsedKind
 import dev.kestrel.customization.format.FrontMatterProblem
 import dev.kestrel.customization.format.InstructionsRead
+import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.NotUsedReason
 import dev.kestrel.customization.format.PathRefusal
 import dev.kestrel.customization.format.RoutineProblem
@@ -52,12 +53,12 @@ internal object CustomizationTexts {
     const val CHANGED = "This file changed while you looked at it. Review it again."
     const val REFERENCE_CHANGED = "This file changed after that command used it. This is its text now."
     const val REFERENCE_GONE = "That file is no longer in your customizations."
-    const val DOES_NOT_FIT = "The always-on instructions would no longer fit in a request. Make them shorter first."
+    const val DOES_NOT_FIT = "The instructions for every task would get too long. Make them shorter first."
     const val PATH_TAKEN = "Another file has this name already."
 
     /** A drafted routine that an approved routine overlaps by now (plan 8H, "Changes to the design" 15). */
     const val OVERLAPS = "A routine with this name or these phrasings exists now."
-    const val KIND_CHANGED = "A file keeps its kind: instructions, memory, a skill's SKILL.md, a routine and a skill's other files can't become each other. Make a new file instead."
+    const val KIND_CHANGED = "A file keeps its kind: instructions, for example, can't become memory or a part of a skill. Make a new file instead."
     const val BAD_PATH = "An instructions file is instructions/<name>.instructions.md, or instructions/kestrel-instructions.md."
     const val EXPORT_FAILED = "The export failed, so Kestrel emptied the file."
     const val SHARE_FAILED = "Kestrel could not prepare the share."
@@ -98,16 +99,16 @@ internal object CustomizationTexts {
     private const val NOT_SKILL = "a skill's files are in its own folder, skills/<name>/"
     private const val SKILL_NAME = "a skill's folder name has only a-z, 0-9 and single hyphens, at most 64, and no hyphen at its start or end"
     private const val TOO_LARGE = "larger than Kestrel reads: 64 KB, 128 KB for a skill's other files and 256 KB for routine.json"
-    private const val IGNORED_TOOLS = "Kestrel ignores allowed-tools: no file grants a tool."
+    private const val IGNORED_TOOLS = "Kestrel ignores that: a file can't allow Kestrel anything."
     const val SCRIPTS = "Scripts are kept but never run."
-    const val KEPT = "Kept, not read by the model"
+    const val KEPT = "Kept with the skill, but Kestrel does not read it"
     const val ROUTINE_USE = "Runs when you say one of its phrasings"
 
     /** The Skills tab's words (spec 22.3.7, 22.3.8 and 22.6.1; plan 8F, Task 7). */
     const val NO_SKILLS = "No skills yet."
     const val SKILL_CHANGED = "This skill changed while you looked at it."
-    const val LOADED_WHEN_LINKED = "Loaded by the model when SKILL.md links to it"
-    const val NOT_LINKED = "Not read by the model: SKILL.md does not link to it"
+    const val LOADED_WHEN_LINKED = "Kestrel reads it when the skill's main file, SKILL.md, points to it"
+    const val NOT_LINKED = "Kestrel does not read it: the skill's main file, SKILL.md, does not point to it"
     const val KEPT_NOT_SHOWN = "Kestrel keeps this file but cannot show it."
     const val ROUTINE_STEPS = "Its steps:"
 
@@ -179,8 +180,8 @@ internal object CustomizationTexts {
     fun gate(result: GateResult): String = when (result) {
         GateResult.Passes -> "Kestrel found no secret in it, so an export or a share may hold it."
         GateResult.NotText -> "This file is no text. $STORE_ONLY"
-        GateResult.Placeholder -> "This file holds a placeholder such as [OTP_1]. $STORE_ONLY"
-        GateResult.Undecodable -> "Part of this file cannot be decoded, so Kestrel cannot tell what another app would read in it. $STORE_ONLY"
+        GateResult.Placeholder -> "This file holds a stand-in for a private value, such as [OTP_1]. $STORE_ONLY"
+        GateResult.Undecodable -> "Kestrel cannot read a part of this file, so it cannot tell what another app would read in it. $STORE_ONLY"
         is GateResult.Secret -> "This file holds what looks like ${result.secret?.spoken ?: "a secret"}. $STORE_ONLY"
     }
 
@@ -191,10 +192,10 @@ internal object CustomizationTexts {
         is Notice.Mail -> count(notice.count, "e-mail address", "e-mail addresses")
         is Notice.ActionWords -> "Words that ask for an action: ${notice.words.joinToString(", ")}"
         is Notice.OwnerLines -> count(notice.count, "line", "lines") + " that start like Kestrel's own lines, such as \"The owner said:\""
-        is Notice.Escapes -> count(notice.count, "escaped character", "escaped characters") + " in the front matter's values"
-        is Notice.Datamarks -> count(notice.count, "datamarking mark (ˆ)", "datamarking marks (ˆ)") + ", which only Kestrel writes"
+        is Notice.Escapes -> count(notice.count, "escaped character", "escaped characters") + " in the settings at the top of the file, which can hide what they say"
+        is Notice.Datamarks -> count(notice.count, "mark ˆ", "marks ˆ") + ", which Kestrel puts into text that is not your own words"
         is Notice.SkillFiles -> "The skill's other " + files(notice.files.size) + ": " + notice.files.joinToString(", ")
-        is Notice.AllowedTools -> "allowed-tools names " + notice.tools.joinToString(" ") + ". $IGNORED_TOOLS"
+        is Notice.AllowedTools -> "It asks for tools (allowed-tools): " + notice.tools.joinToString(" ") + ". $IGNORED_TOOLS"
         is Notice.Version -> "Version ${notice.from ?: "none"} → ${notice.to ?: "none"}"
         Notice.Scripts -> SCRIPTS
         is Notice.RoutineSteps -> "Its steps: " + notice.steps.mapIndexed { index, step -> "${index + 1}. $step" }.joinToString(" ")
@@ -209,7 +210,24 @@ internal object CustomizationTexts {
         is ItemRead.Routine -> (read.read as? RoutineRead.Used)?.routine?.name
         is ItemRead.SkillFile -> null
         null -> null
-    } ?: item.path.substringAfterLast('/')
+    } ?: fileTitle(item.path)
+
+    /**
+     * What a file is, in words, from its path in the layout (spec 22.4.4), for a list whose items have no name of their own,
+     * such as the review: "viber (instructions)", "Ana (memory)", "late (skill)", "steps.md, a file of the skill late".
+     */
+    fun fileTitle(path: String): String {
+        val file = path.substringAfterLast('/')
+        val skill = if (path.startsWith(Layout.SKILLS)) path.removePrefix(Layout.SKILLS).substringBefore('/', "") else ""
+        return when {
+            skill.isNotEmpty() && path == "${Layout.SKILLS}$skill/SKILL.md" -> "$skill (skill)"
+            skill.isNotEmpty() && path == "${Layout.SKILLS}$skill/routine.json" -> "$skill (routine)"
+            skill.isNotEmpty() -> "$file, a file of the skill $skill"
+            path.startsWith(Layout.INSTRUCTIONS) -> "${file.removeSuffix(".md").removeSuffix(".instructions")} (instructions)"
+            path.startsWith(Layout.MEMORY) -> "${file.removeSuffix(".md")} (memory)"
+            else -> file
+        }
+    }
 
     /** How Kestrel uses a file (spec 22.5.3 and 22.5.5), or why it does not. */
     fun use(read: ItemRead?): String = when (read) {
@@ -233,15 +251,15 @@ internal object CustomizationTexts {
             is RoutineRead.Used -> ROUTINE_USE
             is RoutineRead.NotUsed -> "Not used: " + routineProblem(routine.problem)
         }
-        is ItemRead.SkillFile -> if (read.loadable) "The model may read it when SKILL.md links to it" else KEPT
+        is ItemRead.SkillFile -> if (read.loadable) LOADED_WHEN_LINKED else KEPT
         null -> "Kestrel cannot read this file."
     }
 
     // Who may start a skill (spec 22.6.3): the model by its description, the owner with its `/`, or both.
     private fun skillUse(head: SkillHead): String = when {
-        head.modelInvocable && head.userInvocable -> "When Kestrel needs it, by its description, or when you start it with /${head.name}"
+        head.modelInvocable && head.userInvocable -> "When a task fits its description, or when you start it with /${head.name}"
         head.userInvocable -> "Only when you start it with /${head.name}"
-        else -> "When Kestrel needs it, by its description; not in the / list"
+        else -> "When a task fits its description; you can't start it with /"
     }
 
     /** A skill's version on the Skills tab (spec 22.6.5): its `metadata.version`. */
@@ -285,8 +303,8 @@ internal object CustomizationTexts {
     private fun keptBack(file: ApprovedFile): String = when (val gate = file.gate) {
         GateResult.Passes -> "kept only in Kestrel's encrypted store"
         GateResult.NotText -> "no text"
-        GateResult.Placeholder -> "it holds a placeholder such as [OTP_1]"
-        GateResult.Undecodable -> "part of it cannot be decoded"
+        GateResult.Placeholder -> "it holds a stand-in for a private value, such as [OTP_1]"
+        GateResult.Undecodable -> "Kestrel cannot read a part of it"
         is GateResult.Secret -> "it holds what looks like ${gate.secret?.spoken ?: "a secret"}"
     }
 
@@ -303,7 +321,7 @@ internal object CustomizationTexts {
 
     /** Task 12's review M1: a suggestion for an app without a file waits while the new file's editor holds another file's text. */
     const val SUGGESTION_WAITS = "You have unsaved text in this file. Save it, then edit the suggestion again: it still waits on the Review tab."
-    const val SHADOWED = "Shadowed: an earlier file defines this key"
+    const val SHADOWED = "Not used: an earlier file already says what this name means"
     const val SUGGESTIONS = "Suggestions"
     const val SUGGESTIONS_DONE = "All suggestions answered."
     const val FROM_SCREEN = "The quoted labels came from the app's screen."
@@ -331,10 +349,10 @@ internal object CustomizationTexts {
     const val CANNOT_PUT_BACK = "Kestrel can't add this line to its file as the file is now. It stays here, so you can put it back later."
 
     /** A unit that "May be out of date" (spec 22.8.2), with the failed tasks in which it was used since it last helped. */
-    fun outOfDate(failed: Int): String = "May be out of date: it was used in $failed tasks that failed since it last helped"
+    fun outOfDate(failed: Int): String = "May be out of date: since it last helped, $failed tasks that used it failed"
 
     /** A routine that its own replays turned off (spec 22.8.2), at the step at which its replay failed last. */
-    fun stopped(name: String, step: Int): String = "Routine '$name' stopped: its replay failed twice at step $step"
+    fun stopped(name: String, step: Int): String = "Routine '$name' stopped: it failed twice at step $step"
 
     /** A removed skill's plain copies in a chosen folder (spec 22.3.8), which the learning loop's removal leaves there as a deletion does. */
     fun removedPlainCopies(name: String): String = deletePlainCopies(name)
@@ -343,7 +361,7 @@ internal object CustomizationTexts {
     fun draftGroup(name: String, files: Int): String = "Drafted skill $name, ${count(files, "file", "files")}"
     const val NO_MEMORY = "No memory yet."
     const val NEW_MEMORY_FILE = "New memory file (its name)"
-    const val ADD_ENTRY = "New entry: name → what it names, key = value, or a note"
+    const val ADD_ENTRY = "New entry: a note, or \"gate code = blue\", or \"Mum → Mila\""
     const val ADD = "Add"
     const val SAVE = "Save"
     const val CANCEL = "Cancel"
@@ -354,7 +372,7 @@ internal object CustomizationTexts {
 
     // A memory file's use: its notes always or in its scopes, its aliases and facts when a command names them, and what it could not read.
     private fun memoryUse(read: MemoryRead.Used): String {
-        val where = if (read.applies == Applies.Always) "Notes always; aliases and facts when a command names them" else applies(read.applies)
+        val where = if (read.applies == Applies.Always) "Its notes in every task, its names and facts when you mention them" else applies(read.applies)
         val problems = listOfNotNull(
             read.unreadable.takeIf { it > 0 }?.let { count(it, "entry", "entries") + " Kestrel cannot read" },
             read.tooLong.takeIf { it > 0 }?.let { count(it, "entry", "entries") + " longer than 1,000 characters" },
@@ -363,8 +381,8 @@ internal object CustomizationTexts {
     }
 
     fun applies(applies: Applies): String = when (applies) {
-        Applies.Always -> "Always on"
-        Applies.OnDemand -> "When Kestrel needs it, by its description"
+        Applies.Always -> "In every task"
+        Applies.OnDemand -> "When a task fits its description"
         is Applies.Scoped -> "Only " + applies.scopes.joinToString("; ") { scope ->
             when (scope) {
                 is GuidanceScope.App -> "in the app ${scope.pattern}"
@@ -376,14 +394,14 @@ internal object CustomizationTexts {
 
     fun notUsed(reason: NotUsedReason): String = when (reason) {
         is NotUsedReason.Text -> when (reason.refusal) {
-            TextRefusal.NOT_UTF8 -> "it is no UTF-8 text"
-            TextRefusal.NUL -> "it holds a NUL character"
+            TextRefusal.NOT_UTF8 -> "it is no plain text (UTF-8)"
+            TextRefusal.NUL -> "it is no plain text"
         }
-        is NotUsedReason.FrontMatter -> "its front matter" + (reason.line?.let { " on line $it" } ?: "") + ": " + frontMatter(reason.problem)
-        is NotUsedReason.Field -> "its field ${reason.name} is no text, or too long"
-        is NotUsedReason.MultiLine -> "its field ${reason.name} has more than one line"
-        is NotUsedReason.Scope -> "Kestrel cannot read the scope \"${reason.scope}\" of applyTo"
-        NotUsedReason.NoScope -> "it has neither applyTo nor a description"
+        is NotUsedReason.FrontMatter -> "the settings at its top, between the --- lines" + (reason.line?.let { ", at line $it" } ?: "") + ": " + frontMatter(reason.problem)
+        is NotUsedReason.Field -> "its setting ${reason.name} is no text, or too long"
+        is NotUsedReason.MultiLine -> "its setting ${reason.name} has more than one line"
+        is NotUsedReason.Scope -> "Kestrel does not understand \"${reason.scope}\" in its setting applyTo"
+        NotUsedReason.NoScope -> "it does not say when it counts: give it the setting applyTo or a description"
         is NotUsedReason.Path -> when (reason.refusal) {
             PathRefusal.UNSAFE -> "its path is not safe"
             PathRefusal.HIDDEN -> "its path holds a hidden name"
@@ -397,34 +415,34 @@ internal object CustomizationTexts {
             PathRefusal.SKILL_NAME -> SKILL_NAME
         }
         NotUsedReason.SkillName -> "its name is not its folder's name"
-        NotUsedReason.Unreachable -> "neither you nor the model can start it"
+        NotUsedReason.Unreachable -> "neither you nor Kestrel can start it"
         is NotUsedReason.Routine -> routineProblem(reason.problem)
     }
 
     /** Why Kestrel does not replay a routine (spec 22.6.4). */
     fun routineProblem(problem: RoutineProblem): String = when (problem) {
-        RoutineProblem.NOT_TEXT -> "it is no UTF-8 text"
+        RoutineProblem.NOT_TEXT -> "it is no plain text (UTF-8)"
         RoutineProblem.NOT_JSON -> "it is no valid JSON"
         RoutineProblem.FORMAT -> "its format is not one that this version of Kestrel reads"
-        RoutineProblem.SHAPE -> "it holds a field that Kestrel does not know, lacks one, or has a value of the wrong kind"
+        RoutineProblem.SHAPE -> "a part of it is missing, or is one that Kestrel does not know"
         RoutineProblem.NAME -> "its name is empty or has more than one line"
         RoutineProblem.PHRASINGS -> "it has no phrasing, or a phrasing whose {slots} are not exactly its slots"
         RoutineProblem.SLOTS -> "a slot is named twice or has a name that Kestrel cannot use, or a step names a slot that it does not have"
         RoutineProblem.STEPS -> "it has no step, or a step with a tool that a routine cannot use"
-        RoutineProblem.PLACEHOLDER -> "it holds a placeholder such as [OTP_1]"
+        RoutineProblem.PLACEHOLDER -> "it holds a stand-in for a private value, such as [OTP_1]"
         RoutineProblem.OWN_PHRASE -> "a phrasing could be taken for one of Kestrel's own commands"
     }
 
     private fun frontMatter(problem: FrontMatterProblem): String = when (problem) {
-        FrontMatterProblem.NOT_CLOSED -> "it has no closing line ---"
-        FrontMatterProblem.TOO_LARGE -> "it is larger than 16 KB"
-        FrontMatterProblem.SYNTAX -> "it is no valid YAML"
-        FrontMatterProblem.DUPLICATE_KEY -> "a key appears twice"
-        FrontMatterProblem.ANCHOR -> "it uses an anchor or an alias"
-        FrontMatterProblem.TAG -> "it uses a tag"
-        FrontMatterProblem.TOO_DEEP -> "it nests more than two levels"
-        FrontMatterProblem.NOT_A_MAP -> "it is no list of keys and values"
-        FrontMatterProblem.KEY -> "a key is no text"
+        FrontMatterProblem.NOT_CLOSED -> "the closing line --- is missing"
+        FrontMatterProblem.TOO_LARGE -> "they are larger than 16 KB"
+        FrontMatterProblem.SYNTAX -> "Kestrel cannot read how they are written (YAML)"
+        FrontMatterProblem.DUPLICATE_KEY -> "one of them appears twice"
+        FrontMatterProblem.ANCHOR -> "they use a YAML anchor or alias, which Kestrel does not read"
+        FrontMatterProblem.TAG -> "they use a YAML tag, which Kestrel does not read"
+        FrontMatterProblem.TOO_DEEP -> "they go more than two levels deep"
+        FrontMatterProblem.NOT_A_MAP -> "they are not lines of name: value"
+        FrontMatterProblem.KEY -> "the name of one of them is no text"
     }
 
     /** What the screen says of the folder's state (spec 22.4.2's table); null when it has nothing to say yet. */
@@ -561,7 +579,7 @@ internal object CustomizationTexts {
         } + if (overlaps > 0) " $OVERLAPS" else ""
     }
 
-    fun unreadable(count: Int): String = "Kestrel could not read ${count(count, "stored row", "stored rows")}, and leaves it out."
+    fun unreadable(count: Int): String = "Kestrel could not read ${count(count, "saved item", "saved items")}, so this list leaves ${if (count == 1) "it" else "them"} out."
 
     fun deleteQuestion(title: String): String = "Delete $title? Kestrel stops using it at once."
 
