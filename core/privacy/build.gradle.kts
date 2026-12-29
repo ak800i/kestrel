@@ -51,6 +51,11 @@ androidComponents {
     }
 }
 
+// NetworkPolicyTest compares the updates' hosts with the audit's rules.
+tasks.withType<Test>().configureEach {
+    inputs.file(rootProject.layout.projectDirectory.file("audit/rules.txt")).withPathSensitivity(PathSensitivity.NONE).withPropertyName("auditRules")
+}
+
 dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)

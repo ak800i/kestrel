@@ -3,6 +3,7 @@ package dev.kestrel.build.audit
 import org.gradle.api.GradleException
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -60,6 +61,7 @@ class ScanNetworkApisTaskTest {
                 "allow-network-class :core:privacy dev/kestrel/privacy/network/ The gateway\n" +
                     "allow-model-download-tag :core:privacy dev/kestrel/privacy/network/ The gateway\n" +
                     "allow-model-download-tag :app $download The model download\n" +
+                    "allow-update-tag :app dev/kestrel/app/update/GatewayUpdatesKt The update\n" +
                     "allow-web-view :core:privacy dev/kestrel/privacy/web/ The hidden page reader\n",
             )
         }
@@ -122,6 +124,18 @@ class ScanNetworkApisTaskTest {
             "$download.open uses $tag.INSTANCE",
             scanClasses(":core:voice", mapOf(download to classUsingTheTag(download))).first?.message?.substringAfter("\n"),
         )
+    }
+
+    @Test
+    fun onlyTheClassesThatTheRulesNameMayUseTheUpdatesTag() {
+        val updateTag = "dev/kestrel/privacy/network/UpdateTag"
+        val updates = "dev/kestrel/app/update/GatewayUpdatesKt"
+        fun using(name: String) = classWith(name) { visitFieldInsn(Opcodes.GETSTATIC, updateTag, "CHECK", "L$updateTag;") }
+
+        val (failure, report) = scanClasses(":app", mapOf(updates to using(updates), download to using(download)))
+
+        assertEquals("$download.open uses $updateTag.CHECK", failure?.message?.substringAfter("\n"))
+        assertTrue(report.contains("The update's tag, allowed by audit/rules.txt:\n$updates.open uses $updateTag.CHECK\n"))
     }
 
     // D56: Kestrel opens Android's installer and never installs by itself, so no rule can allow a session.

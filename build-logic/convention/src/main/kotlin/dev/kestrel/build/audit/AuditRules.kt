@@ -46,6 +46,7 @@ class AuditRules(
     val modelHosts: List<ModelHostRule> = emptyList(),
     val modelDownloadTagExceptions: List<NetworkClassException> = emptyList(),
     val webViewExceptions: List<NetworkClassException> = emptyList(),
+    val updateTagExceptions: List<NetworkClassException> = emptyList(),
 ) {
     /** Returns one message per problem. An empty list means that every dependency passed. */
     fun checkDependencies(dependencies: Collection<Coordinates>): List<String> {
@@ -78,6 +79,10 @@ class AuditRules(
     fun isModelDownloadTagExcepted(modulePath: String, internalClassName: String): Boolean =
         modelDownloadTagExceptions.any { it.covers(modulePath, internalClassName) }
 
+    /** Whether the class may use the tag of Kestrel's own update, which lets a request reach GitHub's hosts for it (D57). */
+    fun isUpdateTagExcepted(modulePath: String, internalClassName: String): Boolean =
+        updateTagExceptions.any { it.covers(modulePath, internalClassName) }
+
     /** Whether the class may use a WebView, which has a network of its own. */
     fun isWebViewExcepted(modulePath: String, internalClassName: String): Boolean =
         webViewExceptions.any { it.covers(modulePath, internalClassName) }
@@ -107,6 +112,8 @@ class AuditRules(
     }
 
     companion object {
+        private val UPDATE_HOST = Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+")
+
         val GPL3_COMPATIBLE_LICENSES = setOf(
             "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "CC0-1.0",
             "Unlicense", "MPL-2.0", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
@@ -122,6 +129,7 @@ class AuditRules(
             val modelHostRules = mutableListOf<ModelHostRule>()
             val modelDownloadTags = mutableListOf<NetworkClassException>()
             val webViews = mutableListOf<NetworkClassException>()
+            val updateTags = mutableListOf<NetworkClassException>()
             text.lineSequence().forEachIndexed { index, rawLine ->
                 val line = rawLine.substringBefore('#').trim()
                 if (line.isEmpty()) return@forEachIndexed
@@ -161,10 +169,14 @@ class AuditRules(
                     }
                     "allow-model-download-tag" -> modelDownloadTags += classException()
                     "allow-web-view" -> webViews += classException()
+                    "allow-update-tag" -> updateTags += classException()
+                    // The gateway holds the hosts, and :core:privacy's NetworkPolicyTest compares them with these rules.
+                    "allow-update-host" ->
+                        if (parts.size < 3 || !UPDATE_HOST.matches(parts[1])) fail("expected 'allow-update-host <host> <justification>'")
                     else -> fail("unknown rule '${parts[0]}'")
                 }
             }
-            return AuditRules(allows, denies, pins, networkClasses, nativeSymbols, modelHostRules, modelDownloadTags, webViews)
+            return AuditRules(allows, denies, pins, networkClasses, nativeSymbols, modelHostRules, modelDownloadTags, webViews, updateTags)
         }
     }
 }

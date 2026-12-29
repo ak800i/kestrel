@@ -7,6 +7,8 @@
 #   allow-native-symbol <library.so> <symbol> <justification>
 #   allow-model-host <host or *.domain> <justification>
 #   allow-model-download-tag <module path> <internal class prefix> <justification>
+#   allow-update-host <host> <justification>
+#   allow-update-tag <module path> <internal class prefix> <justification>
 #   allow-web-view <module path> <internal class prefix> <justification>
 # "*" matches any run of characters. Deny rules win over allow rules.
 # Every exception needs a written justification.
@@ -69,6 +71,15 @@ allow-model-host *.modelscope.cn ModelScope (www.modelscope.cn) holds the OCR de
 # kestrelAudit fails when a class outside these prefixes uses the tag.
 allow-model-download-tag :core:privacy dev/kestrel/privacy/network/ The network gateway reads the tag for its allowlist and its network log.
 allow-model-download-tag :app dev/kestrel/app/download/GatewayDownloaderKt The model download of step 2 of the setup checklist tags its requests here and nowhere else.
+
+# Kestrel's own update (design spec, D57): the check for a newer release and the download of its APK. Only a request with
+# the update's tag (dev.kestrel.privacy.network.UpdateTag) may reach these hosts, over HTTPS, and it reaches no others. The
+# list is UpdateHosts', and NetworkPolicyTest compares the two.
+allow-update-host api.github.com GitHub's API names the newest release, without a sign-in, and redirects to its files
+allow-update-host release-assets.githubusercontent.com GitHub's asset server, to which the API redirects a release's file
+allow-update-host objects.githubusercontent.com GitHub's older asset server, to which the API may redirect
+allow-update-tag :core:privacy dev/kestrel/privacy/network/ The network gateway reads the tag for its allowlist and its network log.
+allow-update-tag :app dev/kestrel/app/update/GatewayUpdatesKt The update's check and download tag their requests here and nowhere else.
 
 # Reviewed licences
 allow androidx.*:* Apache-2.0

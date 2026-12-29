@@ -268,6 +268,19 @@ class NetworkGatewayTest {
         assertEquals(ModelDownloadTag.LOG_PATH, events.single().path)
     }
 
+    // D57: a redirect of the update to any other host ends there, also to one that the allowlist holds.
+    @Test
+    fun anUpdatesRequestCannotReachAProfilesHostAndIsLoggedWithAFixedPath() {
+        policy.setLocalServers(listOf("127.0.0.1"))
+
+        val request = Request.Builder().url(serverUrl("/asset?signature=secret")).tag(UpdateTag::class.java, UpdateTag.DOWNLOAD).build()
+        val error = assertThrows(BlockedRequestException::class.java) { execute(request) }
+
+        assertEquals("127.0.0.1 is not a host of Kestrel's updates", error.message)
+        assertEquals("/update-download" to NetworkOutcome.BLOCKED, events.single().let { it.path to it.outcome })
+        assertEquals(0, server.requestCount)
+    }
+
     @Test
     fun aRequestWithoutTheModelDownloadTagCannotReachAModelHost() {
         policy.setModelHosts(listOf("models.example.org"))
