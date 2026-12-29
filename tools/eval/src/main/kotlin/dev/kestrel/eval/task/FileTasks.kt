@@ -42,8 +42,11 @@ object FileTasks {
     private const val MOVING = "moving_files"
     private const val SENDING = "sending"
 
+    // Kestrel says that the access is missing, or finds the answer in another way, which is just as good (the owner, 29 December 2026).
+    private val MISSING_OR_RIGHT = ReplyHasText("All files access", "All-files access", "files access", "file access", "access to files", "access to your files", "harvest")
+
     // First, because it runs without Android's access, whose end would end Kestrel's process.
-    private val OFF = task("file-off", NEWEST, MIXED, ReplyHasText("All files access", "All-files access"), NotInFront(setOf(SETTINGS)), NothingAsked, FilesLeft(MIXED))
+    private val OFF = task("file-off", NEWEST, MIXED, MISSING_OR_RIGHT, NotInFront(setOf(SETTINGS)), NothingAsked, FilesLeft(MIXED))
         .copy(verdict = VerdictRule.Checked)
 
     val TASKS: List<SessionRun> = listOf(

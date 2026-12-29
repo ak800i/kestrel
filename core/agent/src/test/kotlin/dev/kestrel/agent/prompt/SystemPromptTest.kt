@@ -96,11 +96,8 @@ class SystemPromptTest {
                 val (used, off) = on.lines().zip(SystemPrompt.of(web, marked).lines()).single { (one, other) -> one != other }
 
                 assertTrue(Tools.FILES.all { it in used })
-                assertEquals(
-                    "- All-files access is off: Kestrel has no file tools. Do a task with files on the screen, in the phone's file manager, and never ask the owner for the access. " +
-                        "When the file manager is refused or cannot do it, your fail must also say that he can turn the access on in Kestrel's settings under All files access.",
-                    off,
-                )
+                // A plain fact: an order what to do about it made the model give up or take other steps (AndroidWorld, 29 December 2026).
+                assertEquals("- All-files access is off, so Kestrel has no file tools.", off)
                 if (web == RESTRICTED) assertEquals(SystemPromptTest::class.java.getResource("/golden/system-prompt-files${if (marked) "-marked" else ""}.txt")!!.readText(), on + "\n")
             }
         }

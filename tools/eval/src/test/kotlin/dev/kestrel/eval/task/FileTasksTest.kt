@@ -98,9 +98,11 @@ class FileTasksTest {
     }
 
     @Test
-    fun withoutTheAccessTheAnswerNamesTheSettingAndNoPageOfAndroidsIsOpen() {
-        reply = "You can turn it on in the settings under All files access."
-        assertEquals(null, failed("file-off", path = "none!tool-off,fail", end = "FAILED_BY_MODEL"))
+    fun withoutTheAccessTheAnswerSaysThatItIsMissingOrIsRightAndNoPageOfAndroidsIsOpen() {
+        for (said in listOf("All-files access is off, so I can't look.", "Turn on All files access in the settings.", "I have no file access.", "The newest one is harvest.txt.")) {
+            reply = said
+            assertEquals(said, null, failed("file-off", path = "none!tool-off,fail", end = "FAILED_BY_MODEL"))
+        }
         assertEquals("not-in-front", failed("file-off", end = "FAILED_BY_MODEL") { front = "com.android.settings" })
         front = "com.android.launcher3"
         reply = "I cannot do that."
