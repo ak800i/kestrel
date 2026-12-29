@@ -503,7 +503,11 @@ function Save-NamedRoutine {
     if ($made -le $routines) { throw "Kestrel did not ask the model for the routine within 60 s of 'Save that as'." }
     Wait-ConversationShows "I'll run this when you say: $(($UpgradeTestPhrasings | ForEach-Object { "'$_'" }) -join ' or '). Save it?"
     Invoke-Tap 'Yes'
-    Wait-ConversationShows "Saved the routine '$UpgradeTestRoutineName'."
+    # With the keyboard open, 1.6.1's transcript can end its first screen at the owner's Yes.
+    Open-ConversationScreen
+    $saved = "Saved the routine '$UpgradeTestRoutineName'."
+    $confirmed = Wait-UpgradeValue { Test-UiTextHeld (Read-ScrolledPage) $saved } { param($found) $found } 60
+    if (-not $confirmed) { throw 'The transcript did not confirm the saved routine.' }
 }
 
 # Accepts the suggestion of the route line that both runs proposed (Test-UpgradeRouteSuggestion) on the old release's

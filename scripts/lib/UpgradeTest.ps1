@@ -787,10 +787,10 @@ function Test-UpgradeLogEntry([string[]]$Dumps) {
     @(Get-UiDumpNodes $Dumps | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestLogEntry }).Count -gt 0
 }
 
-# Whether a node of a 'uiautomator dump' has a text that holds $Text, as a card's or a transcript's text holds Kestrel's
+# Whether a node in any screen of the page has a text that holds $Text, as a card's or a transcript's text holds Kestrel's
 # sentence among others. A dump can hold the owner's notifications, so this only searches it and never prints it.
-function Test-UiTextHeld([string]$Dump, [string]$Text) {
-    @(Get-UiDumpNodes @($Dump) | Where-Object { $_.GetAttribute('text').Contains($Text) }).Count -gt 0
+function Test-UiTextHeld([string[]]$Dump, [string]$Text) {
+    @(Get-UiDumpNodes $Dump | Where-Object { $_.GetAttribute('text').Contains($Text) }).Count -gt 0
 }
 
 # What the old release's Memory page (1.1.0's MemoryPage), read as the dumps of its scrolled screens, shows of the test's
