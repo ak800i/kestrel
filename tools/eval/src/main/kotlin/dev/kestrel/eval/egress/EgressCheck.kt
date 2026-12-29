@@ -99,11 +99,15 @@ class WebAccess(val open: Boolean, hosts: List<String>) {
  * connection without one, is a host that the gateway recorded for a web request; it is web traffic then, unless the
  * allowlist names it, and stands apart. So a connection past the gateway's own record fails. In a series without web access, any recorded web host fails, and all other rules stay as they are.
  *
+ * Kestrel's own update has GitHub's hosts for itself (D57), and an evaluation makes no update. The allowlist never names them
+ * for it, and [judge]'s `updateHosts`, those of the update's requests that the gateway recorded, fail every series: some
+ * of them are also a provider's or the model download's, so that a connection alone would not tell.
+ *
  * On the benchmark AVD (plan 9B, decision 6), other apps and Android itself run beside Kestrel, so [others] says what
  * their packets do ([OtherUids]): fail, as everywhere else, or be recorded as information.
  */
 object EgressCheck {
-    fun judge(packets: List<Packet>, uid: Int, hosts: List<String>, modelHosts: List<String>, others: OtherUids = OtherUids.Refused, web: WebAccess = WebAccess.CLOSED): EgressResult {
+    fun judge(packets: List<Packet>, uid: Int, hosts: List<String>, modelHosts: List<String>, others: OtherUids = OtherUids.Refused, web: WebAccess = WebAccess.CLOSED, updateHosts: List<String> = emptyList()): EgressResult {
         val known = Known(hosts + modelHosts, if (web.open) web.hosts else emptySet())
         val readable = packets.filter { it.problem == null }
         val dns = readable.filter { dnsOfPcapdroid(it) }
@@ -122,6 +126,7 @@ object EgressCheck {
         val failures = mutableListOf<String>()
         val unrecorded = if (web.open) " and is no web host that the gateway recorded" else ""
         if (!web.open && web.hosts.isNotEmpty()) failures.add("the gateway recorded web requests in a series without web access: ${web.hosts.joinToString()}")
+        if (updateHosts.isNotEmpty()) failures.add("the gateway recorded requests of Kestrel's own update, which no evaluation makes: ${updateHosts.joinToString()}")
         val foreign = rest.filter { it.uid != null && it.uid != uid }
         val recorded = sortedMapOf<String, Int>()
         when (others) {

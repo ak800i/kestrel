@@ -356,7 +356,8 @@
 #                                           profiles' hosts and local servers) and modelHosts=<c,d> (the model download's
 #                                           hosts and patterns), or none, and webMark=<n>, the network log's newest entry
 #                                           now; with -After <a webMark of before>, webHosts=<e,f>|none instead, the hosts
-#                                           that the gateway contacted for web requests since then (web research plan);
+#                                           that the gateway contacted for web requests since then (web research plan),
+#                                           and updateHosts=<g>|none, those of Kestrel's own update since then (D57);
 #                                           :tools:eval's egress check reads it
 # 1.1: the memory after Off
 #   voice-memory [-Purge] [-Auto true|false]

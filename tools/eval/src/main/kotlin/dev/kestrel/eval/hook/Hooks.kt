@@ -361,7 +361,7 @@ class Hooks(
     /**
      * network-allowlist: the hosts of the gateway's allowlist and the model download's hosts (`hosts=`, `modelHosts=`), and
      * `webMark=`, the network log's newest entry now; with an earlier mark in [after], `webHosts=` instead, the hosts that
-     * the gateway contacted for web requests since then.
+     * the gateway contacted for web requests since then, and `updateHosts=`, those of Kestrel's own update (D57).
      */
     fun networkAllowlist(after: String? = null): HookAnswer = read("network-allowlist", after?.let { Extra.Text("after", it) })
 

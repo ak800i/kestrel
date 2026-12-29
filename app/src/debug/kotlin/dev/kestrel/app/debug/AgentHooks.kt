@@ -57,7 +57,9 @@ internal class AgentHooks(private val graph: AppGraph, private val context: Cont
         // The hosts that Kestrel's network gateway may reach, for :tools:eval's egress check (design D17 of sub-project 6):
         // the provider profiles' hosts and local servers, as the allowlist job applies them, and the model download's hosts.
         // `webMark` is the network log's newest entry; with such a mark in `after`, `webHosts` are the hosts that the gateway
-        // contacted for web requests since then, from the network log (web research plan, decision 8).
+        // contacted for web requests since then, from the network log (web research plan, decision 8), and `updateHosts` those
+        // of Kestrel's own update, which no evaluation may hold (D57). The update's hosts are never in `hosts` or for it in
+        // `modelHosts`, because only its own requests may reach them.
         // Host names are no screen text; the tool writes them only into the results folder, which git ignores.
         "NETWORK_ALLOWLIST" -> {
             val setting = graph.settings.get(dev.kestrel.app.SettingKeys.PROVIDERS)
@@ -68,8 +70,12 @@ internal class AgentHooks(private val graph: AppGraph, private val context: Cont
                 else -> {
                     val mark = after.toLongOrNull() ?: throw HookError("add --es after with a webMark of this hook")
                     val found = mutableListOf<String>()
-                    graph.logs.networkAfter(mark) { page -> found += AgentHookAnswers.webHosts(page) }
-                    "webHosts=${AgentHookAnswers.hostList(found)}"
+                    val updates = mutableListOf<String>()
+                    graph.logs.networkAfter(mark) { page ->
+                        found += AgentHookAnswers.webHosts(page)
+                        updates += AgentHookAnswers.updateHosts(page)
+                    }
+                    "webHosts=${AgentHookAnswers.hostList(found)} updateHosts=${AgentHookAnswers.hostList(updates)}"
                 }
             }
             "hosts=${AgentHookAnswers.hostList(hosts)} modelHosts=${AgentHookAnswers.hostList(graph.models.manifest.downloadHosts)} $web"

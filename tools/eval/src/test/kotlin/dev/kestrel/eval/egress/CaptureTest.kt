@@ -25,7 +25,7 @@ class CaptureTest {
      * PCAPdroid on a [FakeRun]'s [adb]: set up, its capture service run by its control, its file growing twice and then
      * pulled as [pcap], and Kestrel's package with the UID [kestrel].
      */
-    private fun pcapdroid(adb: FakeAdb, webHosts: String = "none", pcap: () -> ByteArray): () -> Boolean = fakePcapdroid(adb, webHosts, pcap).also {
+    private fun pcapdroid(adb: FakeAdb, webHosts: String = "none", updateHosts: String = "none", pcap: () -> ByteArray): () -> Boolean = fakePcapdroid(adb, webHosts, updateHosts, pcap).also {
         adb.on("^dumpsys package dev\\.kestrel$") { "  Package [dev.kestrel] (316e119):\n    userId=$kestrel" }
     }
 
@@ -62,6 +62,22 @@ class CaptureTest {
         val withoutModel = Capture(dry.device, dry.hooks, dry.restores, dry.clock, keys).apply { start("20261124-110000", Files.createTempDirectory("eval-dry"), expectNone = true) }.finish()
         assertEquals(listOf("a run without a model made 1 connection(s)"), withoutModel.failures)
         assertThrows(Refusal::class.java) { Capture(dry.device, dry.hooks, dry.restores, dry.clock, PcapdroidKeys(folder.resolve("none.json"))).start("x", folder, expectNone = false) }
+    }
+
+    // D57: some of the update's hosts are also a provider's or the model download's, so the gateway's own record decides.
+    @Test
+    fun anUpdatesRequestFailsAnySeriesAlsoToAHostOfTheAllowlist() {
+        val keys = PcapdroidKeys(folder.resolve("keys.json")).apply { put("emulator-5554", KEY) }
+        fun judge(updateHosts: String): EgressResult {
+            val run = FakeRun()
+            pcapdroid(run.adb, updateHosts = updateHosts) {
+                PcapBuilder().apply { tcp("10.215.173.1", 40002, "140.82.112.3", 443, PcapBuilder.clientHello("api.githubcopilot.com"), kestrel) }.bytes()
+            }
+            return Capture(run.device, run.hooks, run.restores, run.clock, keys).apply { start("20261229-100000", Files.createTempDirectory("eval-update"), expectNone = false) }.finish()
+        }
+
+        assertTrue(judge("none").passed)
+        assertEquals(listOf("the gateway recorded requests of Kestrel's own update, which no evaluation makes: api.github.com"), judge("api.github.com").failures)
     }
 
     // The web research plan, Task 8.

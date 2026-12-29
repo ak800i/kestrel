@@ -113,10 +113,13 @@ class Capture(
             device.pull(remote, local)
             device.idempotent("rm -f $remote")
             allowlists.add(NetworkAllowlist.of(hooks.networkAllowlist()))
-            val webHosts = webMark?.let { NetworkAllowlist.names(hooks.networkAllowlist(after = it)["webHosts"] ?: throw IllegalStateException("Kestrel named no web hosts.")) }.orEmpty()
+            val recorded = webMark?.let { hooks.networkAllowlist(after = it) }
+            val webHosts = recorded?.let { NetworkAllowlist.names(it["webHosts"] ?: throw IllegalStateException("Kestrel named no web hosts.")) }.orEmpty()
+            // A Kestrel from before its own updates names none.
+            val updateHosts = recorded?.get("updateHosts")?.let(NetworkAllowlist::names).orEmpty()
             val checked = EgressCheck.judge(
                 PcapReader.read(Files.readAllBytes(local)), uid, allowlists.flatMap { it.hosts }.distinct(), allowlists.flatMap { it.modelHosts }.distinct(),
-                if (web) OtherUids.Recorded else OtherUids.Refused, WebAccess(web, webHosts),
+                if (web) OtherUids.Recorded else OtherUids.Refused, WebAccess(web, webHosts), updateHosts,
             )
             val outcome = if (expectNone && checked.connections.isNotEmpty()) {
                 checked.copy(failures = checked.failures + "a run without a model made ${checked.connections.size} connection(s)")
