@@ -51,7 +51,7 @@ This plan is `docs/superpowers/plans/2026-12-27-file-access.md`. It follows proc
   - **Open Android's installer**: "Kestrel can open the installer for an APK file. You always tap Install yourself."
 - Kestrel stores no switch of its own. A second switch could disagree with Android's.
 - The round's capabilities read `Environment.isExternalStorageManager()` at every round's start: `Capabilities.files` is true when it says yes and "Use data tools" is on. Each tool call checks it again, because the owner can take the access back at any time.
-- **Without the access,** the file tools are not in the request, and the prompt says: "All-files access is off: Kestrel has no file tools. Never ask the owner for it; when a task needs it, tell him that he can turn it on in Kestrel's settings under All files access." Any call returns: **"All-files access is off; the owner can turn it on in Kestrel's settings under All files access."**
+- **Without the access,** the file tools are not in the request, and the prompt says: "All-files access is off: Kestrel has no file tools. Do a task with files on the screen, in the phone's file manager. Never ask the owner for the access; only when the screen cannot do it, tell him that he can turn it on in Kestrel's settings under All files access." Any call returns: **"All-files access is off; the owner can turn it on in Kestrel's settings under All files access."**
 - Kestrel never asks: no permission question, no hand-over to Android's page, no step in the setup checklist. Only the owner's tap on the page opens Android's page.
 - Android may end Kestrel's process when the access is taken back. A goal is then held, as after any end of the process (spec 14.4). A device test records what happens.
 

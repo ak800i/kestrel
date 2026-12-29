@@ -97,7 +97,7 @@ class SystemPromptTest {
 
                 assertTrue(Tools.FILES.all { it in used })
                 assertEquals(
-                    "- All-files access is off: Kestrel has no file tools. Never ask the owner for it; when a task needs it, tell him that he can turn it on in " +
+                    "- All-files access is off: Kestrel has no file tools. Do a task with files on the screen, in the phone's file manager. Never ask the owner for the access; only when the screen cannot do it, tell him that he can turn it on in " +
                         "Kestrel's settings under All files access.",
                     off,
                 )
