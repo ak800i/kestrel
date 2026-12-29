@@ -129,13 +129,13 @@
     <string name="setup_battery_warning">Kestrel\'s battery use is Restricted, so Android stops its listening in the background. Set it to Unrestricted.</string>
     <string name="setup_battery_never_sleeping">Also add Kestrel to \"Never sleeping apps\" in the battery settings.</string>
     <string name="setup_assistant_title">Make Kestrel the default digital assistant</string>
-    <string name="setup_assistant_detail">Optional: so that the assistant gesture, such as a long press of Home or the side key, starts Kestrel and lets you say a task. Android does not let an app ask for this, so pick Kestrel as the digital assistant app in Default apps.</string>
+    <string name="setup_assistant_detail">So that the assistant gesture, such as a long press of Home or the side key, starts Kestrel and lets you say a task. Android does not let an app ask for this, so pick Kestrel as the digital assistant app in Default apps.</string>
     <string name="setup_calls_title">Let Kestrel answer and decline calls</string>
-    <string name="setup_calls_detail">Optional: while a call rings, Kestrel then listens for \"answer\", \"answer on speaker\" and \"decline\", also on the lock screen. Kestrel reads no phone number and no call log.</string>
+    <string name="setup_calls_detail">While a call rings, Kestrel then listens for \"answer\", \"answer on speaker\" and \"decline\", also on the lock screen. Kestrel reads no phone number and no call log.</string>
     <string name="setup_provider_title">Add an AI provider</string>
     <string name="setup_provider_detail">Kestrel\'s agent works with your own account or key at an AI provider. The step is done when the default profile can be used.</string>
     <string name="setup_voice_access_title">Turn off Voice Access</string>
-    <string name="setup_voice_access_detail">Optional: so that Voice Access and Kestrel do not react to the same words.</string>
+    <string name="setup_voice_access_detail">So that Voice Access and Kestrel do not react to the same words.</string>
     <string name="setup_voice_access_warning">Voice Access and Kestrel are both on, so they may react to the same words.</string>
 
     <string name="setup_open_accessibility">Open accessibility settings</string>
@@ -378,11 +378,11 @@
     <!-- Plan 3C strings -->
     <!-- sub-project 5B -->
     <string name="setup_notification_access_title">Allow notification access</string>
-    <string name="setup_notification_access_detail">Optional: so that Kestrel\'s agent can read your notifications when a task asks for them. Without it, the agent asks for it the first time that a task needs it.</string>
+    <string name="setup_notification_access_detail">So that Kestrel\'s agent can read your notifications when a task asks for them. Without it, the agent asks for it the first time that a task needs it.</string>
     <string name="setup_notification_access_restricted">If Android says that this setting is restricted, open Kestrel\'s App info, tap the ⋮ menu, then \'Allow restricted settings\', and try again.</string>
     <string name="setup_open_notification_access">Open notification access</string>
     <string name="setup_agent_free_title">Review the agent-free apps</string>
-    <string name="setup_agent_free_detail">Optional: Kestrel\'s agent never acts in an agent-free app, such as a bank\'s app or a password manager. The Safety page suggests the apps on this phone whose names sound like money or passwords.</string>
+    <string name="setup_agent_free_detail">Kestrel\'s agent never acts in an agent-free app, such as a bank\'s app or a password manager. The Safety page suggests the apps on this phone whose names sound like money or passwords.</string>
     <string name="setup_open_agent_free">Review suggestions</string>
     <string name="safety_mode">Mode</string>
     <string name="safety_mode_standard">Standard</string>
@@ -456,7 +456,7 @@
         <item quantity="other">%1$d changes to review</item>
     </plurals>
     <string name="setup_folder_title">Choose Kestrel\'s folder</string>
-    <string name="setup_folder_detail">Optional. Kestrel keeps your instructions in its encrypted store; a folder lets you see and edit them as files on the phone or a computer. Open Documents, make a folder called Kestrel with \'New folder\' if it isn\'t there, open it, and tap \'Use this folder\' and \'Allow\'. Other apps that can read your files, such as a sync app, and a computer over USB can read this folder; Kestrel never writes a secret there. If you choose a folder that a sync app keeps, that app copies the files off the phone by its own rules, not Kestrel\'s.</string>
+    <string name="setup_folder_detail">Kestrel keeps your instructions in its encrypted store; a folder lets you see and edit them as files on the phone or a computer. Open Documents, make a folder called Kestrel with \'New folder\' if it isn\'t there, open it, and tap \'Use this folder\' and \'Allow\'. Other apps that can read your files, such as a sync app, and a computer over USB can read this folder; Kestrel never writes a secret there. If you choose a folder that a sync app keeps, that app copies the files off the phone by its own rules, not Kestrel\'s.</string>
     <string name="setup_choose_folder">Choose a folder</string>
     <string name="providers_bedrock_application_profile">Kestrel can\'t use Bedrock application inference profiles yet. Choose the model by its own ID.</string>
     <string name="logs_newest" tools:ignore="PluralsCandidate">Showing the newest %1$d entries.</string>

@@ -101,7 +101,7 @@ internal fun StepCard(
             }
             details()
             if (texts.action != null && texts.actionLabel != null && state in NEEDS_ACTION) {
-                Button(onClick = { onAction(texts.action) }) { Text(stringResource(texts.actionLabel)) }
+                Button(onClick = { onAction(texts.action) }, Modifier.padding(top = 8.dp)) { Text(stringResource(texts.actionLabel)) }
             }
         }
     }

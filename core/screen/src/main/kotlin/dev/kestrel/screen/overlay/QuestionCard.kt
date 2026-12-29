@@ -284,6 +284,8 @@ internal class QuestionCard(
 
         private fun button(label: String, onTap: () -> Unit): Button = Button(look.context).apply {
             text = label
+            // As on Kestrel's screens, and as the owner says it.
+            isAllCaps = false
             filterTouchesWhenObscured = true
             setOnClickListener { onTap() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES

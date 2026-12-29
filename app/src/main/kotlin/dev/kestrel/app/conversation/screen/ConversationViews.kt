@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -136,15 +137,15 @@ internal fun ConversationScreen(
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(R.string.conversation_title),
-                Modifier.weight(1f).semantics { heading() },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleLarge,
-            )
-            TextButton(onClick = actions.newConversation) {
-                Text(stringResource(if (ui.stopAndNew) R.string.conversation_stop_and_new else R.string.conversation_new))
+            // The title keeps its width, and the button's label takes a second line when the font is large.
+            Text(stringResource(R.string.conversation_title), Modifier.semantics { heading() }, softWrap = false, style = MaterialTheme.typography.titleLarge)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                TextButton(onClick = actions.newConversation) {
+                    Text(
+                        stringResource(if (ui.stopAndNew) R.string.conversation_stop_and_new else R.string.conversation_new),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
             MoreMenu(actions)
         }

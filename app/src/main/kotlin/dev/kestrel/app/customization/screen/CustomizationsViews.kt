@@ -3,6 +3,8 @@ package dev.kestrel.app.customization.screen
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +19,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -187,27 +189,10 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
             TextButton(onClick = actions.back) { Text(stringResource(R.string.customizations_back)) }
             Text(stringResource(R.string.customizations_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         }
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = actions.importZip) { Text(stringResource(R.string.customizations_import_zip)) }
-            OutlinedButton(onClick = actions.importFolder) { Text(stringResource(R.string.customizations_import_folder)) }
-            OutlinedButton(onClick = actions.export) { Text(stringResource(R.string.customizations_export)) }
-        }
+        TransferButtons(actions.importZip, actions.importFolder, actions.export)
         FolderLine(state.folder, actions.chooseFolder, actions.openWrite)
         state.writing?.let { WriteToFolderDialog(it, actions) }
-        PrimaryTabRow(selectedTabIndex = state.tab.ordinal) {
-            Tab(state.tab == CustomizationsTab.INSTRUCTIONS, onClick = { actions.select(CustomizationsTab.INSTRUCTIONS) }, text = {
-                Text(stringResource(R.string.customizations_instructions))
-            })
-            Tab(state.tab == CustomizationsTab.MEMORY, onClick = { actions.select(CustomizationsTab.MEMORY) }, text = {
-                Text(stringResource(R.string.customizations_tab_memory))
-            })
-            Tab(state.tab == CustomizationsTab.SKILLS, onClick = { actions.select(CustomizationsTab.SKILLS) }, text = {
-                Text(stringResource(R.string.customizations_tab_skills))
-            })
-            Tab(state.tab == CustomizationsTab.REVIEW, onClick = { actions.select(CustomizationsTab.REVIEW) }, text = {
-                Text(stringResource(R.string.customizations_review, (state.view?.pending?.size ?: 0) + state.suggestions.size))
-            })
-        }
+        Tabs(state.tab, waiting = (state.view?.pending?.size ?: 0) + state.suggestions.size, actions.select)
         state.message?.let { message ->
             Card(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -233,6 +218,33 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
                     Editor(item = null, path = Layout.INSTRUCTIONS, text = "", base = null, drafts = state.drafts, actions = actions)
                 }
             }
+        }
+    }
+}
+
+// With a large font the buttons take a second line, so that none is squeezed off the screen.
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TransferButtons(importZip: () -> Unit, importFolder: () -> Unit, export: () -> Unit) {
+    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = importZip) { Text(stringResource(R.string.customizations_import_zip)) }
+        OutlinedButton(onClick = importFolder) { Text(stringResource(R.string.customizations_import_folder)) }
+        OutlinedButton(onClick = export) { Text(stringResource(R.string.customizations_export)) }
+    }
+}
+
+// The tabs scroll sideways when they are wider than the screen, so that no name breaks inside a word.
+@Composable
+internal fun Tabs(selected: CustomizationsTab, waiting: Int, select: (CustomizationsTab) -> Unit) {
+    PrimaryScrollableTabRow(selectedTabIndex = selected.ordinal, edgePadding = 0.dp, minTabWidth = 72.dp) {
+        for (tab in CustomizationsTab.entries) {
+            val name = when (tab) {
+                CustomizationsTab.INSTRUCTIONS -> stringResource(R.string.customizations_instructions)
+                CustomizationsTab.MEMORY -> stringResource(R.string.customizations_tab_memory)
+                CustomizationsTab.SKILLS -> stringResource(R.string.customizations_tab_skills)
+                CustomizationsTab.REVIEW -> stringResource(R.string.customizations_review, waiting)
+            }
+            Tab(selected == tab, onClick = { select(tab) }, text = { Text(name, softWrap = false) })
         }
     }
 }
