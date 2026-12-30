@@ -11,6 +11,7 @@ import dev.kestrel.conversation.store.ConversationStore
 import dev.kestrel.conversation.store.HistorySearch
 import dev.kestrel.conversation.store.PastMatches
 import dev.kestrel.conversation.store.PastUnavailableException
+import dev.kestrel.conversation.store.startedBy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +119,18 @@ internal class PastConversations(
             throw e
         } catch (e: Exception) {
             report("Reading a past conversation", e)
+            null
+        }
+    }
+
+    /** The conversation, open or past, of the task that began at [startedAt] ([startedBy]); null also when the archive failed. */
+    suspend fun at(startedAt: Long): ConversationId? = withContext(background) {
+        try {
+            store.startedBy(startedAt, sinceWall())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Finding a task's conversation", e)
             null
         }
     }
