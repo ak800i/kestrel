@@ -305,9 +305,7 @@ function Invoke-SelfUpdate([string]$Version) {
     if (-not $installed) { throw 'Android did not install the new version.' }
     $end = $watch.Elapsed.TotalSeconds
     'self-update: check {0:HH:mm:ss}, offer {1:N1}s, notes {2:N1}s, download to installer {3:N1}s, confirmation to install {4:N1}s, total {5:N1}s' -f $start, $offered, $read, ($confirm - $download), ($end - $confirm), $end
-    $base = (Invoke-Device @('shell', 'pm', 'path', 'dev.kestrel')).Trim() -replace '^package:', ''
-    if ($base -notmatch '^/data/app/[\w.+/=-]+/base\.apk$' -or
-        (Invoke-Device @('shell', 'sha256sum', $base)).Split(' ')[0] -ne (Get-FileHash -LiteralPath $toApk).Hash) {
+    if (-not (Test-KestrelApkInstalled -Serial $serial -Path $toApk)) {
         throw 'Installed APK does not match the published universal APK.'
     }
     'installed APK matches the published universal APK'
@@ -783,7 +781,7 @@ try {
         if ($boot -eq 'ended') { throw "The emulator ended with exit code $($script:emulator.ExitCode) before $UpgradeTestAvd booted." }
         if ($boot -ne 'booted') { throw "$UpgradeTestAvd did not boot within 6 minutes." }
     }
-    if (-not (Test-UpgradeTestAvdAnswer (Invoke-Device @('emu', 'avd', 'name') -Seconds 30))) { throw "$serial is not $UpgradeTestAvd." }
+    Assert-DisposableEmulator -Serial $serial
     'avd: booted'
     Close-WatchNotice $offline
     $offline = $null
@@ -846,7 +844,6 @@ try {
     }
     $hasName = [version]$versions[0].VersionName -ge [version]'1.8.0'
     if ($hasName) {
-        Assert-DisposableEmulator -Serial $serial
         $manifest = Select-ModelManifest -Manifest (Read-ModelManifest)
         $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Kestrel\models'
         Save-ModelFiles -Manifest $manifest -Cache $cache
