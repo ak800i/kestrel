@@ -272,6 +272,21 @@ class KestrelDatabaseTest {
     }
 
     @Test
+    fun newestBeforeReturnsOneLogNewestFirstFromAPlace() = runBlocking {
+        val dao = db.logDao()
+        dao.insert(LogEntryRow(log = "activity", timestampMillis = 2, payload = byteArrayOf(2)))
+        dao.insert(LogEntryRow(log = "activity", timestampMillis = 1, payload = byteArrayOf(1)))
+        dao.insert(LogEntryRow(log = "activity", timestampMillis = 2, payload = byteArrayOf(3)))
+        dao.insert(LogEntryRow(log = "activity", timestampMillis = 5, payload = byteArrayOf(5)))
+        dao.insert(LogEntryRow(log = "network", timestampMillis = 2, payload = byteArrayOf(4)))
+
+        val first = dao.newestBefore("activity", 2, Long.MAX_VALUE, 1)
+        assertEquals(listOf(3), first.map { it.payload.single().toInt() })
+        val rest = dao.newestBefore("activity", first.last().timestampMillis, first.last().id, 5)
+        assertEquals(listOf(2, 1), rest.map { it.payload.single().toInt() })
+    }
+
+    @Test
     fun oldestAfterReturnsOneLogOldestFirstFromAPlace() = runBlocking {
         val dao = db.logDao()
         dao.insert(LogEntryRow(log = "activity", timestampMillis = 2, payload = byteArrayOf(2)))

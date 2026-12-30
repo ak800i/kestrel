@@ -943,6 +943,9 @@ class Listening internal constructor(
         }
     }
 
+    /** The service could not take the phone's own sound (section 8.11). Listening goes on as it was. */
+    internal fun onSharingFailed(error: Exception) = report("Taking the phone's sound", error)
+
     /**
      * ListeningService could not enter the foreground; [error] says why. [startAction]: the start came from the
      * problems notification's "Start listening", so the owner asked for it, also while Kestrel is off.

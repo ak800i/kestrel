@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Granted at install, for ListeningService while the owner lets it take the phone's own sound, never its picture (design
+         spec, sections 8.11 and 13.6). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Granted at install, for GoalService from Android 14 on (design 10.6 of sub-project 7; spec 13.6). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Granted at install. Kestrel asks for the earbuds as the device of calls' audio when the owner allows the earbud
@@ -314,7 +317,16 @@
         <service
             android:name=".listen.ListeningService"
             android:exported="false"
-            android:foregroundServiceType="microphone|mediaPlayback" />
+            android:foregroundServiceType="microphone|mediaPlayback|mediaProjection" />
+
+        <!-- Android's question for the phone's own sound (design spec, section 8.11): transparent, with no place in the recent
+             apps and in a task of its own, so that its end brings back the app that was in front. -->
+        <activity
+            android:name=".listen.MediaSoundActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- The listening notification's Pause, Resume and Stop (design spec, section 8.6). Only Kestrel's own
              PendingIntents reach it. -->

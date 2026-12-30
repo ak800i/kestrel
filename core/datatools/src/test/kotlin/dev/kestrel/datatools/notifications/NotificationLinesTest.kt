@@ -14,7 +14,7 @@ class NotificationLinesTest {
         packageName: String = "org.telegram.messenger",
         postTime: Long = at("10:20"),
         title: String? = "Ana Petrović",
-        messages: List<Pair<String?, String?>> = emptyList(),
+        messages: List<NotificationMessage> = emptyList(),
         bigText: String? = null,
         textLines: List<String> = emptyList(),
         text: String? = null,
@@ -26,7 +26,7 @@ class NotificationLinesTest {
 
     @Test
     fun theTextIsTheLastFiveMessagesElseTheBigTextElseTheLinesElseTheText() {
-        val messages = (1..7).map { "Ana" to "message $it" } + (null to "from me")
+        val messages = (1..7).map { NotificationMessage("Ana", "message $it") } + NotificationMessage(null, "from me")
         assertEquals(
             listOf("app" to "Telegram", "title" to "Ana Petrović") + (4..7).map { "message" to "Ana: message $it" } + ("message" to "from me") + ("sub" to "2 chats"),
             fields(facts(messages = messages, bigText = "big", text = "short", subText = "2 chats")),

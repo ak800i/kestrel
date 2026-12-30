@@ -169,7 +169,7 @@ private val OPEN_STATES = setOf(TaskState.WORKING, TaskState.WAITING_FOR_YOU, Ta
 
 // The tools whose step is what a line of its own says (Kestrel's words, or "Waited until 14:33"), so that its row stands before
 // the line.
-private val TALKING = setOf(Tools.ASK_USER, Tools.SAY, Tools.WAIT_FOR_TIME)
+private val TALKING = setOf(Tools.ASK_USER, Tools.SAY, Tools.WAIT_FOR_TIME, Tools.WAIT_FOR_NOTIFICATION)
 private val LINES = setOf(EventKind.OWNER_LINE, EventKind.KESTREL_LINE)
 private val PRETTY = Json { prettyPrint = true }
 

@@ -7,10 +7,10 @@ package dev.kestrel.privacy.network
  */
 enum class UpdateTag(val logPath: String) {
     /** The question for the newest release. */
-    CHECK("/update-check"),
+    CHECK(UpdateHosts.CHECK_LOG_PATH),
 
     /** The download of a release's APK, from GitHub's API to its asset server. */
-    DOWNLOAD("/update-download"),
+    DOWNLOAD(UpdateHosts.DOWNLOAD_LOG_PATH),
 }
 
 /**
@@ -18,6 +18,10 @@ enum class UpdateTag(val logPath: String) {
  * test compares with this list.
  */
 object UpdateHosts {
+    /** The paths of the two kinds of an update's requests in the network log, for readers of the log, which make no such request. */
+    const val CHECK_LOG_PATH = "/update-check"
+    const val DOWNLOAD_LOG_PATH = "/update-download"
+
     /** The API, which names the newest release and redirects to its files. */
     const val API = "api.github.com"
 

@@ -42,6 +42,8 @@ internal class GoalOwner(
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T =
         owner.whileWaiting(wait, block).also { watcher.watch() }
 
+    override suspend fun takePhone() = owner.takePhone()
+
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd =
         owner.askPermission(permissions, why).also { watcher.watch() }
 

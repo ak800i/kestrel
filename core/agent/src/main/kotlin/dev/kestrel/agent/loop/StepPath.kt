@@ -60,7 +60,7 @@ internal class StepPath {
     /** The running step's call broke [fault] after all, as a refused `update_checklist` or `finish`. */
     fun broke(fault: CallFault) = change { it.copy(fault = fault) }
 
-    /** The running step waited [seconds] for a time of the owner's. */
+    /** The running step waited [seconds] for a time of the owner's or for a notification. */
     fun waited(seconds: Long) = change { it.copy(waitedSeconds = seconds) }
 
     /** The running step ended. */

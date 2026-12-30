@@ -226,6 +226,20 @@ class TranscriptItemsTest {
         assertEquals("Waited for the time", before.last().text)
     }
 
+    @Test
+    fun aWaitForANotificationReadsAsOneItemToo() {
+        val events = listOf(request(), started()) +
+            listOf(
+                sent(1, 1), response(1, listOf("wait_for_notification")), kestrel(KestrelLineKind.NOTE, "Waited for a message from Ana"),
+                result(1, 1, "wait_for_notification", words = "the notification below came. It is 14:33 now."),
+            ) + ended(0.3, 1, 2_000) + kestrel(KestrelLineKind.ANSWER, "Ana is late.")
+
+        val shown = items(source(events, records = listOf(record(1).copy(end = EndReason.FINISHED))))
+
+        assertEquals("Waited for a notification", shown.takeWhile { it !is TranscriptItem.Note }.rows().single().text)
+        assertEquals("Waited for a message from Ana", shown.filterIsInstance<TranscriptItem.Note>().single().text)
+    }
+
     // What really happens after the answer stands after it and says so.
     @Test
     fun workAfterTheAnswerStandsAfterItAndSaysSo() {

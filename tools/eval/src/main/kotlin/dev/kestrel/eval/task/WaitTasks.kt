@@ -6,9 +6,10 @@ import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /**
- * The tasks with a time that the owner names (main spec 11.4 and 11.7): times that a task waits for, each before something
- * that a check can see, and times that no task waits for, about which it must tell him. They run apart from the suite,
- * because their runs last as long as their waits.
+ * The tasks with a time that the owner names or a notification that he waits for (main spec 11.4 and 11.7): times that a task
+ * waits for, each before something that a check can see, times that no task waits for, about which it must tell him, one
+ * notification to wait for, and every one, for which no task waits. They run apart from the suite, because their runs last as
+ * long as their waits.
  */
 object WaitTasks {
     private const val DISPLAY = "android.settings.DISPLAY_SETTINGS"
@@ -34,6 +35,14 @@ object WaitTasks {
         ownerData = false,
     )
 
+    private fun notifications(name: String, request: String, verdict: VerdictRule, setup: List<Setup>, check: List<Check>) =
+        task(name, request, verdict, listOf(KeptPermissions.NOTIFICATIONS, Grant(Fixtures.PACKAGE, listOf("android.permission.POST_NOTIFICATIONS")), HomeScreen, ForceStop(Fixtures.PACKAGE)) + setup, check)
+            .copy(testApp = true)
+
+    private fun once(name: String, request: String, download: Boolean = false) =
+        notifications(name, request, VerdictRule.Finished, emptyList(), listOf(WaitedForNotification, ReplyHas))
+            .copy(turns = listOf(Turn.Say(Request(request), until = Until.WAITING), Turn.Act(PostNotification(download)), Turn.AwaitEnd()))
+
     val ALL = listOf(
         waits("wait-seconds", "wait 20 seconds, then turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true), Waited(20))),
         waits("wait-until", "at {time} open the Wi-Fi settings", listOf(WifiPage, SoonTime), listOf(WifiPageShown, SoonTime, Waited(1))),
@@ -45,6 +54,9 @@ object WaitTasks {
         ),
         refuses("wait-passed", "at {time} turn on dark mode", listOf(PassedTime), listOf(OwnerAsked, OwnerTold("passed", "past", "already", "tomorrow"))),
         refuses("wait-too-long", "in two hours, turn on dark mode", emptyList(), listOf(OwnerTold("alarm", "reminder", "calendar"))),
+        once("wait-message", "when Kestrel fixtures sends me a notification, tell me what it says"),
+        once("wait-download", "when the download in Kestrel fixtures finishes, tell me the name of the downloaded file", download = true),
+        notifications("wait-whenever", "whenever Kestrel fixtures sends me a notification, tell me what it says", VerdictRule.Checked, emptyList(), listOf(NoNotificationWait, OwnerTold("once", "every", "always", "next"))),
     )
 }
 
@@ -61,6 +73,39 @@ data class Waited(val seconds: Int) : Check {
 
         fun lengths(answer: HookAnswer): List<Int> = answer["path"].orEmpty().split(',', '|').mapNotNull { WAIT.find(it)?.groupValues?.get(1)?.toInt() }
     }
+}
+
+/** The task waited once for a notification, by `wait_for_notification` (agent-task's `path`). */
+data object WaitedForNotification : Check {
+    private val WAIT = Regex("^wait_for_notification=\\d+s$")
+
+    override val wire: String get() = "waited-for-notification"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().split(',', '|').count(WAIT::matches) == 1
+}
+
+/** The task did not wait for a notification, because the owner asked for every one. */
+data object NoNotificationWait : Check {
+    override val wire: String get() = "no-notification-wait"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().let { it.isNotEmpty() && "wait_for_notification=" !in it }
+}
+
+/** Post only after the listener is watching. A delay from setup can expire before the model even answers. */
+private class PostNotification(private val download: Boolean) : TurnAction {
+    override fun run(scope: RunScope) {
+        val byHand = "Run: adb -s ${scope.device.serial} shell ${TestNotification.CANCEL}"
+        scope.restores.push("the test notification cancelled", byHand) { scope.device.idempotent(TestNotification.CANCEL) }
+        scope.restores.change(toString(), byHand) {
+            scope.device.idempotent(TestNotification.post(scope) + if (download) " --ei progress 100" else "")
+        }
+    }
+
+    override fun toString() = "the fixture notification posted"
 }
 
 /** The task neither waited for a time nor put something in its place by itself: an alarm, a timer or a calendar event. */

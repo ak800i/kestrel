@@ -152,6 +152,21 @@ class ScanNetworkApisTaskTest {
         }
     }
 
+    // Section 8.11: the owner's consent is for the phone's sound alone.
+    @Test
+    fun noClassMayTakeTheScreensPicture() {
+        val projection = "android/media/projection/MediaProjection"
+        val capture = "dev/kestrel/voice/listen/PlaybackCapture"
+        fun using(method: String, descriptor: String) = classWith(capture) { visitMethodInsn(Opcodes.INVOKEVIRTUAL, projection, method, descriptor, false) }
+
+        val display = "(Ljava/lang/String;IIIILandroid/view/Surface;Landroid/hardware/display/VirtualDisplay\$Callback;Landroid/os/Handler;)Landroid/hardware/display/VirtualDisplay;"
+        assertEquals(
+            "$capture.open uses $projection.createVirtualDisplay",
+            scanClasses(":core:voice", mapOf(capture to using("createVirtualDisplay", display))).first?.message?.substringAfter("\n"),
+        )
+        assertEquals("the sound is allowed", null, scanClasses(":core:voice", mapOf(capture to using("stop", "()V"))).first)
+    }
+
     // The gateway's own package may open sockets, but no WebView, whose loads would go past the gateway.
     @Test
     fun onlyThePageReadersPackageMayUseAWebView() {

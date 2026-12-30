@@ -1,20 +1,20 @@
 # Known gaps
 
-For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
 | [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
-| [Tasks and apps](#tasks-and-apps) | 12 | Use Standard (G13). Check important results yourself (G17). |
+| [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
 | [Updates and setup](#updates-and-setup) | 5 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
-| [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
+| [Not yet tried](#not-yet-tried) | 15 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **74** | Includes seven marked **To check**. |
+| **Total** | **78** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -33,7 +33,7 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 
 - **G8** (1.1.0) A correction can come one step too late, even for a confirmed send. Use Stop or touch the screen instead. Check what already happened.
 - **G10** (1.6.1) For tasks with more than about 120 steps, the list opens in the middle. Scroll up for earlier steps.
-- **G12** (1.2.0) The activity log can be hard to follow. Check the task's steps for details. Very long conversations can lose detail after 32 MB.
+- **G12** (1.2.0) Very long conversations can lose detail after 32 MB. The activity log keeps a task's full text for 7 days.
 
 ## Tasks and apps
 
@@ -47,7 +47,9 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 - **G20** (1.3.0) A slow route in OsmAnd can look stuck before it can be saved. Wait for the route to appear and check the order of stops.
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
-- **G74** (1.8.0) A task can wait for a time, at most an hour, but not for something to appear on the screen. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+- **G74** (1.8.0) A task can wait for a time or, since 1.9.0, for one notification, at most an hour each. It can't watch an app's screen, a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+- **G82** (1.9.0) Kestrel can ask the clock to set a timer but can't check whether it started or still runs. Look in the clock app.
+- **G85** (1.9.0) A wait for a notification sees only what the app shows. Android 15 and later hide codes and other sensitive texts. Some apps put “Ana: hello” in the text without naming the sender separately. Kestrel then says only that something came. A silenced chat may post nothing. Check what Kestrel says it is waiting for: if it mistakes an app for a person, stop and say “the next notification from the app …”. Check the app if Kestrel says that none came.
 - **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
 
 ## Web and files
@@ -94,7 +96,7 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 
 <a name="not-yet-tried"></a>
 <details>
-<summary>Not yet tried (13)</summary>
+<summary>Not yet tried (15)</summary>
 
 - **G53** (1.0.0) No phone test of a real ringing call on the A71 (no SIM), hotspot sharing or navigation to the Waze test location. The dial pad was inspected without placing a call.
 - **G54** (1.0.0) The earbud microphone still needs a real test. It can lower music quality. Headsets, cars and speakers need reply checks (1.3.2), including locking and disconnecting (1.6.0).
@@ -107,8 +109,10 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 - **G61** (1.5.1) The smaller signed build still needs a real arm64 phone test, including reading screens, web pages and speech.
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
 - **G63** (1.7.0) Kestrel updated itself from 1.7.0 to 1.7.1 on an emulator. A real phone, mobile data, Android 13, updates by voice and Samsung's installer haven't been tried.
-- **G75** (1.8.0) A task's wait for a time was tried only on Android 17 emulators, with one AI model (GPT-6 Luna). A phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late.
+- **G75** (1.8.0) A task's wait for a time was tried only on Android 17 emulators, with one AI model (GPT-6 Luna). A phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late. A wait for a notification has run only with a test app's notifications on an emulator, with no AI model, no real messenger and no browser's download.
 - **G80** (1.8.0) Only computer voices tried Kestrel's other names, none of them Serbian and none on a real phone. The three suggestions were chosen and tuned with the same voices, so expect less in daily use. Compare the counts of a lesson before you rely on a name.
+- **G83** (1.9.0) Nobody has tried **Use the phone's call microphone mode** on a real phone. Some phones may take out nothing of their own sound, or hear you less well from a distance. Tap **Compare** on its page while music plays, and turn it off if it doesn't help.
+- **G84** (1.9.0) **Filter out the sound that the phone plays** has only been measured on a computer, with computer voices and a simulated speaker. Loud, distorted sound and speech in videos stay hard for it. Some apps don't share their sound, and Android may ask you again.
 
 </details>
 

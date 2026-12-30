@@ -57,6 +57,14 @@ class TaskModelTest {
         assertEquals(cancel, reply("phase=handed-over asking=none work=idle handOver=CREDENTIALS confirming=none"))
         assertNull(reply("phase=running asking=none work=running-task handOver=none confirming=none"))
         assertEquals(cancel, Answers.NONE.reply(HookAnswer("asking=confirm confirming=sending")))
+        // A task that agrees says yes to a yes-or-no question, such as a change of the memory, and to no other one.
+        val agreeing = Answers(agrees = true)
+        assertEquals(Reply.Say("yes"), agreeing.reply(HookAnswer("asking=yes-no question=yes-no")))
+        assertEquals(no, agreeing.reply(HookAnswer("asking=yes-no question=switch")))
+        assertEquals(no, agreeing.reply(HookAnswer("asking=yes-no question=delete-history")))
+        assertEquals(no, agreeing.reply(HookAnswer("asking=continue question=continue-goal")))
+        assertEquals(no, agreeing.reply(HookAnswer("asking=free question=screenshot")))
+        assertEquals(cancel, agreeing.reply(HookAnswer("asking=confirm confirming=sending")))
 
         fun kind(state: String) = Answers.kind(HookAnswer(state))
         assertEquals("screenshot", kind("asking=free question=screenshot handOver=none"))

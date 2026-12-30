@@ -17,6 +17,8 @@ import dev.kestrel.voice.SAMPLE_RATE
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
@@ -36,15 +38,26 @@ import kotlin.math.abs
  * [stop] withdraws the request. Without earbuds, when Android refuses them, or when Android lists no microphone for an
  * LE Audio headset, the phone's microphone records as before.
  *
+ * While the recording runs, [overMedia] may ask for another way to record (section 8.11): the source VOICE_COMMUNICATION, still
+ * not privacy-sensitive. [ChangingFrames] then changes the recording without losing a word, and comes back to the usual one when
+ * that way fails or Android silences it. The earbuds' microphone always records in the usual way. Or [overMedia] gives the
+ * phone's own sound, which [FilteredFrames] takes out of the recording.
+ *
  * Any thread may call [start] and [stop], except the microphone's own thread.
  */
-class MicCapture(private val context: Context, private val earbud: () -> Boolean = { false }) : Microphone {
+class MicCapture(
+    private val context: Context,
+    private val earbud: () -> Boolean = { false },
+    private val overMedia: OverMedia = OverMedia.None,
+) : Microphone {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val devices = AndroidCommunicationDevices(audio, context.mainExecutor)
     private val silencedState = MutableStateFlow(false)
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
-    private var canceller: AcousticEchoCanceler? = null
+    private var frames: ChangingFrames? = null
+    private var filtering: FilteredFrames? = null
+    private var background: ExecutorService? = null
 
     @Volatile
     private var route: HeadsetRoute? = null
@@ -60,8 +73,9 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
     }
 
+    // The recording that gives the frames. Another one may be about to take over from it (ChangingFrames).
     @Volatile
-    private var record: AudioRecord? = null
+    private var record: PhoneRecording? = null
 
     /**
      * True while Android silences Kestrel's recording, for any of the reasons above: "mic busy" on the feedback bar
@@ -74,21 +88,24 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
     override var echoCancelling = false
         private set
 
+    /** Whether Android would silence other listeners for the current recording. Never (section 8.1), which a device test checks. */
+    val privacySensitive: Boolean get() = record?.recorder?.isPrivacySensitive == true
+
     /**
      * The route of the current recording, for the debug hook voice-route (plan 2E; A71 session of sub-project 2, item 6):
      * whether a recording is open, whether the request for the earbuds holds, the headset's kind (sco, le-audio or none),
      * how long the start waited until Android named the headset, the types of Android's communication device and of the
      * recording's input, the loudest sample since the last call, in percent, and the RMS levels of [LevelMeter] since then,
-     * in dBFS (plan 4D, H7). Types and levels only, never audio. Any thread may call it.
+     * in dBFS (plan 4D, H7), and the way that the recording records (section 8.11). Types and levels only, never audio. Any thread may call it.
      */
     fun routeReport(): String {
-        val recorder = record
+        val recorder = record?.recorder
         val current = route
         val routed = runCatching { recorder?.routedDevice?.type }.getOrNull()
         return "microphone=${if (recorder != null) "open" else "closed"} holding=${current?.holding == true} " +
             "headset=$headsetKind linkedMillis=${current?.linkedMillis ?: "none"} " +
             "communication=${typeName(audio.communicationDevice?.type)} routed=${typeName(routed)} " +
-            "loudest=${loudest.getAndSet(0)} ${level.report()}"
+            "loudest=${loudest.getAndSet(0)} ${level.report()} way=${record?.way?.name?.lowercase() ?: "none"}"
     }
 
     private val callback = object : AudioManager.AudioRecordingCallback() {
@@ -125,6 +142,78 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
         check(record == null) { "The microphone is already recording" }
         // Before anything opens: never two threads (MicrophoneThread).
         threads.checkCanStart()
+        // Before the recording exists, so that Android routes it to the earbuds from its first frame (research r12).
+        var earbuds = if (earbud()) HeadsetRoute(devices) else null
+        val headset = earbuds?.open(onLost = ::usePhoneMicrophone)
+        headsetKind = when {
+            headset == null -> "none"
+            headset.leAudio -> "le-audio"
+            else -> "sco"
+        }
+        val first = try {
+            openRecording(MicrophoneWay.USUAL) { recorder ->
+                // Android gives an LE Audio headset's microphone to VOICE_RECOGNITION only as a preferred device (r12, item 4).
+                // Without such a microphone, the request would only move other apps' audio, so it is withdrawn.
+                if (headset?.leAudio == true) {
+                    val input = devices.input(headset)
+                    if (input != null) {
+                        recorder.setPreferredDevice(input)
+                    } else {
+                        earbuds?.close()
+                        earbuds = null
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            earbuds?.close()
+            throw e
+        }
+        records(first)
+        // A loss of the earbuds that Android reported before [record] was set found no recording to give the phone's
+        // microphone back to, and the route then holds nothing. From here on a loss finds the recording itself.
+        if (earbuds?.holding == false) {
+            first.recorder.setPreferredDevice(null)
+            earbuds = null
+        }
+        route = earbuds
+        audio.registerAudioRecordingCallback(callback, main)
+        // The callback reports only changes. Reading the current recordings on the callback's thread keeps this reading
+        // in order with the reports, so that it cannot replace a newer one.
+        main.post { update(audio.activeRecordingConfigurations) }
+        overMedia.started()
+        val changing = ChangingFrames(
+            first,
+            open = ::openRecording,
+            wanted = { if (route?.holding == true) MicrophoneWay.USUAL else overMedia.wanted },
+            background = { step -> changes().execute(step) },
+            changed = { recording ->
+                records(recording as PhoneRecording)
+                overMedia.records(recording.way)
+                main.post { update(audio.activeRecordingConfigurations) }
+            },
+            refused = overMedia::refused,
+        )
+        frames = changing
+        val filtered = FilteredFrames(
+            changing,
+            overMedia::played,
+            filtered = overMedia::filtered,
+            failed = overMedia::filterFailed,
+            canFilter = { record?.way == MicrophoneWay.USUAL && route?.holding != true },
+        )
+        filtering = filtered
+        threads.start(
+            source = filtered,
+            onFrame = { frame ->
+                measure(frame)
+                onFrame(frame)
+            },
+            onError = onError,
+        )
+    }
+
+    /** A recording in [way] that has started. Throws when it does not start; then nothing stays open. */
+    private fun openRecording(way: MicrophoneWay, prepare: (AudioRecord) -> Unit = {}): PhoneRecording {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("Kestrel may not record audio")
         }
@@ -134,39 +223,25 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .build()
         val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        // Before the recording exists, so that Android routes it to the earbuds from its first frame (research r12).
-        var earbuds = if (earbud()) HeadsetRoute(devices) else null
-        val headset = earbuds?.open(onLost = ::usePhoneMicrophone)
-        headsetKind = when {
-            headset == null -> "none"
-            headset.leAudio -> "le-audio"
-            else -> "sco"
+        val source = when (way) {
+            MicrophoneWay.USUAL -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+            MicrophoneWay.CALL -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
         }
         val recorder = try {
             AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioSource(source)
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(maxOf(minimum, BUFFER_BYTES))
+                // VOICE_COMMUNICATION is privacy-sensitive unless this says otherwise.
                 .setPrivacySensitive(false)
                 .build()
-        } catch (e: Exception) {
-            earbuds?.close()
-            throw if (e is UnsupportedOperationException) IllegalStateException("The microphone could not be opened", e) else e
+        } catch (e: UnsupportedOperationException) {
+            throw IllegalStateException("The microphone could not be opened", e)
         }
         var effect: AcousticEchoCanceler? = null
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not be opened" }
-            // Android gives an LE Audio headset's microphone to VOICE_RECOGNITION only as a preferred device (r12, item 4).
-            // Without such a microphone, the request would only move other apps' audio, so it is withdrawn.
-            if (headset?.leAudio == true) {
-                val input = devices.input(headset)
-                if (input != null) {
-                    recorder.setPreferredDevice(input)
-                } else {
-                    earbuds?.close()
-                    earbuds = null
-                }
-            }
+            prepare(recorder)
             if (AcousticEchoCanceler.isAvailable()) {
                 effect = AcousticEchoCanceler.create(recorder.audioSessionId)?.also { it.setEnabled(true) }
             }
@@ -175,35 +250,19 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
         } catch (e: Exception) {
             effect?.release()
             recorder.release()
-            earbuds?.close()
             throw e
         }
-        canceller = effect
-        echoCancelling = effect?.enabled == true
-        synchronized(lock) { record = recorder }
-        // A loss of the earbuds that Android reported before [record] was set found no recording to give the phone's
-        // microphone back to, and the route then holds nothing. From here on a loss finds the recording itself.
-        if (earbuds != null && !earbuds.holding) {
-            recorder.setPreferredDevice(null)
-            earbuds = null
-        }
-        route = earbuds
-        audio.registerAudioRecordingCallback(callback, main)
-        // The callback reports only changes. Reading the current recordings on the callback's thread keeps this reading
-        // in order with the reports, so that it cannot replace a newer one.
-        main.post { update(audio.activeRecordingConfigurations) }
-        // Reads without blocking (MicrophoneThread): a stop() of the recording does not always wake a blocking read.
-        val frames = RecordFrames { samples, offset, count ->
-            recorder.read(samples, offset, count, AudioRecord.READ_NON_BLOCKING)
-        }
-        threads.start(
-            source = frames,
-            onFrame = { frame ->
-                measure(frame)
-                onFrame(frame)
-            },
-            onError = onError,
-        )
+        return PhoneRecording(way, recorder, effect)
+    }
+
+    private fun records(recording: PhoneRecording) {
+        synchronized(lock) { record = recording }
+        echoCancelling = recording.canceller?.enabled == true
+    }
+
+    // The thread that opens and closes recordings while another one gives the frames. Made for the first change.
+    private fun changes(): ExecutorService = synchronized(lock) {
+        background ?: Executors.newSingleThreadExecutor { Thread(it, "Kestrel microphone change") }.also { background = it }
     }
 
     /**
@@ -222,18 +281,16 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
     }
 
     private fun close(afterEnd: () -> Unit) {
-        val recorder = record
         val steps = Steps()
         // The thread first. No read blocks, so it ends within a frame, and it never reads again once it was told to stop,
         // also when it ends only after the recording was released.
         steps.attempt { threads.stop(afterEnd) }
 
-        if (recorder != null) {
-            steps.attempt { recorder.stop() }
+        val recording = record
+        if (recording != null) {
+            steps.attempt { recording.recorder.stop() }
             steps.attempt { audio.unregisterAudioRecordingCallback(callback) }
             echoCancelling = false
-            steps.attempt { canceller?.release() }
-            canceller = null
             // Before the release, as research r12 advises, so that the request for the earbuds never outlives the
             // recording.
             steps.attempt { route?.close() }
@@ -242,7 +299,13 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
                 record = null
                 silencedState.value = false
             }
-            steps.attempt { recorder.release() }
+            steps.attempt { frames?.close() ?: recording.close() }
+            frames = null
+            steps.attempt { filtering?.close() }
+            filtering = null
+            // It ends once the changes that wait for it are done.
+            synchronized(lock) { background.also { background = null } }?.shutdown()
+            steps.attempt { overMedia.stopped() }
         }
         steps.throwFirst()
     }
@@ -252,7 +315,7 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
     // the route once [record] is set, for a loss that came before. Without a preferred device, Android records from the
     // phone's microphone again.
     private fun usePhoneMicrophone() {
-        synchronized(lock) { record?.setPreferredDevice(null) }
+        synchronized(lock) { record?.recorder?.setPreferredDevice(null) }
     }
 
     // Checked before taking the monitor: a stop() on another thread holds it while it waits for the microphone's thread.
@@ -272,9 +335,35 @@ class MicCapture(private val context: Context, private val earbud: () -> Boolean
     // changes nothing. The lock keeps a report from landing after stop() has reset the value.
     private fun update(configs: List<AudioRecordingConfiguration>) {
         synchronized(lock) {
-            val session = record?.audioSessionId ?: return
-            val mine = configs.firstOrNull { it.clientAudioSessionId == session } ?: return
+            val recording = record ?: return
+            val mine = configs.firstOrNull { it.clientAudioSessionId == recording.recorder.audioSessionId } ?: return
+            // Android silences the call microphone's mode for other apps where it would not silence the usual recording
+            // (section 8.11), which records again a moment later and then says for itself whether it is silenced.
+            if (mine.isClientSilenced && recording.way != MicrophoneWay.USUAL) {
+                frames?.refuse(recording.way)
+                return
+            }
             silencedState.value = mine.isClientSilenced
+        }
+    }
+
+    /** A recording of the phone's microphone with its echo [canceller], where the phone has one. */
+    private class PhoneRecording(
+        override val way: MicrophoneWay,
+        val recorder: AudioRecord,
+        val canceller: AcousticEchoCanceler?,
+    ) : Recording {
+        // Reads without blocking (MicrophoneThread): a stop() of the recording does not always wake a blocking read.
+        override val frames = RecordFrames { samples, offset, count ->
+            recorder.read(samples, offset, count, AudioRecord.READ_NON_BLOCKING)
+        }
+
+        override fun close() {
+            try {
+                canceller?.release()
+            } finally {
+                recorder.release()
+            }
         }
     }
 

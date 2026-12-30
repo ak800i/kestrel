@@ -33,8 +33,9 @@ import dev.kestrel.conversation.model.PhoneSignal
  * taken as its answer, and its late `Answered` or answer changes nothing. What Kestrel says about a held goal waits until
  * the owner is there, as a final reply does (design 6.4), and is dropped once the goal goes on or starts to end.
  *
- * A goal that waits for a time (main spec 11.7) leaves the owner his phone: his touches, a lock and a call change nothing.
- * When the time comes while he is away, the goal is due and goes on when he is back, for at most the hold's 30 minutes.
+ * A goal that waits for a time or a notification (main spec 11.7) leaves the owner his phone: his touches, a lock and a call
+ * change nothing. When the wait ends while he is away, the goal is due and goes on when he is back, for at most the hold's 30
+ * minutes. After a wait that leaves him his phone, his touches interrupt nothing until the task takes it back.
  */
 internal object GoalRules {
     const val HOLD_MILLIS = 30L * 60 * 1000
@@ -81,10 +82,10 @@ internal object GoalRules {
         val cause = goal.hold?.resume ?: return MachineStep(state)
         val channel = input?.channel ?: state.replyChannel
         val command = state.command + 1
-        val resumed = goal.copy(phase = GoalPhase.ACTING, hold = null, changedAtWall = now, rounds = goal.rounds + 1, command = command, saidWaiting = false, wait = null)
+        val resumed = goal.copy(phase = GoalPhase.ACTING, hold = null, changedAtWall = now, rounds = goal.rounds + 1, command = command, saidWaiting = false, wait = null, ownerHasPhone = false)
         val effects = listOfNotNull(
             ConversationEffect.AddLine(state.openId, goal.record, LineKind.OWNER_CONTINUED, ConversationTexts.CONTINUE_WORD, channel).takeIf { steer == null },
-            ConversationEffect.ResumeGoal(command, cause, steer?.let { ConversationEffect.Steering(it, channel) }, input, tap, goal.wait?.endsAtWall),
+            ConversationEffect.ResumeGoal(command, cause, steer?.let { ConversationEffect.Steering(it, channel) }, input, tap, goal.wait?.open),
         )
         return MachineStep(state.copy(command = command, goal = resumed, heldWords = null, timers = state.timers.copy(hold = state.timers.hold + 1)), effects)
             .then(::withdrawContinue)
@@ -113,10 +114,10 @@ internal object GoalRules {
         )
     }
 
-    /** D13: a touch interrupts a goal that acts or asks, except while the owner answers on Kestrel's screen. */
+    /** D13: a touch interrupts a goal that acts or asks, except while the owner answers on Kestrel's screen or still has his phone after a wait. */
     fun touched(state: ConversationState): MachineStep {
         val goal = state.goal ?: return MachineStep(state)
-        if (goal.ending != null) return MachineStep(state)
+        if (goal.ending != null || goal.ownerHasPhone) return MachineStep(state)
         val interrupts = goal.phase == GoalPhase.ACTING || (goal.phase == GoalPhase.ASKING && state.question?.replyOpen != true)
         if (!interrupts) return MachineStep(state)
         return MachineStep(ending(state, goal, GoalEnding.INTERRUPTING), listOf(ConversationEffect.InterruptGoal(Interruption.TOUCH)))
@@ -185,7 +186,9 @@ internal object GoalRules {
         }
         is DialogueEvent.HandedOver -> handedOver(state, event.number)
         is DialogueEvent.Waits -> waits(state, event, now)
-        is DialogueEvent.WaitDone -> waitDone(state, event.number, now)
+        is DialogueEvent.WaitCame -> if (waiting(state)?.number == event.number) endWait(state, WaitEnd.CAME, now) else MachineStep(state)
+        is DialogueEvent.WaitDone -> waitDone(state, event, now)
+        DialogueEvent.PhoneTaken -> MachineStep(state.copy(goal = state.goal?.copy(ownerHasPhone = false)))
         is DialogueEvent.HandOverDone -> {
             val goal = state.goal
             if (goal == null || goal.handOver != event.number) {
@@ -322,7 +325,7 @@ internal object GoalRules {
     }
 
     /**
-     * The goal's wait for a time ends with [end], for the owner's [act] when it was his: at once while he is there, else once
+     * The goal's wait ends with [end], for the owner's [act] when it was his: at once while he is there, else once
      * he is back ([back]), because the task cannot act on a locked phone or during a call. The lock screen says that it waits.
      */
     fun endWait(state: ConversationState, end: WaitEnd, now: Long, act: OwnerAct? = null): MachineStep {
@@ -340,7 +343,7 @@ internal object GoalRules {
         )
     }
 
-    // The wait for a time that the goal is in, unless the goal is ending.
+    // The wait that the goal is in, unless the goal is ending.
     private fun waiting(state: ConversationState): GoalWait? = state.goal?.takeIf { it.phase == GoalPhase.WAITING && it.ending == null }?.wait
 
     // A wait began, or the phone's clock changed how long it lasts. A lock that met it as it began does not pause it.
@@ -348,7 +351,7 @@ internal object GoalRules {
         val goal = state.goal?.takeIf { it.ending == null && it.wait?.due == null } ?: return MachineStep(state)
         val number = state.timers.wait + 1
         val paused = goal.phase == GoalPhase.PAUSED
-        val waiting = goal.copy(phase = GoalPhase.WAITING, hold = null, changedAtWall = now, saidWaiting = false, wait = GoalWait(event.words, now + event.millis, event.number))
+        val waiting = goal.copy(phase = GoalPhase.WAITING, hold = null, changedAtWall = now, saidWaiting = false, ownerHasPhone = false, wait = GoalWait(event.words, now + event.millis, event.number, waitsFor = event.waitsFor))
         return MachineStep(
             state.copy(goal = waiting, timers = state.timers.copy(wait = number, hold = if (paused) state.timers.hold + 1 else state.timers.hold)),
             listOfNotNull(ConversationEffect.ResumePausedGoal(act = null).takeIf { paused }, ConversationEffect.StartTimer(Timer.WAIT, number, event.millis)),
@@ -357,10 +360,10 @@ internal object GoalRules {
 
     // The goal acts again, or pauses at once when the owner left as his wait ended. A goal that is ending keeps the wait: one
     // that Android's refusal interrupts tells its next round of it.
-    private fun waitDone(state: ConversationState, number: Int, now: Long): MachineStep {
-        if (waiting(state)?.number != number) return MachineStep(state)
+    private fun waitDone(state: ConversationState, event: DialogueEvent.WaitDone, now: Long): MachineStep {
+        if (waiting(state)?.number != event.number) return MachineStep(state)
         val goal = checkNotNull(state.goal)
-        val acting = state.copy(goal = goal.copy(phase = GoalPhase.ACTING, changedAtWall = now, wait = null, saidWaiting = false))
+        val acting = state.copy(goal = goal.copy(phase = GoalPhase.ACTING, changedAtWall = now, wait = null, saidWaiting = false, ownerHasPhone = true))
         return when {
             !state.phone.away -> MachineStep(acting)
             state.phone.locked -> pause(acting, GoalHold.LOCK, now)

@@ -10,6 +10,13 @@ BeforeAll {
 }
 
 Describe 'The upgrade test' {
+    It 'accepts the update button only in the Android installer, not in the app' {
+        $page = '<hierarchy><node package="com.google.android.packageinstaller" text="Update" enabled="true" bounds="[10,20][30,40]"/></hierarchy>'
+        (Get-UpgradeInstallerButton $page).X | Should -Be 20
+        Get-UpgradeInstallerButton ($page.Replace('com.google.android.packageinstaller', 'dev.kestrel')) | Should -BeNullOrEmpty
+        Get-UpgradeInstallerButton ($page.Replace('true', 'false')) | Should -BeNullOrEmpty
+    }
+
     It 'reads a routine confirmation below the question and answer, not the question alone' {
         $first = '<hierarchy><node text="Save that as Upgrade views"/><node text="Your answer"/><node text="yes"/></hierarchy>'
         $last = '<hierarchy><node text="Saved the routine &apos;Upgrade views&apos;."/></hierarchy>'
@@ -134,6 +141,14 @@ Describe 'The upgrade test' {
         Test-UpgradeLogEntry @($first, (& $entry 'GET 127.0.0.1/v1/models')) | Should -BeTrue
         Test-UpgradeLogEntry @($first, (& $entry 'GET 127.0.0.1/v1/models?x')) | Should -BeFalse
         Test-UpgradeLogEntry @($first, 'not a dump') | Should -BeFalse
+    }
+
+    It 'finds the row of the network log that hides the profile check''s entry' {
+        $page = { param($Text) "<hierarchy><node text=""Your AI provider: 3 requests"" bounds=""[0,0][100,40]"" /><node text=""$Text"" bounds=""[0,40][100,80]"" /></hierarchy>" }
+
+        Find-UpgradeModelsRow (& $page 'Your AI provider&apos;s list of models: 2 requests') | Should -BeExactly "Your AI provider's list of models: 2 requests"
+        Find-UpgradeModelsRow (& $page 'GET 127.0.0.1/v1/models') | Should -BeNullOrEmpty
+        Find-UpgradeModelsRow 'not a dump' | Should -BeNullOrEmpty
     }
 
     It 'reads test mode from the home page' {
@@ -482,7 +497,8 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScenario -From '1.7.0' -To '1.7.1' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.7.1' -To '1.8.0' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.8.0' -To '1.8.1' | Should -BeExactly 'customizations'
-        Get-UpgradeScenario -From '1.8.1' -To '1.8.2' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.8.1' -To '1.9.0' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.9.0' -To '1.9.1' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeNullOrEmpty
     }
 

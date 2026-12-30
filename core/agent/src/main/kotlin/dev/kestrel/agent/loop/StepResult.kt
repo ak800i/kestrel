@@ -230,6 +230,9 @@ data class StepResult(
         const val SUMMARY_LIMIT = 160
         const val LABEL_CUT = 40
 
+        /** The result of a step that Kestrel handed over and the owner did. */
+        const val OWNER_DID_IT = "The owner did this step by hand."
+
         /**
          * Step [step]'s result line with Kestrel's [words]: every step's line names its step, so that the model cites
          * the number of the step that did a checklist item, never the number of the observation that shows it, which is
@@ -291,7 +294,7 @@ data class StepResult(
         private val DATA_TOOLS = setOf(
             Tools.FIND_CONTACT, Tools.FIND_MEDIA, Tools.SHARE_MEDIA, Tools.LIST_EVENTS, Tools.CREATE_EVENT, Tools.SET_ALARM, Tools.SET_TIMER,
             Tools.LIST_NOTIFICATIONS, Tools.LIST_SMS, Tools.COMPOSE_SMS, Tools.LIST_CALLS, Tools.GET_LOCATION, Tools.MEDIA_CONTROL, Tools.NAVIGATE,
-            Tools.ADD_CONTACT, Tools.DELETE_CONTACT, Tools.SEARCH_CONVERSATIONS, Tools.LIST_ALARMS,
+            Tools.ADD_CONTACT, Tools.DELETE_CONTACT, Tools.SEARCH_CONVERSATIONS, Tools.LIST_ALARMS, Tools.WAIT_FOR_NOTIFICATION,
         ) + Tools.WEB + Tools.FILES
 
         /** A shown label cut at 40 characters inside its quotes, never inside an escape. */

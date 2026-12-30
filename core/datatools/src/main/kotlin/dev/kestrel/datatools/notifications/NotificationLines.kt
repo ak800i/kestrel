@@ -5,20 +5,30 @@ import dev.kestrel.agent.port.DataLine
 import dev.kestrel.datatools.DataLines
 import java.time.ZoneId
 
+/** A message of a messaging notification: its [sender], null for the phone's owner, its [text] and its [time] as the app gives it. */
+internal data class NotificationMessage(val sender: String?, val text: String?, val time: Long = 0) {
+    override fun toString() = "NotificationMessage(sender=${sender != null}, text=${text?.length ?: 0} chars)"
+}
+
 /**
- * What `list_notifications` reads of one notification (design D9 of sub-project 5): its app, the time it was posted, and
- * its texts as Android's extras give them. Every text is untrusted; nothing of it is logged.
+ * What Kestrel reads of one notification (design D9 of sub-project 5): its app, the time it was posted, and its texts as
+ * Android's extras give them. Every text is untrusted; nothing of it is logged. For a watch ([NotificationNews]) also
+ * Android's [key], which an update keeps, the [time] that the app gives it, and whether it only shows work that goes on
+ * ([ongoing], such as a download's progress).
  */
 internal data class NotificationFacts(
     val packageName: String,
     val appLabel: String?,
     val postTime: Long,
     val title: String?,
-    val messages: List<Pair<String?, String?>>,
+    val messages: List<NotificationMessage>,
     val bigText: String?,
     val textLines: List<String>,
     val text: String?,
     val subText: String?,
+    val key: String = "",
+    val time: Long = 0,
+    val ongoing: Boolean = false,
 ) {
     override fun toString() = "NotificationFacts(messages=${messages.size}, lines=${textLines.size})"
 }
@@ -44,8 +54,8 @@ object NotificationLines {
             .take(MAX)
             .map { line(it, sdk, zone) }
 
-    private fun line(facts: NotificationFacts, sdk: Int, zone: ZoneId): DataLine {
-        val hidden = sdk >= 35 && (facts.text == HIDDEN_TEXT || facts.messages.any { it.second == HIDDEN_TEXT })
+    internal fun line(facts: NotificationFacts, sdk: Int, zone: ZoneId): DataLine {
+        val hidden = sdk >= 35 && (facts.text == HIDDEN_TEXT || facts.messages.any { it.text == HIDDEN_TEXT })
         val fixed = "notification · ${DataLines.time(facts.postTime, zone)}" + if (hidden) " $HIDDEN_NOTE" else ""
         val texts = if (facts.messages.isNotEmpty()) {
             facts.messages.takeLast(MESSAGES).mapNotNull { (sender, text) ->

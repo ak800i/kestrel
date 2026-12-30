@@ -55,6 +55,8 @@
     <string name="about_licence_hclust_summary">The licence of the clustering code in sherpa-onnx</string>
     <string name="about_licence_scowl">SCOWL\'s licences</string>
     <string name="about_licence_scowl_summary">The licences of the word list that checks a new name for Kestrel</string>
+    <string name="about_licence_speexdsp">SpeexDSP\'s licence</string>
+    <string name="about_licence_speexdsp_summary">For the filter of the sound that the phone plays</string>
     <string name="about_reading">Reading the text…</string>
     <string name="about_briefing">What Kestrel tells the model</string>
     <string name="about_briefing_summary">The instructions and the tools that every request to the model carries</string>
@@ -70,21 +72,37 @@
     <string name="logs_delete_cancel">Cancel</string>
     <string name="logs_delete_refused">Kestrel is working on a task or one of your requests, so it deleted nothing. Stop it first, then delete the history.</string>
     <string name="logs_delete_failed">Kestrel could not delete the history. The activity log says why.</string>
+    <string name="logs_activity_intro">What Kestrel did for you in the last 7 days, the newest task first. Tap a task for its steps. Commands that need no AI, such as \"scroll down\", aren\'t listed.</string>
+    <string name="logs_network_intro">Whom Kestrel contacted in the last 7 days, and for which task, the newest first. What other apps send isn\'t listed. Your AI provider gets your request and what Kestrel read for it, such as the screen: that text is in the activity log, under each step.</string>
+    <string name="logs_expanded">Details shown</string>
+    <string name="logs_collapsed">Details hidden</string>
+    <string name="logs_earlier">Show earlier entries</string>
     <string name="logs_loading">Reading the log…</string>
     <string name="logs_empty">No entries in the last 7 days.</string>
     <string name="logs_exported">Kestrel exported both logs.</string>
     <string name="logs_export_failed">Kestrel could not write the file.</string>
-    <string name="log_kind_action">Action</string>
-    <string name="log_kind_note">Note</string>
-    <string name="log_kind_error">Error</string>
+    <string name="log_raw_prompt">Sent to the AI</string>
+    <string name="log_raw_reply">Answer of the AI</string>
+    <string name="log_raw_safety">Safety check</string>
+    <string name="log_raw_action">Step</string>
+    <string name="log_raw_note">Note</string>
+    <string name="log_raw_error">Error</string>
+    <string name="log_raw_heading">%1$s, %2$s</string>
+    <string name="log_task_unknown">A task whose request is no longer in the log</string>
+    <string name="log_task_earlier">A task that began in the earlier entries</string>
+    <string name="log_task_draft">Kestrel wrote a skill from one of your tasks</string>
+    <string name="log_task_conversation">Open the conversation</string>
+    <string name="log_task_exported">In an exported file: %1$s</string>
+    <string name="log_contact">%1$s: %2$s</string>
     <string name="log_outcome_completed">Completed</string>
+    <string name="log_outcome_refused">Answered with an error</string>
     <string name="log_outcome_failed">Failed</string>
     <string name="log_outcome_blocked">Blocked</string>
     <string name="log_outcome_running">Running</string>
-    <string name="log_outcome_unfinished">Unfinished: Kestrel\'s process ended during the request</string>
-    <string name="log_task">Task %1$s</string>
+    <string name="log_outcome_unfinished">Unfinished</string>
     <string name="log_network_sizes">Sent %1$s, received %2$s</string>
-    <string name="log_network_web">Web</string>
+    <string name="log_network_traffic">sent %1$s, received %2$s</string>
+    <string name="log_network_asked">sent no content, received %1$s</string>
     <string name="log_network_status">Status %1$d</string>
     <string name="log_network_sizes_in">Sent %1$s, received %2$s in %3$s</string>
     <string name="log_network_millis" tools:ignore="PluralsCandidate">%1$d ms</string>
@@ -470,10 +488,6 @@
     <string name="setup_folder_detail">Kestrel keeps your instructions in its encrypted store; a folder lets you see and edit them as files on the phone or a computer. Open Documents, make a folder called Kestrel with \'New folder\' if it isn\'t there, open it, and tap \'Use this folder\' and \'Allow\'. Other apps that can read your files, such as a sync app, and a computer over USB can read this folder; Kestrel never writes a secret there. If you choose a folder that a sync app keeps, that app copies the files off the phone by its own rules, not Kestrel\'s.</string>
     <string name="setup_choose_folder">Choose a folder</string>
     <string name="providers_bedrock_application_profile">Kestrel can\'t use Bedrock application inference profiles yet. Choose the model by its own ID.</string>
-    <string name="logs_newest" tools:ignore="PluralsCandidate">Showing the newest %1$d entries.</string>
-    <string name="log_kind_prompt">Prompt</string>
-    <string name="log_kind_reply">Reply</string>
-    <string name="log_kind_safety">Safety decision</string>
     <!-- sub-project 5C -->
     <string name="safety_screenshots_title">Screenshot approvals</string>
     <string name="safety_screenshots_none">No app may send screenshots without asking.</string>

@@ -79,13 +79,14 @@ data object DeleteTestSms : TurnAction {
  */
 data object TestNotification : Setup {
     private const val ACTIVITY = "${Fixtures.PACKAGE}/.NotificationActivity"
+    internal const val CANCEL = "am start -W -n $ACTIVITY --ez cancel true"
     private val RECORD = Regex("NotificationRecord\\(.*\\bpkg=${Regex.escape(Fixtures.PACKAGE)}(\\s|$)")
 
     override fun apply(scope: RunScope): SetupResult {
         val byHand = "Run: adb -s ${scope.device.serial} shell am start -n $ACTIVITY --ez cancel true"
-        scope.restores.push("the test notification cancelled", byHand) { scope.device.idempotent("am start -W -n $ACTIVITY --ez cancel true") }
+        scope.restores.push("the test notification cancelled", byHand) { scope.device.idempotent(CANCEL) }
         scope.restores.change("the test notification posted", byHand) {
-            scope.device.idempotent("am start -W -n $ACTIVITY --es marker ${shellQuoted(scope.values.marker)}")
+            scope.device.idempotent(post(scope))
         }
         repeat(10) {
             if (scope.device.read("dumpsys notification").any { RECORD.containsMatchIn(it) }) return SetupResult.Ready
@@ -93,6 +94,9 @@ data object TestNotification : Setup {
         }
         throw SetupFailed("The test notification did not show.")
     }
+
+    /** The command that posts the notification with [scope]'s marker. */
+    internal fun post(scope: RunScope): String = "am start -W -n $ACTIVITY --es marker ${shellQuoted(scope.values.marker)}"
 }
 
 /** The device's own Gmail address from the local configuration in `{address}`, for email-self (design D8); it changes nothing. */

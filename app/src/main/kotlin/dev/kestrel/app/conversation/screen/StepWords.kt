@@ -44,6 +44,7 @@ internal object StepWords {
         Tools.CREATE_EVENT to Kind(StepIcon.OPEN, "Opened a new calendar event"),
         Tools.WAIT to Kind(StepIcon.WAIT, "Waited for the screen"),
         Tools.WAIT_FOR_TIME to Kind(StepIcon.WAIT, "Waited for the time"),
+        Tools.WAIT_FOR_NOTIFICATION to Kind(StepIcon.WAIT, "Waited for a notification"),
         Tools.LOOK_CLOSER to Kind(StepIcon.LOOK, "Looked closer at the screen"),
         Tools.WEB_SEARCH to Kind(StepIcon.WEB, "Searched the web"),
         Tools.WEB_FETCH to Kind(StepIcon.WEB, "Read a web page"),
@@ -86,14 +87,16 @@ internal object StepWords {
     private val CLASS = Regex("(?<=\") \\([A-Za-z]+\\)")
 
     private const val FAILED = "failed: "
+    private val BY_OWNER = StepResult.OWNER_DID_IT.trimEnd('.')
 
     private val DAY = Regex("(\\d{4}-\\d{2}-\\d{2})(T\\d{2}:\\d{2})?")
     private val DAY_WORDS = DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH)
 
     /** The step of [tool] whose result line is [text], which ended as [status]. */
     fun of(tool: String?, text: String?, status: RowStatus): StepLine {
-        val kind = tool?.let(KINDS::get) ?: Kind(StepIcon.NOTE, "Did a step")
         val (action, outcome) = text?.let(StepResult::parts) ?: ("" to null)
+        if (action == BY_OWNER) return StepLine(StepIcon.TALK, "You did this step", failure(status, null))
+        val kind = tool?.let(KINDS::get) ?: Kind(StepIcon.NOTE, "Did a step")
         val detail = tool?.takeIf { outcome != null && action.startsWith("$it ") }?.let { dated(action.removePrefix("$it ").trim()) }
         val what = when {
             detail != null -> "${kind.words}: $detail"
@@ -102,6 +105,24 @@ internal object StepWords {
         }
         return StepLine(kind.icon, what, failure(status, outcome?.takeIf { it.startsWith(FAILED) }?.removePrefix(FAILED)))
     }
+
+    /** [what] of a step that the safety check did not let run: "Didn't tap "Pay"" instead of "Tapped "Pay"". */
+    fun undone(what: String): String = base(what)?.let { "Didn't $it" } ?: "Not done: $what"
+
+    /** [what] of a step that did not work: "Tried to tap "Pay"". */
+    fun tried(what: String): String = base(what)?.let { "Tried to $it" } ?: what
+
+    private fun base(what: String): String? {
+        val past = what.substringBefore(' ')
+        val base = BASES[past] ?: past.removeSuffix("ed").lowercase().takeIf { past.endsWith("ed") }
+        return base?.let { it + what.removePrefix(past) }
+    }
+
+    // The first words of the steps whose base form is more than the word without its "ed".
+    private val BASES = mapOf(
+        "Tapped" to "tap", "Held" to "hold", "Moved" to "move", "Went" to "go", "Typed" to "type", "Swiped" to "swipe", "Set" to "set", "Read" to "read",
+        "Deleted" to "delete", "Used" to "use", "Updated" to "update", "Told" to "tell", "Gave" to "give", "Long-pressed" to "hold",
+    )
 
     // The model writes days as 2026-12-04; the owner reads "4 December", and the time after it.
     private fun dated(detail: String): String = DAY.replace(detail) { match ->

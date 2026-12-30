@@ -14,16 +14,20 @@ import dev.kestrel.app.download.DownloadState
 import dev.kestrel.app.download.ModelDownloadSetting
 import dev.kestrel.app.download.VoiceSuggestion
 import dev.kestrel.app.download.readHardware
+import dev.kestrel.app.listen.HearingNow
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.NameKnowledge
 import dev.kestrel.app.listen.NameTeaching
+import dev.kestrel.app.listen.SoundComparing
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.listen.storeVoice
 import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.engine.PastDeletion
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSettings
+import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.LogEntry
 import dev.kestrel.privacy.logs.NetworkEvent
@@ -88,14 +92,40 @@ interface SettingsData {
 
     suspend fun setListening(options: ListeningOptions)
 
+    /** How Kestrel hears the owner over the phone's own sound right now (design spec, section 8.11). */
+    val hearingNow: Flow<HearingNow> get() = flowOf(HearingNow())
+
+    /** Whether Kestrel is on, without which Android gives it no sound of other apps. */
+    val kestrelOn: Flow<Boolean> get() = flowOf(false)
+
+    /** Whether the owner lets Kestrel take the phone's own sound now. */
+    val soundAllowed: Flow<Boolean> get() = flowOf(false)
+
+    /** The comparison of the ways to hear the owner over the phone's sound, or null for a fake without it. */
+    val soundComparison: SoundComparing? get() = null
+
     /** The options of the instant commands (design spec, sections 9.5, 9.8 and 15). */
     val commandOptions: Flow<CommandOptions>
 
     suspend fun setCommandOptions(options: CommandOptions)
 
-    suspend fun activityLog(): List<LogEntry<ActivityEvent>>
+    /** The newest [limit] entries of the activity log, newest first. */
+    suspend fun activityLog(limit: Int): List<LogEntry<ActivityEvent>>
 
-    suspend fun networkLog(): List<LogEntry<NetworkEvent>>
+    /** The newest [limit] entries of the network log, newest first. */
+    suspend fun networkLog(limit: Int): List<LogEntry<NetworkEvent>>
+
+    /**
+     * The owner's request of each task of [tasks], by the task's ID, given with the time of one of its network requests; a
+     * task whose request the activity log does not hold is left out.
+     */
+    suspend fun taskRequests(tasks: Map<String, Long>): Map<String, String> = emptyMap()
+
+    /** How the open task stands now, or null without one, so that the log's newest task is not taken for one that was cut off. */
+    val openTask: GoalPhase? get() = null
+
+    /** The conversation in which the task that began at [startedAt] was asked for, or null when it is not kept any more. */
+    suspend fun conversationAt(startedAt: Long): ConversationId? = null
 
     /** Changes with each write or deletion of the logs, so that a log page reads them again (design D14 of sub-project 6). */
     val logChanges: Flow<Long>
@@ -386,6 +416,14 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
         graph.settings.set(SettingKeys.LISTENING_OPTIONS, options)
     }
 
+    override val hearingNow: Flow<HearingNow> get() = graph.overSound.overMedia.now
+
+    override val kestrelOn: Flow<Boolean> get() = graph.listening.kestrelOn
+
+    override val soundAllowed: Flow<Boolean> get() = graph.overSound.allowed
+
+    override val soundComparison: SoundComparing get() = graph.soundComparison
+
     override val commandOptions: Flow<CommandOptions> = graph.settings.observe(SettingKeys.COMMANDS)
 
     override suspend fun setCommandOptions(options: CommandOptions) = write {
@@ -400,9 +438,21 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
         graph.scope.launch(start = CoroutineStart.UNDISPATCHED) { writes.withLock { change() } }.join()
     }
 
-    override suspend fun activityLog() = graph.logs.activity()
+    override suspend fun activityLog(limit: Int) = graph.logs.activity(limit)
 
-    override suspend fun networkLog() = graph.logs.network()
+    override suspend fun networkLog(limit: Int) = graph.logs.network(limit)
+
+    override suspend fun taskRequests(tasks: Map<String, Long>): Map<String, String> = buildMap {
+        for ((task, at) in tasks) {
+            val finder = RequestFinder(task)
+            graph.logs.activityBack(at, finder::visit)
+            finder.request?.let { put(task, it) }
+        }
+    }
+
+    override val openTask: GoalPhase? get() = graph.conversations.view.value.goal
+
+    override suspend fun conversationAt(startedAt: Long): ConversationId? = graph.pastConversations.at(startedAt)
 
     override val logChanges: Flow<Long> = graph.logs.changes
 

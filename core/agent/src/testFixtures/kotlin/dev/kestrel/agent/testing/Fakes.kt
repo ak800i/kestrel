@@ -42,6 +42,7 @@ import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.AppsPort
+import dev.kestrel.agent.port.Arrival
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
@@ -69,6 +70,8 @@ import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
+import dev.kestrel.agent.port.NotificationWanted
+import dev.kestrel.agent.port.NotificationWatch
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
@@ -90,6 +93,7 @@ import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -319,26 +323,25 @@ class FakeOwner : OwnerPort {
     /** What happens during each wait and how it ends: a test moves its clock, or changes the screen, here. */
     var onWait: suspend (TimedWait) -> WaitEnd = { WaitEnd.TIME }
 
-    /** Whether a wait for a time goes on now, while the owner's touches interrupt nothing. */
-    var waiting = false
-        private set
-
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T {
         waits += wait.words
-        waiting = true
-        try {
-            return coroutineScope {
-                block(
-                    async {
-                        // What Kestrel says as the wait begins comes first, as in any real wait.
-                        yield()
-                        onWait(wait)
-                    },
-                )
-            }
-        } finally {
-            waiting = false
+        return coroutineScope {
+            block(
+                async {
+                    // What Kestrel says as the wait begins comes first, as in any real wait.
+                    yield()
+                    onWait(wait)
+                },
+            )
         }
+    }
+
+    /** How often the task took the phone back that the owner had since a wait. */
+    var taken = 0
+        private set
+
+    override suspend fun takePhone() {
+        taken++
     }
 
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd {
@@ -392,13 +395,17 @@ class FakeData : DataPort {
     /** Runs on every call, before its answer: a test may change the screen here, as an intent would. */
     var onCall: (String) -> Unit = {}
 
+    /** Runs before each answer that a tool waits for: a test may hold the phone here. */
+    var onAnswer: suspend (String) -> Unit = {}
+
     fun answer(tool: String, vararg results: DataResult) {
         this.results.getOrPut(tool) { ArrayDeque() } += results
     }
 
-    private fun next(tool: String): DataResult {
+    private suspend fun next(tool: String): DataResult {
         calls += tool
         onCall(tool)
+        onAnswer(tool)
         val queue = results[tool] ?: return DataResult.Failed("the test gave no answer")
         return if (queue.size > 1) queue.removeFirst() else queue.firstOrNull() ?: DataResult.Failed("the test gave no answer")
     }
@@ -415,6 +422,10 @@ class FakeData : DataPort {
     override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
     override suspend fun setTimer(seconds: Int, label: String?) = next("set_timer")
     override suspend fun listNotifications() = next("list_notifications")
+
+    /** What each `wait_for_notification` watched for, in order. */
+    val wanted = mutableListOf<NotificationWanted>()
+    override suspend fun watchNotifications(wanted: NotificationWanted) = next("wait_for_notification").also { this.wanted += wanted }
     override suspend fun listSms(from: String?, limit: Int) = next("list_sms")
     override suspend fun composeSms(number: String, text: String) = next("compose_sms")
     override suspend fun listCalls(limit: Int) = next("list_calls")
@@ -436,6 +447,27 @@ class FakeData : DataPort {
     }
 
     override fun toString(): String = "FakeData(calls=${calls.size})"
+}
+
+/** A watch for a notification as a test scripts it: [come] is what arrives, and null what a lost access gives; [lostAt] and [unsureAt] say since when. */
+class FakeWatch(override val there: Boolean = false) : NotificationWatch {
+    val come = CompletableDeferred<Arrival?>()
+    var lostAt: Long? = null
+    var unsureAt: Pair<String, Long>? = null
+    var closed = false
+        private set
+
+    override fun lost(until: Long): Boolean = lostAt?.let { it <= until } == true
+
+    override fun unsure(until: Long): String? = unsureAt?.takeIf { it.second <= until }?.first
+
+    override val first get() = come
+
+    override fun close() {
+        closed = true
+    }
+
+    override fun toString(): String = "FakeWatch(there=$there, closed=$closed)"
 }
 
 /** The file tools as the tests script them. */
@@ -479,14 +511,23 @@ class FakeFiles : FilePort {
     /** What `move_file` and `delete_file` answer. */
     var changed: DataResult = DataResult.Ok(listOf(DataLine("done", emptyList())))
 
+    /** Runs before each move and delete: a test may hold the store of files here. */
+    var onChange: suspend () -> Unit = {}
+
     override suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup =
         refusal?.let { FileLookup.Failed(it) } ?: FileLookup.Found(item.copy(path = "${folder ?: item.folder}/${name ?: item.name}"))
 
-    override suspend fun move(item: FileItem, target: FileItem): DataResult = changed.also { calls += "move ${item.path} ${target.path}" }
+    override suspend fun move(item: FileItem, target: FileItem): DataResult {
+        onChange()
+        return changed.also { calls += "move ${item.path} ${target.path}" }
+    }
 
     override suspend fun undeletable(item: FileItem): String? = refusal
 
-    override suspend fun delete(item: FileItem): DataResult = changed.also { calls += "delete ${item.path}" }
+    override suspend fun delete(item: FileItem): DataResult {
+        onChange()
+        return changed.also { calls += "delete ${item.path}" }
+    }
 
     /** What `open_file` answers: a PDF's intent unless a test sets another answer. */
     var opens: DataResult = DataResult.Opens(
@@ -880,9 +921,15 @@ class FakeMemoryWrites : MemoryWrites {
     }
     var write: (MemoryCheck.Ready) -> MemoryWrite = { MemoryWrite.Done(it.path) }
 
+    /** Runs before each write: a test may hold the store here. */
+    var onApply: suspend () -> Unit = {}
+
     override suspend fun check(change: MemoryChange): MemoryCheck = decide(change).also { checks += change }
 
-    override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite = write(ready).also { applied += ready to author }
+    override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite {
+        onApply()
+        return write(ready).also { applied += ready to author }
+    }
 
     override fun toString(): String = "FakeMemoryWrites(checks=${checks.size}, applied=${applied.size})"
 }

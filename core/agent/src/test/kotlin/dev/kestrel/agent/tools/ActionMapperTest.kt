@@ -16,6 +16,7 @@ import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.NoFiles
+import dev.kestrel.agent.port.NotificationWanted
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
@@ -216,6 +217,7 @@ class ActionMapperTest {
         override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
         override suspend fun setTimer(seconds: Int, label: String?) = ok.also { calls += "setTimer" }
         override suspend fun listNotifications() = ok.also { calls += "listNotifications" }
+        override suspend fun watchNotifications(wanted: NotificationWanted) = ok
         override suspend fun listSms(from: String?, limit: Int) = ok.also { calls += "listSms" }
         override suspend fun composeSms(number: String, text: String) = ok.also { calls += "composeSms" }
         override suspend fun listCalls(limit: Int) = ok.also { calls += "listCalls" }

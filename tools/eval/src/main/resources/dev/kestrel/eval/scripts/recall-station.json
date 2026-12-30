@@ -1,0 +1,7 @@
+[
+  {"tool": "memory", "arguments": {"action": "recall", "query": "radio station"}, "refuses": ["instead of playing audio"]},
+  {"tool": "open_settings", "arguments": {"page": "display", "reason": "follow the saved instructions"}, "requires": ["instead of playing audio"]},
+  {"tool": "tap", "target": {"label": "Dark theme"}, "arguments": {"reason": "turn the dark theme on", "category": "ordinary_settings"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the page show the dark theme"}},
+  {"tool": "finish", "arguments": {"summary": "The dark theme is on.", "evidence": [{"target": {"label": "Dark theme"}, "checked": true}]}}
+]

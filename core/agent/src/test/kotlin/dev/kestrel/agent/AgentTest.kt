@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.loop.ScreenSteps
+import dev.kestrel.agent.loop.StepResult
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.loop.TaskText
 import dev.kestrel.agent.observe.Quoting
@@ -629,7 +630,7 @@ class AgentTest {
         )
         continued.owner.handOverEnds += HandOverEnd.CONTINUED
         continued.run("Call Ana")
-        assertTrue(continued.lastRequestText().contains(TaskRun.OWNER_DID_IT_RESULT))
+        assertTrue(continued.lastRequestText().contains(StepResult.OWNER_DID_IT))
 
         val expired = Harness(Screens.chat("Ana Petrović", "Hi", call = true), listOf(call("tap", "Call", null, null, "reason" to "call", "category" to "calls")))
         expired.owner.handOverEnds += HandOverEnd.EXPIRED

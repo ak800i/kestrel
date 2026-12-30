@@ -33,7 +33,7 @@ data class StepNote(
     val cause: String? = null,
     /** The tools of the steps that a `finish` cited as its evidence, which [wire] leaves out and [cited] names. */
     val cited: List<String> = emptyList(),
-    /** How many seconds a `wait_for_time` waited, so that the evaluation sees whether it kept its time. */
+    /** How many seconds a `wait_for_time` or a `wait_for_notification` waited, so that the evaluation sees whether it kept its time. */
     val waitedSeconds: Long? = null,
 ) {
     /**

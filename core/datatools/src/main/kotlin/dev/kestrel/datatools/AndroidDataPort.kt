@@ -19,6 +19,8 @@ import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.NoFiles
+import dev.kestrel.agent.port.NotificationWanted
+import dev.kestrel.agent.port.NotificationWatch
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.commands.phone.Contact
 import dev.kestrel.datatools.calendar.AndroidCalendar
@@ -46,13 +48,14 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The agent's data tools on Android (design D9 and D12 of sub-project 5): plan 5A's [DataPort] over Android's providers,
  * its location, its notification listener and the apps' intents. A tool that opens an app's screen only describes the
  * intent ([DataResult.Opens]): the port has no way to start an activity, so the agent's launch check opens it, as it opens
  * every app for the agent (plan 6B-basefix). [isAgentFree] is the task's list of agent-free apps, which
- * `list_notifications` leaves out. A missing permission gives
+ * `list_notifications` and a wait for a notification leave out. A missing permission gives
  * [DataResult.NeedsPermission] with the permissions that the tool asks for together, and the agent asks the owner (D12);
  * so does a permission that Android takes back during a read. [web] is the round's web access, null without it, and [files] the round's file tools. Nothing here logs, and nothing starts a coroutine of its own.
  */
@@ -76,6 +79,9 @@ class AndroidDataPort(
     private val calls = CallLogTool(resolver, granted)
     private val location = GpsLocation(app.getSystemService(LocationManager::class.java), granted)
     private val keys = MediaKeys(app.getSystemService(AudioManager::class.java))
+
+    // The task's watches, which its end closes too: a stop can come between a watch's start and its caller.
+    private val watches = CopyOnWriteArrayList<NotificationWatch>()
 
     override suspend fun findContact(name: String): DataResult {
         if (!contactsAllowed.allowed()) return DataResult.NeedsPermission(CONTACTS)
@@ -105,13 +111,25 @@ class AndroidDataPort(
     override suspend fun setTimer(seconds: Int, label: String?): DataResult =
         DataResult.Opens(ClockIntents.timer(seconds, label), "Kestrel asked the clock app to set a timer of $seconds s.", front = false)
 
-    override suspend fun listNotifications(): DataResult = DataPortRules.guarded(emptyList()) {
+    override suspend fun listNotifications(): DataResult = listening { listener ->
+        DataResult.Ok(NotificationLines.lines(listener.facts(), app.packageName, isAgentFree, Build.VERSION.SDK_INT, zone()))
+    }
+
+    override suspend fun watchNotifications(wanted: NotificationWanted): DataResult = listening { listener ->
+        val watch = KestrelNotificationListener.watch(listener, wanted, closed = { it == app.packageName || isAgentFree(it) }) {
+            NotificationLines.line(it, Build.VERSION.SDK_INT, zone())
+        }
+        watches += watch
+        DataResult.Watches(watch)
+    }
+
+    // Runs [read] on Kestrel's notification listener, once the owner gave the access and Android has connected it.
+    private suspend fun listening(read: (KestrelNotificationListener) -> DataResult): DataResult = DataPortRules.guarded(emptyList()) {
         if (!KestrelNotificationListener.hasAccess(app)) return@guarded DataResult.NeedsAccess(AccessKind.NOTIFICATIONS)
         withTimeoutOrNull(CONNECT_MILLIS) { KestrelNotificationListener.connected.first { it } }
         val listener = KestrelNotificationListener.instance
             ?: return@guarded DataResult.Failed("Android has not connected Kestrel's notification listener yet")
-        val facts = withContext(Dispatchers.IO) { listener.facts() }
-        DataResult.Ok(NotificationLines.lines(facts, app.packageName, isAgentFree, Build.VERSION.SDK_INT, zone()))
+        withContext(Dispatchers.IO) { read(listener) }
     }
 
     override suspend fun listSms(from: String?, limit: Int): DataResult =
@@ -171,8 +189,9 @@ class AndroidDataPort(
 
     override val webAddresses: Map<String, String> get() = web?.addresses.orEmpty()
 
-    /** Drops the media table once no `find_media` or `share_media` runs, so after the task's coroutine has stopped. */
+    /** Closes the task's watches, and drops the media table once no `find_media` or `share_media` runs, so after the task's coroutine has stopped. */
     override fun forgetTask() {
+        watches.forEach { it.close() }
         web?.forget()
         files.forget()
         mediaCalls.request()

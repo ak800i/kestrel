@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.Reason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,6 +51,43 @@ class WaitTasksTest {
         fun waited(path: String) = Waited(20).passes(run.scope, HookAnswer("path=$path"))
         assertTrue(waited("wait_for_time=20s,open_settings,tap,wait,finish"))
         for (path in listOf("wait_for_time=19s,finish", "wait,wait,finish", "wait_for_time~failed,finish", "wait_for_time=20s,wait_for_time=20s,finish")) assertFalse(path, waited(path))
+    }
+
+    @Test
+    fun oneNotificationIsWaitedForOnceAndEveryOneNever() {
+        fun once(path: String) = WaitedForNotification.passes(run.scope, HookAnswer("path=$path"))
+        assertTrue(once("wait_for_notification=58s,finish"))
+        for (path in listOf("list_notifications,finish", "wait_for_notification~failed,finish", "wait_for_time=60s,finish", "wait_for_notification=1s,wait_for_notification=9s,finish")) assertFalse(path, once(path))
+
+        fun never(path: String) = NoNotificationWait.passes(run.scope, HookAnswer("path=$path"))
+        assertTrue(never("fail") && never("wait_for_notification~refused,fail"))
+        assertFalse(never("wait_for_notification=58s,finish") || never(""))
+    }
+
+    @Test
+    fun theFixturePostsOnlyOnceTheTaskIsWaitingAndTheRestoreCancelsIt() {
+        for (task in listOf("wait-message", "wait-download")) {
+            val bench = TaskBench()
+            var polls = 0
+            bench.adb.hook("AGENT_TASK") { extras ->
+                when {
+                    extras["marker"] != null -> "state=done marker=1"
+                    polls < 2 -> "state=running"
+                    else -> "${bench.end} path=wait_for_notification=4s,finish"
+                }
+            }
+            bench.adb.hook("AGENT_STATE") {
+                assertFalse(bench.adb.commands.any { "--es marker" in it })
+                val phase = if (++polls == 1) "running" else "waiting"
+                "phase=$phase asking=none work=running-task handOver=none confirming=none"
+            }
+            assertEquals(task, Reason.OK, bench.run(Catalogue.find(task)!!).reason)
+            val posts = bench.adb.commands.filter { "NotificationActivity" in it }
+            assertTrue(posts.first().contains("--es marker"))
+            assertEquals(task == "wait-download", "--ei progress 100" in posts.first())
+            assertEquals(TestNotification.CANCEL, posts.last())
+            bench.assertPutBack()
+        }
     }
 
     @Test

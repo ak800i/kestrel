@@ -17,8 +17,8 @@ import dev.kestrel.safety.Redactor
 import java.util.Locale
 
 /**
- * One run's view of the owner's memory (spec 22.5.5; plan 8E), from the command's pinned memory ([load]): the aliases and
- * facts that the request names (at most [MAX_FACTS]) go into the run's context ([context]), and only an alias resolves a
+ * One run's view of the owner's memory (spec 22.5.5; plan 8E), from the command's pinned memory ([load]) with the
+ * command's own changes on top ([changed]; spec 22.5.2): the aliases and facts that the request names (at most [MAX_FACTS]) go into the run's context ([context]), and only an alias resolves a
  * name ([alias]) or counts as one ([aliasKeys]); a key that two items define counts where it comes first in the store's
  * order ([MemoryKeys.byKey]). It also keeps the run's part of the route notes (spec 22.10): the labels that the run's own
  * steps acted on per app ([acted]), and the routes of a verified finish that pass section 11.9's rules ([admitted]), which
@@ -42,9 +42,12 @@ class TaskMemory(private val redactor: Redactor) {
     // An entry by its item's path and revision and its position in that item's entries.
     private data class Spot(val path: String, val revision: String, val index: Int)
 
-    /** The pinned memory that [load] took. */
+    /** The memory as the command reads it now: its pin, with its own changes on top (spec 22.5.2). */
     var files: List<MemoryFile> = emptyList()
         private set
+
+    // [files] at the run's start, from which the run's guidance was made.
+    private var started: List<MemoryFile> = emptyList()
 
     /** The values of the aliases and facts that the run's context holds, which typing may use as the owner's words (D13). */
     val usedValues: List<String> get() = used.mapNotNull(::valueOf)
@@ -57,9 +60,15 @@ class TaskMemory(private val redactor: Redactor) {
 
     /** Takes the command's pinned [memory] and the launcher's apps that the run may name ([launcher]). */
     fun load(memory: List<MemoryFile>, launcher: List<LauncherApp>) {
+        started = memory
+        this.launcher = launcher
+        changed(memory)
+    }
+
+    /** The run changed the memory itself, which the command reads as [memory] from now on; what is present in it stays as it is. */
+    fun changed(memory: List<MemoryFile>) {
         files = memory
         keyed = MemoryKeys.byKey(memory).values.toList()
-        this.launcher = launcher
     }
 
     /**
@@ -107,8 +116,8 @@ class TaskMemory(private val redactor: Redactor) {
      */
     fun present(guidance: List<GuidanceReference>): List<EntryUse> {
         val held = guidance.flatMap { reference ->
-            val file = files.firstOrNull { it.reference == reference } ?: return@flatMap emptyList()
-            MemoryGuidance.held(file, files).map { Spot(file.path, file.revision, it) }
+            val file = started.firstOrNull { it.reference == reference } ?: return@flatMap emptyList()
+            MemoryGuidance.held(file, started).mapNotNull(file::pinnedIndex).map { Spot(file.path, file.revision, it) }
         }
         return (held + present).distinct().map { EntryUse(it.path, it.revision, it.index) }
     }
@@ -153,9 +162,10 @@ class TaskMemory(private val redactor: Redactor) {
         entering += entries.mapNotNull(::spot)
     }
 
-    // Where [entry] is in the pinned memory: the same entry object, so that two equal entries of a file stay apart.
+    // Where [entry] is in the pinned memory: the same entry object, so that two equal entries of a file stay apart. An entry
+    // that the command itself wrote is nowhere there: a use of it in the task that made it proves nothing of its worth.
     private fun spot(entry: MemoryEntry): Spot? = files.firstNotNullOfOrNull { file ->
-        file.entries.indexOfFirst { it === entry }.takeIf { it >= 0 }?.let { Spot(file.path, file.revision, it) }
+        file.entries.indexOfFirst { it === entry }.takeIf { it >= 0 }?.let(file::pinnedIndex)?.let { Spot(file.path, file.revision, it) }
     }
 
     // The app that a note names, by the one rule that names an installed app; a name that fits several apps names none.

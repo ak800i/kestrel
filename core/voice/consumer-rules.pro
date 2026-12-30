@@ -4,3 +4,6 @@
 
 # NativeMemory's native method binds to libkestrel_memory.so by its name.
 -keepclasseswithmembernames class dev.kestrel.voice.NativeMemory { native <methods>; }
+
+# And the echo canceller's to libkestrel_echo.so.
+-keepclasseswithmembernames class dev.kestrel.voice.listen.SpeexEchoCanceller { native <methods>; }

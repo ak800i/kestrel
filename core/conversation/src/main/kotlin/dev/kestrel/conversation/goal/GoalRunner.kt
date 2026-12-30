@@ -214,7 +214,7 @@ class GoalRunner(
             taking.releaseScreen()
             turn.compareAndSet(taking, null)
         }
-        finish(goal, ready, owner, result ?: TaskReport(EndReason.KESTREL_ERROR), refused, stopped = cancellation != null)
+        finish(goal, plan, ready, owner, result ?: TaskReport(EndReason.KESTREL_ERROR), refused, stopped = cancellation != null)
         if (cancellation != null) throw cancellation
     }
 
@@ -260,11 +260,11 @@ class GoalRunner(
     // ConversationTexts.COULD_NOT stands in for them, and when a suggestion's question or a skill's draft fails or a stop
     // cancels it, the end keeps what was said. A round that was [stopped] asks nothing after its report; its question stays
     // cancellable.
-    private suspend fun finish(goal: RunningGoal, ready: RoundSetup.Ready?, owner: OwnerPort, result: TaskReport, refused: String?, stopped: Boolean) {
+    private suspend fun finish(goal: RunningGoal, plan: RoundPlan, ready: RoundSetup.Ready?, owner: OwnerPort, result: TaskReport, refused: String?, stopped: Boolean) {
         var end = RoundEnd(goal.command, result, ConversationTexts.COULD_NOT, ConversationTexts.COULD_NOT)
         try {
             val answer = try {
-                answer(goal, result, refused).also { end = RoundEnd(goal.command, result, it, it) }
+                answer(goal, whole(plan.record, result), refused).also { end = RoundEnd(goal.command, result, it, it) }
             } finally {
                 ready?.let { release(it) }
             }
@@ -292,6 +292,11 @@ class GoalRunner(
             goal.listener.ended(end)
         }
     }
+
+    // The report that Kestrel's words are about (spec 14.5): what the goal did in the rounds before this one, which [record]
+    // held at its start, and then in this one, so that no end says that nothing changed after an earlier round changed it.
+    private fun whole(record: CommandRecord, result: TaskReport): TaskReport =
+        result.copy(ledger = record.ledger + result.ledger, acted = record.acted || result.acted)
 
     // Kestrel's words for a round's end: the environment's refusal when the round could not start, the call backstop's
     // when it stopped the goal, else the environment's sentence. A goal that ended for good names the steering that came

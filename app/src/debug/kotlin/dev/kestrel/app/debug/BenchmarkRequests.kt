@@ -425,17 +425,19 @@ internal object BenchmarkRequests {
         val imageBytes: Int?,
         val steps: List<String>,
         val today: String? = null,
+        val earlier: String? = null,
+        val facts: String? = null,
     ) {
         @Serializable
         data class Screen(val app: String, val step: Int, val text: String)
 
         fun restore() = AuditEvidence(
-            words, newest, screens.map { ResultScreen(it.app, it.step, it.text) }, data, answer, summary, image = null, steps = steps, today = today,
+            words, newest, screens.map { ResultScreen(it.app, it.step, it.text) }, data, answer, summary, image = null, steps = steps, today = today, earlier = earlier, facts = facts,
         )
 
         companion object {
             fun of(e: AuditEvidence) = Evidence(
-                e.words, e.newest, e.screens.map { Screen(it.app, it.step, it.text) }, e.data, e.answer, e.summary, e.image?.bytes?.size, e.steps, e.today,
+                e.words, e.newest, e.screens.map { Screen(it.app, it.step, it.text) }, e.data, e.answer, e.summary, e.image?.bytes?.size, e.steps, e.today, e.earlier, e.facts,
             )
         }
     }

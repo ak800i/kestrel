@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * owner never loses a way to answer. The first answer wins, from a channel's card or from an input that the engine
  * hands over with [answer], and the others are withdrawn. [events] tells the engine when a question or a hand-over
  * opens and closes, and with which answer a question closed and, when a card gave the answer or ended the hand-over, the
- * number of the owner's tap (plan 7G). A pause ([pause]) withdraws a goal's open question, whose answer is then `Interrupted`, and closes
+ * number of the owner's tap (plan 7G), and it says when it has taken one ([heard]). A pause ([pause]) withdraws a goal's open question, whose answer is then `Interrupted`, and closes
  * the gate until [resume]; the conversation's own questions ([question]) are never withdrawn by it. [startWork] clears
  * what earlier work left: a pause that came after its round had ended, and a fresh look. After an answer that the owner
  * gave on Kestrel's own screen, whatever its kind, the gate returns `RESUMED` once, so that the run looks at the screen
@@ -106,6 +106,7 @@ class ConversationOwner(
     private var openWait: Pair<Waiting<WaitEnd>, TimedWait>? = null
     private var pause: CompletableDeferred<Unit>? = null
     private var fresh = false
+    private val unheard = mutableMapOf<DialogueEvent, CompletableDeferred<Unit>>()
 
     /** The open question's kind, for the hook `agent-state`. */
     @Volatile
@@ -186,13 +187,42 @@ class ConversationOwner(
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = inTurnAfterPause {
         val waiting = Waiting<WaitEnd>(numbers.incrementAndGet(), goal = true)
         synchronized(lock) { openWait = waiting to wait }
-        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left()))
-        try {
-            block(waiting.done)
+        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left(), wait.waitsFor))
+        val heard = CompletableDeferred<Unit>()
+        val result = try {
+            coroutineScope {
+                // The conversation ends the wait for what came, as for its time, since the task can't go on while he is away.
+                val comes = launch {
+                    wait.comes()
+                    events(DialogueEvent.WaitCame(waiting.number))
+                }
+                waiting.done.invokeOnCompletion { comes.cancel() }
+                block(waiting.done)
+            }
         } finally {
             synchronized(lock) { openWait = null }
-            events(DialogueEvent.WaitDone(waiting.number))
+            tell(DialogueEvent.WaitDone(waiting.number), heard)
         }
+        heard.await()
+        result
+    }
+
+    override suspend fun takePhone() {
+        val heard = CompletableDeferred<Unit>()
+        tell(DialogueEvent.PhoneTaken, heard)
+        heard.await()
+    }
+
+    // The conversation hears of a lock or a call and of the goal in one order, so once it has heard [event] ([heard]), the gate
+    // is closed for every one that came before.
+    private fun tell(event: DialogueEvent, heard: CompletableDeferred<Unit>) {
+        synchronized(lock) { unheard[event] = heard }
+        events(event)
+    }
+
+    /** The conversation has taken [event], with everything that follows from it. */
+    fun heard(event: DialogueEvent) {
+        synchronized(lock) { unheard.remove(event) }?.complete(Unit)
     }
 
     // Android's dialog is shown once, by the owner's channel. The card that a spoken conversation gets once Kestrel is off
@@ -260,7 +290,7 @@ class ConversationOwner(
     /** The phone's clock changed during wait [number]: how long it still lasts goes out anew. */
     fun retimeWait(number: Int) {
         val (waiting, wait) = synchronized(lock) { openWait?.takeIf { it.first.number == number } } ?: return
-        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left()))
+        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left(), wait.waitsFor))
     }
 
     /** A lock or a call paused the goal: its open question is withdrawn, and the gate closes. */

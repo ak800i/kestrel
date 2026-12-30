@@ -6,6 +6,9 @@ import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.WaitEnd
+import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -16,9 +19,12 @@ import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -35,7 +41,15 @@ class ConversationOwnerTest {
     private var granted = PermissionEnd.GRANTED
     private val kestrelOn = MutableStateFlow(true)
     private val events = mutableListOf<DialogueEvent>()
-    private val owner = ConversationOwner(mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { granted }, kestrelOn, { route }) { events += it }
+    private val owner = ConversationOwner(mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { granted }, kestrelOn, { route }) { told(it) }
+
+    // The engine has taken every event at once, unless a test keeps it waiting.
+    private var takes = true
+
+    private fun told(event: DialogueEvent) {
+        events += event
+        if (takes) owner.heard(event)
+    }
 
     private val confirmation = Confirmation(
         question = "Send \"I'm late\" to Ana on Viber?",
@@ -50,6 +64,59 @@ class ConversationOwnerTest {
 
     private fun typed(speak: Boolean = false) {
         route = ConversationOwner.Routing(InputChannel.TEXT, speak)
+    }
+
+    // Main spec 11.7: only the machine ends a wait, because it knows whether the owner is there.
+    @Test
+    fun whatAWaitWaitsForReachesTheMachineAndOnlyItsEndEndsTheWait() = runTest {
+        val came = CompletableDeferred<Unit>()
+        var ended: WaitEnd? = null
+        val waits = launch { owner.whileWaiting(TimedWait("Waiting for a message", { 60_000 }, WaitFor.NOTIFICATION) { came.await() }) { ended = it.await() } }
+        runCurrent()
+        came.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(DialogueEvent.Waits(1, "Waiting for a message", 60_000, WaitFor.NOTIFICATION), DialogueEvent.WaitCame(1)), events)
+        assertNull(ended)
+
+        owner.endWait(1, WaitEnd.CAME)
+        waits.join()
+        assertEquals(WaitEnd.CAME, ended)
+        assertEquals(DialogueEvent.WaitDone(1), events.last())
+    }
+
+    @Test
+    fun aWaitThatEndsAtItsTimeStopsLooking() = runTest {
+        var stopped = false
+        val waits = launch {
+            owner.whileWaiting(TimedWait("Waiting until 14:33", { 60_000 }) { try { awaitCancellation() } finally { stopped = true } }) { it.await() }
+        }
+        runCurrent()
+        owner.endWait(1, WaitEnd.TIME)
+        waits.join()
+        assertTrue(stopped)
+        assertEquals(DialogueEvent.WaitDone(1), events.last())
+    }
+
+    // Main spec 11.7: a call that came before the task took the phone has closed the gate once takePhone returns.
+    @Test
+    fun aWaitsEndAndTheTakenPhoneReturnOnlyOnceTheConversationHasHeardOfThem() = runTest {
+        takes = false
+        val task = launch {
+            owner.whileWaiting(TimedWait("Waiting until 14:33", { 60_000 })) { it.await() }
+            owner.takePhone()
+        }
+        runCurrent()
+        owner.endWait(1, WaitEnd.TIME)
+        runCurrent()
+        assertEquals("the end first", DialogueEvent.WaitDone(1), events.last())
+
+        owner.heard(DialogueEvent.WaitDone(1))
+        runCurrent()
+        assertTrue(events.last() == DialogueEvent.PhoneTaken && task.isActive)
+
+        owner.heard(DialogueEvent.PhoneTaken)
+        runCurrent()
+        assertTrue(task.isCompleted)
     }
 
     @Test

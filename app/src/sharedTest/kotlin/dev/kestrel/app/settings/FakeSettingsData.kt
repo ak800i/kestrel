@@ -5,14 +5,18 @@ import dev.kestrel.app.agent.eyes.ScreenshotApprovalRow
 import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.download.DownloadChoice
 import dev.kestrel.app.download.DownloadState
+import dev.kestrel.app.listen.HearingNow
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.NameTeaching
+import dev.kestrel.app.listen.SoundComparing
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.engine.PastDeletion
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSettings
+import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.LogEntry
 import dev.kestrel.privacy.logs.NetworkEvent
@@ -28,6 +32,10 @@ import kotlinx.coroutines.sync.withLock
 internal class FakeSettingsData : SettingsData {
     override val testMode = MutableStateFlow(true)
     override val listening = MutableStateFlow(ListeningOptions())
+    override val hearingNow = MutableStateFlow(HearingNow())
+    override val kestrelOn = MutableStateFlow(false)
+    override val soundAllowed = MutableStateFlow(false)
+    override var soundComparison: SoundComparing? = null
     override val commandOptions = MutableStateFlow(CommandOptions())
     override val version = "9.9.9 (99)"
     override var providers: ProviderData? = null
@@ -189,9 +197,20 @@ internal class FakeSettingsData : SettingsData {
         commandOptions.value = options
     }
 
-    override suspend fun activityLog() = activity
+    override suspend fun activityLog(limit: Int) = activity.take(limit)
 
-    override suspend fun networkLog() = network
+    override suspend fun networkLog(limit: Int) = network.take(limit)
+
+    override suspend fun taskRequests(tasks: Map<String, Long>): Map<String, String> = tasks.mapNotNull { (task, at) ->
+        val finder = RequestFinder(task)
+        activity.filter { it.timestampMillis <= at }.all(finder::visit)
+        finder.request?.let { task to it }
+    }.toMap()
+
+    override var openTask: GoalPhase? = null
+    var conversation: ConversationId? = null
+
+    override suspend fun conversationAt(startedAt: Long): ConversationId? = conversation
 
     override val logChanges = MutableStateFlow(0L)
 

@@ -68,9 +68,6 @@ internal class ActiveMemory(val item: Item, val memory: MemoryRevision) {
  * of two definitions of a key counts is `MemoryKeys`' rule (Task 1), which the run and the screen share.
  */
 object MemoryFiles {
-    /** The memory items of [revisions] (each at the path that it was made at), given and kept in the store's order, as a pin's are. */
-    fun of(revisions: List<Pair<String, Revision>>): List<MemoryFile> = revisions.mapNotNull { (path, revision) -> revision(path, revision)?.file() }
-
     /**
      * The entries of an item's revision as Kestrel reads it ([ItemRead]), each by the index that its spot names, for the
      * Memory tab (Task 12's review M2 of plan 8E); none for a read that Kestrel cannot use or that is no memory.

@@ -6,6 +6,8 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.NotificationWanted
+import dev.kestrel.agent.port.NotificationWatch
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
@@ -102,7 +104,7 @@ internal class DataSteps(private val run: TaskRun) {
             val address = (call as? AgentCall.WebFetch)?.let { (resultAddress ?: it.address).substringBefore('#') }
             texts[address]?.let { return page(call, it) }
             val front = ScreenTree.frontWindow(before)?.packageName
-            val result = runAllowed(call, front) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } ?: return Done(call.tool, Outcome.PermissionRefused)
+            val result = runAllowed(call, front) { made(call) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } } ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
             if (result is DataResult.Text) {
                 val text = withContext(Dispatchers.Default) { LongText(result, run.redactor, run.quoting) }
@@ -136,7 +138,7 @@ internal class DataSteps(private val run: TaskRun) {
                     }
                     null -> {
                         // A refusal, such as the evaluation's clock policy's, names itself (plan 9C, Task 22).
-                        val opened = run.launches.open(launch)
+                        val opened = run.acting(changes = true) { run.launches.open(launch) }
                         if (!opened.done) return Done(call.tool, Outcome.Failed(opened.reason ?: NOT_OPENED), detail = detail(call))
                     }
                 }
@@ -155,11 +157,20 @@ internal class DataSteps(private val run: TaskRun) {
                 null
             }
             val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size, stop)
-            // add_contact adds nothing when the contact already has that number, and the report must not say it did.
-            val unchanged = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
-            return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, unchanged = unchanged)
+            return Done(
+                call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after,
+                unchanged = unchanged(call, ok), unconfirmed = stop == AlarmSchedule.UNVERIFIED,
+            )
         }
     }
+
+    // Runs [tool], which for a tool that changes something itself ([Tools.LASTING]) acts from its start; one that opens a screen
+    // acts only once that screen opens.
+    private suspend fun made(call: AgentCall, tool: suspend () -> DataResult?): DataResult? =
+        if (call.tool in Tools.LASTING) run.changing(line = null, { it is DataResult.Ok && !unchanged(call, it) }, tool) else tool()
+
+    // add_contact adds nothing when the contact already has that number, and the report must not say it did.
+    private fun unchanged(call: AgentCall, ok: DataResult.Ok): Boolean = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
 
     // The page of a long text that [call] asks for. Each page is a step of its own, so that `finish` can name it. The
     // redaction of a long text takes up to seconds, so it never runs on the round's own thread.
@@ -176,6 +187,42 @@ internal class DataSteps(private val run: TaskRun) {
     // A result line's values as the request would show them now: redacted by a copy of the run's vault, which the trial
     // leaves as it is (plan 9A: list_events' calendar is matched against the calendars' line as the model saw it).
     private fun shown(line: DataLine): List<String> = DataResultText.values(line, Redactor(run.redactor.vault.copy()), run.quoting)
+
+    /** What [watch] gives: a watch, with the name of the app that it looks at, or the step that says why there is none. */
+    sealed interface Watching {
+        class Began(val watch: NotificationWatch, val app: String?) : Watching
+
+        class Not(val done: Done) : Watching
+    }
+
+    /** Begins to watch for [call]'s notification, by the same safety check and with the same access as `list_notifications`. */
+    suspend fun watch(call: AgentCall.WaitForNotification): Watching {
+        fun not(outcome: Outcome) = Watching.Not(Done(call.tool, outcome))
+        val app = call.app?.let { name ->
+            when (val pick = AppNames.resolve(name, run.ports.apps.launcherApps())) {
+                is AppPick.One -> pick.app
+                is AppPick.Several -> return not(Outcome.Failed(AppNames.several(pick.candidates, ::quoted)))
+                AppPick.None -> return not(Outcome.Failed(AppNames.none(name, ::quoted)))
+            }
+        }
+        if (app != null && run.settings.closed(app.packageName)) return not(Outcome.Refused("${quoted(app.label)} is agent-free", SafetyRule.closedApp(app.packageName), app.packageName))
+        // "When mom writes": the memory's name for her comes first, as in find_contact.
+        val wanted = NotificationWanted(app?.packageName, call.from?.let { run.memory.alias(it) ?: it }, call.words)
+        while (true) {
+            if (run.gate()) return Watching.Not(run.paused(call.tool))
+            val before = run.fresh()
+            when (val clearance = run.decide(ActionMapper.proposal(call, run.observation.table, run.observation.appLabel), before, call.tool, null)) {
+                Clearance.Again -> continue
+                is Clearance.Stop -> return Watching.Not(clearance.done)
+                is Clearance.Go -> Unit
+            }
+            return when (val result = runAllowed(call, ScreenTree.frontWindow(before)?.packageName) { run.ports.data.watchNotifications(wanted) }) {
+                is DataResult.Watches -> Watching.Began(result.watch, app?.label)
+                is DataResult.Failed -> not(Outcome.Failed(result.reason))
+                else -> not(Outcome.PermissionRefused)
+            }
+        }
+    }
 
     // Runs [call]'s [tool]; asks for a missing permission or access once and runs it again. Null: the owner refused (D12).
     private suspend fun runAllowed(call: AgentCall, front: String?, tool: suspend () -> DataResult?): DataResult? {
@@ -287,8 +334,9 @@ internal class DataSteps(private val run: TaskRun) {
             Tools.NAVIGATE -> "opened the route in ${if (done.detail == "waze") "Waze" else "Google Maps"}"
             Tools.CREATE_EVENT -> "opened a new calendar event"
             Tools.ADD_CONTACT -> "added the contact ${done.detail}"
-            Tools.SET_ALARM -> done.detail?.let { "set an alarm for ${run.ports.clock.form.time(LocalTime.parse(it))}" }
-            Tools.SET_TIMER -> "set a timer"
+            Tools.SET_ALARM -> done.detail?.let { run.ports.clock.form.time(LocalTime.parse(it)) }
+                ?.let { if (done.unconfirmed) "tried to set an alarm for $it, but I couldn't check it" else "set an alarm for $it" }
+            Tools.SET_TIMER -> "asked the clock to set a timer"
             Tools.MEDIA_CONTROL -> "pressed ${done.detail}"
             else -> null
         }

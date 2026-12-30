@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.ModelUsage
+import dev.kestrel.agent.port.Arrival
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -11,6 +12,8 @@ import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.MediaKinds
+import dev.kestrel.agent.port.NotificationWanted
+import dev.kestrel.agent.port.NotificationWatch
 import dev.kestrel.commands.text.Normalizer
 import java.time.LocalDate
 
@@ -32,6 +35,15 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
         look(data.listEvents(from, to, calendars, page))
 
     override suspend fun listNotifications(): DataResult = look(data.listNotifications())
+
+    override suspend fun watchNotifications(wanted: NotificationWanted): DataResult = when (val result = data.watchNotifications(wanted)) {
+        is DataResult.Watches -> DataResult.Watches(
+            object : NotificationWatch by result.watch {
+                override suspend fun received(until: Long): Arrival? = result.watch.received(until)?.also { look(DataResult.Ok(listOf(it.line))) }
+            },
+        )
+        else -> result
+    }
 
     override suspend fun listSms(from: String?, limit: Int): DataResult = look(data.listSms(from, limit))
 

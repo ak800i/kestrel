@@ -18,7 +18,7 @@
 # the Customizations screen's private facts, the fixture app's instructions, the routine's skill and no folder; that a
 # task that names the app, the alias and the fact sends them in its first request; and that the routine's phrasing
 # replays it without a request.
-# From 1.2.x through 1.8.0 to a later release, the test makes customizations instead (design spec 18.8, plan R4), which the
+# From 1.2.x through 1.8.1 to a later release, the test makes customizations instead (design spec 18.8, plan R4), which the
 # new release keeps as they are, with no conversion: on the Customizations screen's Memory tab, a memory file with the
 # alias and a fact of one line with an '=', typed in Kestrel's editor; with the agent, which the stub drives as above, two
 # verified runs of the fixture task, whose second makes the route line's suggestion, which the test accepts on the
@@ -45,6 +45,8 @@ param(
     [Parameter(Mandatory = $true, Position = 0)][string]$From,
     [Parameter(Mandatory = $true, Position = 1)][string]$To,
     [Parameter(Mandatory = $true)][string]$FixtureApp,
+    [string]$Serial,
+    [switch]$SelfUpdate,
     [ValidateSet('Release', 'Debug')][string]$Signer = 'Release',
     [Nullable[int]]$WatchIntervalMinutes,
     [switch]$ProofInterval
@@ -53,9 +55,12 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+. "$PSScriptRoot\lib\Models.ps1"
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-UpgradeTestSerial) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+if ($Serial -and $Serial -cne (Get-UpgradeTestSerial)) { throw 'The upgrade test accepts only its disposable emulator.' }
+if ($SelfUpdate -and $Signer -ne 'Release') { throw 'An in-app update needs published releases.' }
 Use-KestrelToolchain
 # avdmanager, apksigner and keytool run on the build's JDK.
 Use-KestrelJdk
@@ -94,7 +99,7 @@ if ((ConvertFrom-Badging "$(& (Get-UpgradeBuildTool 'aapt2.exe') dump badging $f
 if ($versions[1].VersionCode -le $versions[0].VersionCode) { throw 'The new APK must have a higher version code than the old one.' }
 $scenario = Get-UpgradeScenario -From $versions[0].VersionName -To $versions[1].VersionName
 if (-not $scenario) {
-    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x through 1.8.0; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
+    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x through 1.8.1; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
 }
 "old data: $scenario"
 $existing = @(Get-UpgradeTestAvdLeft $avdHome)
@@ -225,6 +230,90 @@ function Open-Page([string]$Page) {
     Invoke-Device @('shell', 'am', 'start', '-W', '--activity-clear-task', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
 }
 
+function Assert-ListeningChoices([switch]$Choose) {
+    Open-Page 'NAME'
+    if ($Choose) {
+        $ready = Read-ScreenUntil {
+            param($screen)
+            @(Get-UiDumpNodes $screen | Where-Object { $_.GetAttribute('text') -eq 'Montana' -and $_.ParentNode.GetAttribute('enabled') -eq 'true' }).Count -gt 0
+        } 30
+        if (-not (Test-UiTextHeld $ready 'Montana')) { throw 'The name choices are missing.' }
+        Invoke-Tap 'Montana'
+    }
+    if (-not (Test-UiTextHeld (Read-ScrolledPage) 'Kestrel now answers to "Montana"')) { throw 'The chosen name was not saved.' }
+    Open-Page 'LISTENING'
+    $option = 'Use the earbud microphone'
+    if ($Choose) { Invoke-Tap $option }
+    $screens = Read-ScrolledPage
+    if (-not ($screens | Where-Object { (Get-UiSwitchState $_ $option) -eq 'on' })) {
+        throw 'The earbud microphone was not on.'
+    }
+    'listening: Montana, earbud microphone on'
+}
+
+function Assert-MusicAndLogs {
+    Open-Page 'OVER_MUSIC'
+    Wait-Shown 'Hearing you over music'
+    $screens = Read-ScrolledPage
+    foreach ($option in "Use the phone's call microphone mode", 'Filter out the sound that the phone plays') {
+        if (-not ($screens | Where-Object { (Get-UiSwitchState $_ $option) -eq 'off' })) { throw "Not off: $option" }
+    }
+    Invoke-Tap 'Compare'
+    $response = Read-ScreenUntil {
+        param($screen)
+        Test-UiTextHeld $screen "The phone's speaker plays nothing"
+    } 30
+    if (-not (Test-UiTextHeld $response "The phone's speaker plays nothing")) { throw 'Compare did not detect the silent speaker.' }
+    'Compare opened and detected no music.'
+    'hearing over music: both off'
+    Open-Page 'ACTIVITY_LOG'
+    Wait-Shown 'Activity log'
+    Open-Page 'NETWORK_LOG'
+    Wait-Shown 'Network log'
+    'both logs opened'
+}
+
+function Invoke-SelfUpdate([string]$Version) {
+    Invoke-Device @('shell', 'appops', 'set', 'dev.kestrel', 'REQUEST_INSTALL_PACKAGES', 'allow') | Out-Null
+    Open-Page 'ABOUT'
+    $check = Wait-Node 'Check for updates'
+    if (-not $check) { throw 'The update check is missing.' }
+    $start = Get-Date
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Invoke-Device @('shell', 'input', 'tap', "$($check.X)", "$($check.Y)") | Out-Null
+    $notes = "What's new in $Version"
+    $offer = Read-ScreenUntil { param($screen) Get-UiNodeCentre -Dump $screen -Text $notes } 60
+    $where = Get-UiNodeCentre -Dump $offer -Text $notes
+    if (-not $where) { throw 'Kestrel did not offer the expected update.' }
+    $offered = $watch.Elapsed.TotalSeconds
+    Invoke-Device @('shell', 'input', 'tap', "$($where.X)", "$($where.Y)") | Out-Null
+    $shown = Read-ScreenUntil { param($screen) Test-UiTextHeld $screen "Hide what's new" } 30
+    if (-not (Test-UiTextHeld $shown "Hide what's new")) { throw 'Update notes did not open.' }
+    $read = $watch.Elapsed.TotalSeconds
+    Invoke-Tap "Hide what's new"
+    $update = Wait-Node 'Update'
+    if (-not $update) { throw 'Missing Update button.' }
+    $download = $watch.Elapsed.TotalSeconds
+    Invoke-Device @('shell', 'input', 'tap', "$($update.X)", "$($update.Y)") | Out-Null
+    $button = Wait-UpgradeValue { Get-UpgradeInstallerButton (Read-Screen) } { param($place) $null -ne $place } 300
+    if (-not $button) { throw 'The Android installer did not offer Update.' }
+    $confirm = $watch.Elapsed.TotalSeconds
+    Invoke-Device @('shell', 'input', 'tap', "$($button.X)", "$($button.Y)") | Out-Null
+    $installed = Wait-UpgradeValue {
+        (Invoke-Device @('shell', 'dumpsys', 'package', 'dev.kestrel')) -match "(?m)^\s*versionName=$([regex]::Escape($Version))\s*$"
+    } { param($ok) $ok } 120
+    if (-not $installed) { throw 'Android did not install the new version.' }
+    $end = $watch.Elapsed.TotalSeconds
+    'self-update: check {0:HH:mm:ss}, offer {1:N1}s, notes {2:N1}s, download to installer {3:N1}s, confirmation to install {4:N1}s, total {5:N1}s' -f $start, $offered, $read, ($confirm - $download), ($end - $confirm), $end
+    $base = (Invoke-Device @('shell', 'pm', 'path', 'dev.kestrel')).Trim() -replace '^package:', ''
+    if ($base -notmatch '^/data/app/[\w.+/=-]+/base\.apk$' -or
+        (Invoke-Device @('shell', 'sha256sum', $base)).Split(' ')[0] -ne (Get-FileHash -LiteralPath $toApk).Hash) {
+        throw 'Installed APK does not match the published universal APK.'
+    }
+    'installed APK matches the published universal APK'
+    Invoke-Device @('shell', 'appops', 'set', 'dev.kestrel', 'REQUEST_INSTALL_PACKAGES', 'default') | Out-Null
+}
+
 # The grouped settings page can put the Safety entry below the first screen.
 function Get-TestMode {
     Wait-UpgradeValue {
@@ -251,7 +340,7 @@ function Read-TestData {
     Open-Page 'PROVIDERS'
     $providers = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text (Get-UpgradeProfileTitle)) -and (Test-UpgradeModelsShown $screen) }
     # The whole log (Test-UpgradeLogEntry), whose newest entries come first.
-    $log = Wait-UpgradeValue { Open-Page 'NETWORK_LOG'; , @(Read-ScrolledPage) } { param($dumps) Test-UpgradeLogEntry $dumps } 20
+    $log = Wait-UpgradeValue { Open-Page 'NETWORK_LOG'; , @(Read-NetworkLog) } { param($dumps) Test-UpgradeLogEntry $dumps } 20
     [pscustomobject]@{
         TestMode = $testMode
         Profile = ([bool](Get-UiNodeCentre -Dump $providers -Text 'vLLM') -or [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle)))
@@ -338,6 +427,24 @@ function Read-ScrolledPage([int]$Swipes = 15) {
         $dump = Read-StableScreen
         if ($dump -ceq $dumps[$dumps.Count - 1]) { break }
         $dumps.Add($dump)
+    }
+    , $dumps.ToArray()
+}
+
+# The network log's page from its top to its end (Read-ScrolledPage), with the first row of each screen that stands for the
+# requests for a profile's models opened (Find-UpgradeModelsRow), until the profile's check shows.
+function Read-NetworkLog([int]$Swipes = 15) {
+    $dumps = [System.Collections.Generic.List[string]]::new()
+    for ($i = 0; $i -le $Swipes; $i++) {
+        $dump = Read-StableScreen
+        if ($dumps.Count -and $dump -ceq $dumps[$dumps.Count - 1]) { break }
+        $dumps.Add($dump)
+        $row = Find-UpgradeModelsRow $dump
+        if ($row -and -not (Test-UpgradeLogEntry $dump)) {
+            Invoke-Tap $row
+            $dumps.Add((Read-StableScreen))
+        }
+        if ((Test-UpgradeLogEntry $dumps.ToArray()) -or -not (Invoke-PageScroll $dumps[$dumps.Count - 1])) { break }
     }
     , $dumps.ToArray()
 }
@@ -522,7 +629,7 @@ function Approve-RouteSuggestion {
     Invoke-Tap 'Accept'
 }
 
-# Makes the customizations of 1.2.x through 1.8.0 in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
+# Makes the customizations of 1.2.x through 1.8.1 in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
 # task, the routine that "Save that as" saves from the second, and the route line's suggestion accepted. Returns what its
 # Customizations screen shows once it shows all of them, or after 60 s (Customizations), with the tools of the steps that
 # the old release recorded for the routine (RecordedSteps).
@@ -644,7 +751,7 @@ function Stop-UpgradeTestEmulator($Emulator, [bool]$Kill) {
     $processes = @(Get-CimInstance Win32_Process)
     $tree = @(Get-ProcessTree $processes $Emulator.Id) + @(Get-EmulatorProcess $UpgradeTestAvd)
     $tree = @($tree | Sort-Object ProcessId -Unique)
-    if ($Kill) { Invoke-Device @('emu', 'kill') -Seconds 30 -AllowFailure | Out-Null }
+    if ($Kill) { & "$PSScriptRoot\stop-emulator.ps1" -Serial $serial | Out-Host }
     $left = Wait-UpgradeValue { Get-RunningProcess $tree } { param($running) -not $running } $(if ($Kill) { 60 } else { 0 })
     foreach ($process in @($left | Where-Object { $_ })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
     Wait-UpgradeValue { Get-RunningProcess $tree } { param($running) -not $running } 30 | Where-Object { $_ }
@@ -737,12 +844,24 @@ try {
         $problems = @(Get-UpgradeOldCustomizationsChange $oldCustomizations)
         if ($problems.Count) { throw "The old release's customizations are not complete: $($problems -join '; ')" }
     }
+    $hasName = [version]$versions[0].VersionName -ge [version]'1.8.0'
+    if ($hasName) {
+        Assert-DisposableEmulator -Serial $serial
+        $manifest = Select-ModelManifest -Manifest (Read-ModelManifest)
+        $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Kestrel\models'
+        Save-ModelFiles -Manifest $manifest -Cache $cache
+        Push-ModelFiles -Serial $serial -Manifest $manifest -Cache $cache
+        Invoke-Device @('shell', 'pm', 'grant', 'dev.kestrel', 'android.permission.RECORD_AUDIO') | Out-Null
+        Assert-ListeningChoices -Choose
+    }
     $recordBefore = Get-StubRecord $stub
     "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized), of the chat model: $($recordBefore.Chats)"
 
     # The new release over it.
     Invoke-Device @('logcat', '-c') | Out-Null
-    if ((Invoke-Device @('install', '-r', $toApk) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
+    if ($SelfUpdate) {
+        Invoke-SelfUpdate $versions[1].VersionName
+    } elseif ((Invoke-Device @('install', '-r', $toApk) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
     # As after every install of the scripts (Install-DeviceApk in scripts\lib\Kestrel.ps1).
     $unsynced = Invoke-DeviceSync -Serial $serial
     if ($unsynced) { throw "$unsynced after the install." }
@@ -765,6 +884,8 @@ try {
         if ($access -ne 'Restricted') { throw 'Network access must be Restricted after the update.' }
     }
     $recordRead = Get-StubRecord $stub
+    if ($hasName) { Assert-ListeningChoices }
+    if ([version]$versions[1].VersionName -ge [version]'1.9.0') { Assert-MusicAndLogs }
     "requests before the new release's data was read: $($recordRead.Total - $recordBefore.Total)"
     $newMemory = Read-NewMemory
     "memory after: $(Format-NewMemory $newMemory)"

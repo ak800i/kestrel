@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.channel
 
+import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.conversation.model.ChannelAnswer
 
 /**
@@ -46,13 +47,19 @@ sealed interface DialogueEvent {
 
     data class HandedOver(val number: Int) : DialogueEvent
 
-    /** The goal waits for a time, [millis] from now (main spec 11.7); a second one of the same [number] is the same wait after a change of the phone's clock. */
-    data class Waits(val number: Int, val words: String, val millis: Long) : DialogueEvent {
-        override fun toString(): String = "Waits(number=$number, words=${words.length} chars, millis=$millis)"
+    /** The goal waits, for at most [millis] from now (main spec 11.7); a second one of the same [number] is the same wait after a change of the phone's clock. */
+    data class Waits(val number: Int, val words: String, val millis: Long, val waitsFor: WaitFor = WaitFor.TIME) : DialogueEvent {
+        override fun toString(): String = "Waits(number=$number, words=${words.length} chars, millis=$millis, waitsFor=$waitsFor)"
     }
 
-    /** Wait [number] is over, and what Kestrel says about it has been said: the goal acts again. */
+    /** What wait [number] waits for came before its time. */
+    data class WaitCame(val number: Int) : DialogueEvent
+
+    /** Wait [number] is over: the goal acts again, and the owner keeps his phone until [PhoneTaken]. */
     data class WaitDone(val number: Int) : DialogueEvent
+
+    /** The goal took the phone back that the owner had since a wait. */
+    data object PhoneTaken : DialogueEvent
 
     /**
      * Hand-over [number] ended. [act] is the number of the owner's tap among his inputs when a card's Continue or Cancel

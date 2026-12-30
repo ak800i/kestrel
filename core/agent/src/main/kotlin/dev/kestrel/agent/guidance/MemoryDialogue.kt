@@ -4,7 +4,8 @@ import dev.kestrel.agent.port.Answer
 
 /** How a memory question ended (spec 22.5.5). toString prints only the kind. */
 sealed interface MemoryOutcome {
-    data class Written(val write: MemoryWrite.Done) : MemoryOutcome
+    /** The owner said yes to [ready], and [write] is what the store did. */
+    data class Written(val ready: MemoryCheck.Ready, val write: MemoryWrite.Done) : MemoryOutcome
 
     /** The owner said no, gave no answer, or edited a removal. */
     data object Declined : MemoryOutcome
@@ -50,7 +51,7 @@ object MemoryDialogue {
             when (val answer = question(MemoryTexts.question(ready), editable)) {
                 Answer.Yes -> return when (val write = apply(ready)) {
                     null -> MemoryOutcome.Failed
-                    is MemoryWrite.Done -> MemoryOutcome.Written(write)
+                    is MemoryWrite.Done -> MemoryOutcome.Written(ready, write)
                     MemoryWrite.Changed -> MemoryOutcome.Changed
                     is MemoryWrite.Refused -> MemoryOutcome.Refused(write.reason)
                 }

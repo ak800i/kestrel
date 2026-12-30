@@ -198,6 +198,27 @@ class LogStoreTest {
     // Plan 8I, Task 6 (review I1): the offer's counts read the activity log from an instant on, a page at a time, so that
     // the query starts at that instant and no read holds more than one page of the log.
     @Test
+    fun theActivityLogIsReadBackFromATimeUntilItsReaderStops() = runTest {
+        val count = LogStore.BACK_PAGE * 2 + 3
+        repeat(count) {
+            store.append(ActivityEvent(ActivityKind.NOTE, "note $it"))
+            // Two entries have each time, so that a page can end between them.
+            if (it % 2 == 1) now += 1
+        }
+        val end = now
+        now += 1_000
+        store.append(ActivityEvent(ActivityKind.NOTE, "later"))
+
+        val all = mutableListOf<String>()
+        store.activityBack(end) { all += it.event.text; true }
+        assertEquals((count - 1 downTo 0).map { "note $it" }, all)
+
+        val some = mutableListOf<String>()
+        store.activityBack(end) { some += it.event.text; some.size < LogStore.BACK_PAGE + 2 }
+        assertEquals(all.take(LogStore.BACK_PAGE + 2), some)
+    }
+
+    @Test
     fun theActivityLogIsReadFromAnInstantOnOnePageAtATime() = runTest {
         repeat(3) {
             store.append(ActivityEvent(ActivityKind.NOTE, "before $it"))

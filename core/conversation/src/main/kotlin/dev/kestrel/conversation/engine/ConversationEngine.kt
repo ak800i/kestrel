@@ -3,6 +3,7 @@ package dev.kestrel.conversation.engine
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.Checklist
+import dev.kestrel.agent.goal.OpenWait
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidancePin
@@ -622,6 +623,7 @@ class ConversationEngine(
             report("The conversation", e)
             settle(message)
         } finally {
+            ((message as? Message.Event)?.event as? ConversationEvent.Dialogue)?.let { owner.heard(it.event) }
             // A trace never waits for a save that a failure skipped.
             unsaved.forEach { it.complete(Unit) }
             unsaved.clear()
@@ -798,7 +800,7 @@ class ConversationEngine(
         goal.command = effect.command
         effect.input?.let { goal.options = it.options }
         (effect.input?.id ?: effect.tap)?.let(goal::actedFor)
-        val plan = plan(id, goal, record.request, effect.cause, effect.waitsUntil)
+        val plan = plan(id, goal, record.request, effect.cause, effect.wait)
         effect.steer?.let { steer(id, goal, SteeringMessage.of(it.text, it.channel)) }
         roundStep = null
         roundDoing = null
@@ -1210,7 +1212,7 @@ class ConversationEngine(
         dirty = true
     }
 
-    private fun plan(id: ConversationId, goal: RunningGoal, text: String, resume: ResumeCause?, waitsUntil: Long? = null): RoundPlan = RoundPlan(
+    private fun plan(id: ConversationId, goal: RunningGoal, text: String, resume: ResumeCause?, wait: OpenWait? = null): RoundPlan = RoundPlan(
         record = records[goal.record - 1],
         earlier = records.take(goal.record - 1),
         text = text,
@@ -1224,7 +1226,7 @@ class ConversationEngine(
         waiting = goal.inbox.pending().size,
         stored = ::stored,
         model = state.model,
-        waitsUntil = waitsUntil,
+        wait = wait,
     )
 
     private fun load(snapshot: ConversationSnapshot) {

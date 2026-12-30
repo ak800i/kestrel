@@ -39,6 +39,8 @@ class RecordedOwner(private val owner: OwnerPort, private val traced: suspend (T
 
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = owner.whileWaiting(wait, block)
 
+    override suspend fun takePhone() = owner.takePhone()
+
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd = owner.askPermission(permissions, why)
 
     override suspend fun gate(): Gate = owner.gate()

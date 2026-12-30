@@ -30,12 +30,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.VoiceOptionsSetting
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
 
 /** The pages of the settings app (design spec, section 15). Later sub-projects add their own pages. */
-enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS, FILES, NAME }
+enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS, FILES, NAME, OVER_MUSIC }
 
 /** The pages that show how the model files stand: the voice page offers Kokoro, and the name page its lesson, only with them. */
 private val MODEL_PAGES = setOf(SettingsPage.CHECKLIST, SettingsPage.ABOUT, SettingsPage.VOICE, SettingsPage.NAME)
@@ -65,13 +66,15 @@ enum class SetupAction {
     ALL_FILES_ACCESS,
     INSTALLER_ACCESS,
     CUSTOMIZATIONS,
+    MEDIA_SOUND,
 }
 
 /**
  * Kestrel's settings app. Every page has a Back button, because a voice user cannot easily use the back gesture.
  * [onCheckModels] checks the model files again, which happens whenever the checklist, the About page or the voice page
  * opens, and when the About page shows again after a licence text (design spec, 8.10). [request] names a page to show,
- * at the start and whenever a new request arrives. [onExportLogs] asks the owner for a file to export both logs to.
+ * at the start and whenever a new request arrives. [onExportLogs] asks the owner for a file to export both logs to,
+ * and [onConversation] opens the conversation of one of the activity log's tasks.
  */
 @Composable
 fun SettingsApp(
@@ -80,6 +83,7 @@ fun SettingsApp(
     onAction: (SetupAction) -> Unit,
     onCheckModels: () -> Unit,
     request: PageRequest? = null,
+    onConversation: (ConversationId) -> Unit = {},
     onExportLogs: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf(request?.page ?: SettingsPage.HOME) }
@@ -145,15 +149,20 @@ fun SettingsApp(
             SettingsPage.VOICE -> ScrollingPage { VoicePage(data, status, onAction, home) }
             SettingsPage.NAME -> ScrollingPage {
                 val teaching = data.nameTeaching
-                if (teaching != null) NamePage(teaching, status, onAction, home) else PageHeader(stringResource(R.string.settings_name), home)
+                if (teaching != null) {
+                    NamePage(teaching, data, status, onAction, { page = SettingsPage.OVER_MUSIC }, home)
+                } else {
+                    PageHeader(stringResource(R.string.settings_name), home)
+                }
             }
+            SettingsPage.OVER_MUSIC -> ScrollingPage { OverMusicPage(data, onAction, home) }
             SettingsPage.COMMANDS -> ScrollingPage { CommandsPage(data, home) }
             SettingsPage.SAFETY -> ScrollingPage { SafetyPage(data, home) }
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }
             SettingsPage.ADVANCED -> ScrollingPage { AdvancedPage(data, home) }
             SettingsPage.NETWORK_ACCESS -> ScrollingPage { NetworkAccessPage(data, home) }
             SettingsPage.FILES -> ScrollingPage { FilesPage(status, onAction, home) }
-            SettingsPage.ACTIVITY_LOG -> ActivityLogPage(data, onExportLogs, home)
+            SettingsPage.ACTIVITY_LOG -> ActivityLogPage(data, onExportLogs, onConversation, home)
             SettingsPage.NETWORK_LOG -> NetworkLogPage(data, onExportLogs, home)
             SettingsPage.ABOUT -> when (val shown = licence) {
                 null -> if (briefing) {
@@ -198,6 +207,7 @@ internal fun HomePage(
     }
     PageEntry(stringResource(R.string.settings_voice), voiceSummary(voice)) { onOpen(SettingsPage.VOICE) }
     data.nameTeaching?.let { NameEntry(it) { onOpen(SettingsPage.NAME) } }
+    OverMusicEntry(data) { onOpen(SettingsPage.OVER_MUSIC) }
     PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
         onOpen(SettingsPage.CONVERSATIONS)
     }

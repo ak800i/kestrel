@@ -3,6 +3,7 @@ package dev.kestrel.agent.port
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.awaitCancellation
 
 /**
  * The owner, as the agent talks to him (design D1, D2 of sub-project 5). `:core:conversation`'s `ConversationOwner`
@@ -25,11 +26,17 @@ interface OwnerPort {
     suspend fun handOver(handOver: HandOver): HandOverEnd
 
     /**
-     * Runs [block] while the task waits for a time that the owner named (spec 11.7): he has his phone then, and his touches
-     * interrupt nothing until [block] returns. [block] gets how the wait ended once it has: never while the phone is locked
-     * or in a call, because the task could not go on.
+     * Runs [block] while the task waits for a time that the owner named or for a notification (spec 11.7): he has his phone
+     * then, and his touches interrupt nothing until [takePhone]. [block] gets how the wait ended once it has: never while the
+     * phone is locked or in a call, because the task could not go on. A lock or a call after that closes the [gate].
      */
     suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (ended: Deferred<WaitEnd>) -> T): T
+
+    /**
+     * The task needs the screen that the owner has since a wait: from now on his touch interrupts it again. A lock or a call
+     * that came before has closed the [gate] when this returns.
+     */
+    suspend fun takePhone()
 
     /** Says [why], shows Android's dialog for [permissions] and waits for its answer (design D12). */
     suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd
@@ -104,13 +111,20 @@ enum class ConfirmEnd { YES, NO, TIMEOUT, INTERRUPTED }
 
 enum class HandOverEnd { CONTINUED, CANCELLED, EXPIRED, DONE_BY_ITSELF }
 
-/** A wait for a time as the owner sees it: [words], "Waiting until 14:33", and how many milliseconds are [left] of it now. */
-class TimedWait(val words: String, val left: () -> Long) {
-    override fun toString(): String = "TimedWait(left=${left()})"
+/** What a task waits for (spec 11.7): a time that the owner named, or a notification, for at most a time. */
+enum class WaitFor { TIME, NOTIFICATION }
+
+/**
+ * A wait as the owner sees it: [words], "Waiting until 14:33", how many milliseconds are [left] of it now, and what it is
+ * [for][waitsFor]. [comes] returns once what the task waits for has come, or can't come any more, which ends the wait before
+ * its time; a wait for a time has nothing else to wait for.
+ */
+class TimedWait(val words: String, val left: () -> Long, val waitsFor: WaitFor = WaitFor.TIME, val comes: suspend () -> Unit = { awaitCancellation() }) {
+    override fun toString(): String = "TimedWait(waitsFor=$waitsFor, left=${left()})"
 }
 
-/** How a wait for a time ended: its [TIME] came, the owner said or tapped to [GO_ON] now, or he [SPOKE] to the task. */
-enum class WaitEnd { TIME, GO_ON, SPOKE }
+/** How a wait ended: its [TIME] came, what it waited for [CAME], the owner said or tapped to [GO_ON] now, or he [SPOKE] to the task. */
+enum class WaitEnd { TIME, CAME, GO_ON, SPOKE }
 
 enum class PermissionEnd { GRANTED, PARTLY, REFUSED }
 

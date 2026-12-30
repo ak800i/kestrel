@@ -138,6 +138,17 @@ sealed interface AgentCall {
         override fun toString(): String = "WaitForTime(seconds=$seconds, clock=$clock)"
     }
 
+    /** `wait_for_notification`: one from the person [from], of the app [app], that holds [words], for at most [minutes]; at least one of the first three. */
+    data class WaitForNotification(val from: String?, val app: String?, val words: String?, val minutes: Int?) : AgentCall {
+        init {
+            require(from != null || app != null || words != null) { "A wait for a notification says for which" }
+        }
+
+        override val tool: String get() = Tools.WAIT_FOR_NOTIFICATION
+
+        override fun toString(): String = "WaitForNotification(from=${from?.length ?: 0} chars, app=${app?.length ?: 0} chars, words=${words?.length ?: 0} chars, minutes=$minutes)"
+    }
+
     data class LookCloser(val target: Int?, override val reason: String) : AgentCall {
         override val tool: String get() = Tools.LOOK_CLOSER
 

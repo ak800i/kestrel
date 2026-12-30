@@ -47,6 +47,9 @@ interface DataPort {
 
     suspend fun listNotifications(): DataResult
 
+    /** Begins to watch for a notification that fits [wanted], which the caller closes; it needs what [listNotifications] needs. */
+    suspend fun watchNotifications(wanted: NotificationWanted): DataResult
+
     suspend fun listSms(from: String?, limit: Int): DataResult
 
     suspend fun composeSms(number: String, text: String): DataResult
@@ -184,6 +187,9 @@ sealed interface DataResult {
     }
 
     data class NeedsAccess(val kind: AccessKind) : DataResult
+
+    /** [DataPort.watchNotifications] watches: the caller waits with [watch] and closes it. */
+    data class Watches(val watch: NotificationWatch) : DataResult
 
     /**
      * [reason] is one of Kestrel's fixed sentences; [lines] are items that tell the model how to go on, such as the

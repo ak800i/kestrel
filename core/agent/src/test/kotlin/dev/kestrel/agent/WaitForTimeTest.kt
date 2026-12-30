@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.OpenWait
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
@@ -54,6 +55,22 @@ class WaitForTimeTest {
         screen.copy(windows = screen.windows + screen.windows.first().copy(id = 77, kind = WindowKind.INPUT_METHOD, packageName = "com.example.keyboard", active = false, focused = false))
 
     private fun Harness.waited() = goal.traces.filterIsInstance<TraceEntry.Waited>().map { it.text }
+
+    @Test
+    fun aFinishCanCiteTheClockOnlyWhenTheWaitWasKept() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "The time is up.", "evidence" to listOf(mapOf("step" to 1)))
+        val kept = Harness(chats, listOf(clock("10:25"), finish, stop))
+        kept.waitsOut()
+        assertEquals(EndReason.FINISHED, kept.run("Wait until 10:25").end)
+
+        val missed = Harness(chats, listOf(clock("10:25"), finish, stop))
+        missed.owner.onWait = { wait ->
+            missed.clock.time = missed.clock.time.minusHours(1)
+            missed.pass(wait.left())
+            WaitEnd.TIME
+        }
+        assertEquals(EndReason.FAILED_BY_MODEL, missed.run("Wait until 10:25").end)
+    }
 
     @Test
     fun aTimedWaitTakesOneReplyKeepsItsTimeAndCostsNoWorkingTime() = runTest {
@@ -135,7 +152,7 @@ class WaitForTimeTest {
         val harness = Harness(chats, listOf(seconds(60), stop))
         harness.screen.onOpen(chats)
         harness.waitsOut { harness.screen.current = typing(game) }
-        harness.screen.onSnapshot = { if (currentTime >= 7_000 && harness.owner.waiting) harness.screen.current = game }
+        harness.screen.onSnapshot = { if (currentTime >= 7_000 && harness.owner.waits.isNotEmpty() && harness.owner.taken == 0) harness.screen.current = game }
         var saidAt = 0L
         harness.owner.onSay = { if ("going on" in it) saidAt = currentTime }
 
@@ -328,7 +345,7 @@ class WaitForTimeTest {
         suspend fun resumed(minutes: Long): String {
             val harness = Harness(chats, listOf(stop))
             val end = harness.clock.time.plusMinutes(minutes).toInstant().toEpochMilli()
-            harness.run(TaskRequest(Harness.ID, "At 10:33 open Ana's chat", resume = ResumeNote(ResumeCause.RESTART, emptyList(), waitsUntil = end)))
+            harness.run(TaskRequest(Harness.ID, "At 10:33 open Ana's chat", resume = ResumeNote(ResumeCause.RESTART, emptyList(), wait = OpenWait(end))))
             return harness.requestText(0)
         }
 
