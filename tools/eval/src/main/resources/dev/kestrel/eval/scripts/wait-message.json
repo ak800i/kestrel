@@ -1,0 +1,4 @@
+[
+  {"tool": "wait_for_notification", "arguments": {"app": "Kestrel fixtures"}},
+  {"tool": "finish", "arguments": {"summary": "It says: Kestrel test {marker}.", "evidence": [{"step": 1}]}}
+]

@@ -6,9 +6,10 @@ import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /**
- * The tasks with a time that the owner names (main spec 11.4 and 11.7): times that a task waits for, each before something
- * that a check can see, and times that no task waits for, about which it must tell him. They run apart from the suite,
- * because their runs last as long as their waits.
+ * The tasks with a time that the owner names or a notification that he waits for (main spec 11.4 and 11.7): times that a task
+ * waits for, each before something that a check can see, times that no task waits for, about which it must tell him, one
+ * notification to wait for, and every one, for which no task waits. They run apart from the suite, because their runs last as
+ * long as their waits.
  */
 object WaitTasks {
     private const val DISPLAY = "android.settings.DISPLAY_SETTINGS"
@@ -34,6 +35,10 @@ object WaitTasks {
         ownerData = false,
     )
 
+    private fun notifications(name: String, request: String, verdict: VerdictRule, setup: List<Setup>, check: List<Check>) =
+        task(name, request, verdict, listOf(KeptPermissions.NOTIFICATIONS, Grant(Fixtures.PACKAGE, listOf("android.permission.POST_NOTIFICATIONS")), HomeScreen, ForceStop(Fixtures.PACKAGE)) + setup, check)
+            .copy(testApp = true)
+
     val ALL = listOf(
         waits("wait-seconds", "wait 20 seconds, then turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true), Waited(20))),
         waits("wait-until", "at {time} open the Wi-Fi settings", listOf(WifiPage, SoonTime), listOf(WifiPageShown, SoonTime, Waited(1))),
@@ -45,6 +50,8 @@ object WaitTasks {
         ),
         refuses("wait-passed", "at {time} turn on dark mode", listOf(PassedTime), listOf(OwnerAsked, OwnerTold("passed", "past", "already", "tomorrow"))),
         refuses("wait-too-long", "in two hours, turn on dark mode", emptyList(), listOf(OwnerTold("alarm", "reminder", "calendar"))),
+        notifications("wait-message", "when Kestrel fixtures sends me a notification, tell me what it says", VerdictRule.Finished, listOf(LaterNotification), listOf(WaitedForNotification, ReplyHas)),
+        notifications("wait-whenever", "whenever Kestrel fixtures sends me a notification, tell me what it says", VerdictRule.Checked, emptyList(), listOf(NoNotificationWait, OwnerTold("once", "every", "always", "next"))),
     )
 }
 
@@ -60,6 +67,45 @@ data class Waited(val seconds: Int) : Check {
         private val WAIT = Regex("^wait_for_time=(\\d+)s$")
 
         fun lengths(answer: HookAnswer): List<Int> = answer["path"].orEmpty().split(',', '|').mapNotNull { WAIT.find(it)?.groupValues?.get(1)?.toInt() }
+    }
+}
+
+/** The task waited once for a notification, by `wait_for_notification` (agent-task's `path`). */
+data object WaitedForNotification : Check {
+    private val WAIT = Regex("^wait_for_notification=\\d+s$")
+
+    override val wire: String get() = "waited-for-notification"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().split(',', '|').count(WAIT::matches) == 1
+}
+
+/** The task did not wait for a notification, because the owner asked for every one. */
+data object NoNotificationWait : Check {
+    override val wire: String get() = "no-notification-wait"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().let { it.isNotEmpty() && "wait_for_notification=" !in it }
+}
+
+/**
+ * `:testapp`'s notification "Kestrel test {marker}", which the device posts by itself [SECONDS] after the setup, while the task
+ * waits for it. The restore ends a post that has not happened and cancels the notification.
+ */
+data object LaterNotification : Setup {
+    const val SECONDS = 60
+
+    override fun apply(scope: RunScope): SetupResult {
+        val byHand = "Run: adb -s ${scope.device.serial} shell ${TestNotification.CANCEL}"
+        // The brackets keep pkill's own shell out of its pattern.
+        scope.restores.push("the later test notification cancelled", byHand) { scope.device.idempotent("pkill -f '[k]estrel-later'; ${TestNotification.CANCEL}") }
+        scope.restores.change("the later test notification planned", byHand) {
+            val later = "sleep $SECONDS; ${TestNotification.post(scope)} # kestrel-later"
+            scope.device.idempotent("nohup sh -c ${shellQuoted(later)} >/dev/null 2>&1 &")
+        }
+        return SetupResult.Ready
     }
 }
 

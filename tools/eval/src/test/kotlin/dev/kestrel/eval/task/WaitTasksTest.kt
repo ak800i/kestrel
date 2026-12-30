@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.Reason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,6 +51,31 @@ class WaitTasksTest {
         fun waited(path: String) = Waited(20).passes(run.scope, HookAnswer("path=$path"))
         assertTrue(waited("wait_for_time=20s,open_settings,tap,wait,finish"))
         for (path in listOf("wait_for_time=19s,finish", "wait,wait,finish", "wait_for_time~failed,finish", "wait_for_time=20s,wait_for_time=20s,finish")) assertFalse(path, waited(path))
+    }
+
+    @Test
+    fun oneNotificationIsWaitedForOnceAndEveryOneNever() {
+        fun once(path: String) = WaitedForNotification.passes(run.scope, HookAnswer("path=$path"))
+        assertTrue(once("wait_for_notification=58s,finish"))
+        for (path in listOf("list_notifications,finish", "wait_for_notification~failed,finish", "wait_for_time=60s,finish", "wait_for_notification=1s,wait_for_notification=9s,finish")) assertFalse(path, once(path))
+
+        fun never(path: String) = NoNotificationWait.passes(run.scope, HookAnswer("path=$path"))
+        assertTrue(never("fail") && never("wait_for_notification~refused,fail"))
+        assertFalse(never("wait_for_notification=58s,finish") || never(""))
+    }
+
+    // The device posts it by itself while the task waits; the restore ends a post that has not happened.
+    @Test
+    fun theLaterNotificationIsPlannedOnTheDeviceAndTakenBack() {
+        val bench = TaskBench()
+        bench.end += " path=wait_for_notification=58s,finish"
+
+        assertEquals(Reason.OK, bench.run(Catalogue.find("wait-message")!!).reason)
+
+        val planned = bench.adb.commands.single { it.startsWith("nohup") }
+        assertTrue(planned, "sleep 60; am start -W -n dev.kestrel.testapp/.NotificationActivity --es marker" in planned && planned.endsWith(">/dev/null 2>&1 &"))
+        assertTrue(bench.adb.commands.last { "kestrel" in it && "NotificationActivity" in it }.startsWith("pkill -f '[k]estrel-later'; am start"))
+        bench.assertPutBack()
     }
 
     @Test
