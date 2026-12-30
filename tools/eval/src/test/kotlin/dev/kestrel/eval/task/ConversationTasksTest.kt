@@ -75,6 +75,30 @@ class ConversationTasksTest {
         shut.assertPutBack()
     }
 
+    // Kestrel saves in the second command how it did the first, with the run's yes, and a new conversation does it again.
+    @Test
+    fun rememberHowSaysYesToTheMemoryAndHasTheThirdCommandChangeTheThemeAgain() {
+        fun bench(asks: List<String>, does: Boolean): Pair<TaskBench, FakeConversation> {
+            val (bench, kestrel) = settingsBench()
+            repeat(3) { kestrel.planned += FakeConversation.Command(asks = if (it == 1) asks else emptyList()) }
+            val turnOn = kestrel.onInput
+            kestrel.onInput = { input -> turnOn(if (does && input == "spoken:do maple heron") "turn on dark mode" else input) }
+            return bench to kestrel
+        }
+        val question = listOf("asking=yes-no confirming=none question=yes-no")
+
+        val (bench, kestrel) = bench(question, does = true)
+        assertEquals(Reason.OK, bench.run(RememberTasks.REMEMBER_HOW).reason)
+        assertEquals(listOf("yes"), kestrel.answers)
+        assertEquals("spoken:do maple heron", kestrel.inputs.last())
+        assertEquals(1, kestrel.closed)
+        bench.assertPutBack()
+
+        // The dark theme of the first command is no proof of the third, and neither is a run without the question.
+        assertEquals(Reason.CHECK, bench(question, does = false).first.run(RememberTasks.REMEMBER_HOW).reason)
+        assertEquals(Reason.CHECK, bench(emptyList(), does = true).first.run(RememberTasks.REMEMBER_HOW).reason)
+    }
+
     @Test
     fun typedContactThenMessageTypesBothCommandsAndConfirmsOnTheCardOverTheApp() {
         val bench = TaskBench()
