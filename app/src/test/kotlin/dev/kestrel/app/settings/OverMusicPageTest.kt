@@ -80,6 +80,7 @@ class OverMusicPageTest {
         data.kestrelOn.value = true
         switch(R.string.over_music_call).performClick()
         assertEquals("the call microphone needs no question", emptyList<SetupAction>(), asked)
+        assertEquals("there is no sharing to allow with the filter off", 0, allow())
 
         switch(R.string.over_music_filter).performClick()
         assertEquals(listOf(SetupAction.MEDIA_SOUND), asked)

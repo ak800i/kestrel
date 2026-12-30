@@ -142,9 +142,6 @@ class MicCapture(
         check(record == null) { "The microphone is already recording" }
         // Before anything opens: never two threads (MicrophoneThread).
         threads.checkCanStart()
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            throw SecurityException("Kestrel may not record audio")
-        }
         // Before the recording exists, so that Android routes it to the earbuds from its first frame (research r12).
         var earbuds = if (earbud()) HeadsetRoute(devices) else null
         val headset = earbuds?.open(onLost = ::usePhoneMicrophone)
@@ -197,7 +194,13 @@ class MicCapture(
             refused = overMedia::refused,
         )
         frames = changing
-        val filtered = FilteredFrames(changing, overMedia::played, filtered = overMedia::filtered, failed = overMedia::filterFailed)
+        val filtered = FilteredFrames(
+            changing,
+            overMedia::played,
+            filtered = overMedia::filtered,
+            failed = overMedia::filterFailed,
+            canFilter = { record?.way == MicrophoneWay.USUAL && route?.holding != true },
+        )
         filtering = filtered
         threads.start(
             source = filtered,
@@ -211,6 +214,9 @@ class MicCapture(
 
     /** A recording in [way] that has started. Throws when it does not start; then nothing stays open. */
     private fun openRecording(way: MicrophoneWay, prepare: (AudioRecord) -> Unit = {}): PhoneRecording {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Kestrel may not record audio")
+        }
         val format = AudioFormat.Builder()
             .setSampleRate(SAMPLE_RATE)
             .setChannelMask(AudioFormat.CHANNEL_IN_MONO)

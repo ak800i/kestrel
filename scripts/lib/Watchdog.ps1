@@ -124,6 +124,7 @@ function Get-NonDeviceScripts {
         'draw-ocr-fixtures.ps1' = 'draws image files'
         'gradle.ps1' = 'runs Gradle, which reaches no device'
         'make-room-sound.ps1' = 'makes a sound file'
+        'speexdsp-sources.ps1' = 'checks or updates the source files of the echo canceller'
         'sync-catalog.ps1' = 'updates the version catalog'
         'test-scripts.ps1' = 'tests the scripts'
         'upgrade-rehearsal.ps1' = 'builds and signs the APKs of the upgrade test''s rehearsal'

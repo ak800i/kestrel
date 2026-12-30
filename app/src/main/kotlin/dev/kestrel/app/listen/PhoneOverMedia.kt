@@ -102,15 +102,17 @@ internal class PhoneOverMedia(
     override val wanted: MicrophoneWay
         get() {
             val now = state.value
-            val filtered = now.filter == FilterNow.STARTS || now.filter == FilterNow.WORKS
-            return if (choice.value.callMicrophone && now.plays && !filtered) MicrophoneWay.CALL else MicrophoneWay.USUAL
+            return if (choice.value.callMicrophone && now.plays && now.filter != FilterNow.WORKS) MicrophoneWay.CALL else MicrophoneWay.USUAL
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun started(): Unit = synchronized(this) {
-        following?.cancel()
+        val before = following
+        before?.cancel()
         state.value = HearingNow(recording = true)
         following = scope.launch {
+            // A lesson can borrow the microphone while the previous capture is still closing.
+            before?.join()
             combine(
                 choice.map { it.follows }.distinctUntilChanged()
                     .flatMapLatest { follows -> if (follows) playing.catch { report("Following the phone's sound", it) } else flowOf(false) },
@@ -142,7 +144,12 @@ internal class PhoneOverMedia(
             while (true) {
                 val error = open.error ?: broken
                 if (error != null) throw error
-                state.update { it.copy(filter = if (open.comes) FilterNow.WORKS else FilterNow.SILENT) }
+                val status = when {
+                    open.comes -> FilterNow.WORKS
+                    open.silent -> FilterNow.SILENT
+                    else -> FilterNow.STARTS
+                }
+                state.update { it.copy(filter = status) }
                 delay(LOOK_MILLIS)
             }
         } catch (e: CancellationException) {
@@ -173,7 +180,7 @@ internal class PhoneOverMedia(
 
     override fun stopped(): Unit = synchronized(this) {
         following?.cancel()
-        following = null
+        played = null
         state.value = HearingNow()
     }
 

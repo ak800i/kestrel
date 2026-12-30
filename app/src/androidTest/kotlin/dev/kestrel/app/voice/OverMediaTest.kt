@@ -203,6 +203,7 @@ class OverMediaTest {
                         val mine = recordings(MediaRecorder.AudioSource.VOICE_RECOGNITION).single()
                         val threads = Thread.getAllStackTraces().keys.map { it.name }.filter { "Kestrel microphone" in it }
                         assertFalse(capture.privacySensitive)
+                        assertFalse("the phone's sound is not followed", overMedia.now.value.plays)
                         listOf(mine.clientAudioSource, mine.clientFormat.toString(), mine.clientEffects.map { it.type }, capture.echoCancelling, threads)
                     }
                 } finally {
@@ -211,7 +212,6 @@ class OverMediaTest {
             }
             val before = recorded(MicCapture(context))
             assertEquals("the same recording, effects and threads", before, recorded(MicCapture(context, overMedia = overMedia)))
-            assertEquals("the phone's sound is not followed", HearingNow(), overMedia.now.value)
         }
         assertEquals("the filter's library is loaded", mapped, File("/proc/self/maps").readText().contains(library))
         assertEquals(emptyList<Throwable>(), errors)

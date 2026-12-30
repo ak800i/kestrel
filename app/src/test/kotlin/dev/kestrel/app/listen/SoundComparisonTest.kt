@@ -112,6 +112,29 @@ class SoundComparisonTest {
     }
 
     @Test
+    fun losingTheSoundDuringATrialDoesNotCreditTheUsualMicrophoneToTheFilter() = runTest {
+        val comparison = comparison()
+        backgroundScope.launch {
+            comparison.state.first { it.case == SoundCase.FILTER && it.say == 1 }
+            allowed = false
+            tryOut(trial)
+        }
+        owner(comparison, SoundCase.entries.associateWith { 5 })
+
+        assertEquals(
+            mapOf(SoundCase.BOTH_OFF to 5, SoundCase.CALL_MICROPHONE to 5, SoundCase.FILTER to null, SoundCase.BOTH_ON to 5),
+            compared(comparison).heard,
+        )
+    }
+
+    @Test
+    fun aCheckInterruptedWhileLoadingGivesTheSwitchesBack() = runTest {
+        teaching.starts = NameLessonState(NamePhase.LOADING)
+        assertEquals(ComparisonState(problem = ComparisonProblem.FAILED), compared(comparison()))
+        assertEquals(null, trial)
+    }
+
+    @Test
     fun leavingThePageEndsItAtOnceAndKeepsWhatItCounted() = runTest {
         val comparison = comparison()
         owner(comparison, mapOf(SoundCase.BOTH_OFF to 3))

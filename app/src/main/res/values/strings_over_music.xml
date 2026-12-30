@@ -9,7 +9,7 @@
     <string name="over_music_call_detail">While the phone plays, Kestrel records the way a call does, so the phone takes its own sound out. Your music sounds as before, but Kestrel may hear you less well from a distance. New, and not yet tried on a real phone.</string>
     <string name="over_music_filter">Filter out the sound that the phone plays</string>
     <string name="over_music_filter_detail">While the phone plays, Kestrel takes a copy of that sound and subtracts it from what the microphone hears. It answers about a tenth of a second later then, and uses more battery. New, and not yet tried on a real phone.</string>
-    <string name="over_music_filter_privacy">Android asks you first, and its question talks about recording or sharing your screen. Kestrel takes only the sound, never the picture. It keeps a moment of it in memory to subtract it, and never stores, writes down or sends it. Android shows a sign in the status bar meanwhile, and asks again after Kestrel was off. Some apps don\'t share their sound, and calls never do.</string>
+    <string name="over_music_filter_privacy">Android asks to share your screen. Kestrel takes only the sound, never the picture. It uses a few seconds of sound in memory and never saves, transcribes or sends it. To stop, tap the sharing indicator in the status bar. Android asks again after Kestrel was off. Some apps don\'t share their sound, and calls never do.</string>
     <string name="over_music_filter_asks">The filter needs your yes to Android\'s question. Without it, Kestrel hears you as without the filter.</string>
     <string name="over_music_filter_kestrel_off">Turn Kestrel on, then allow the sound here. Android gives it only while Kestrel is on.</string>
     <string name="over_music_filter_allow">Allow the sound</string>
@@ -30,9 +30,9 @@
     <string name="over_music_offer_text">Tap to allow it. Android asks about recording or sharing your screen, but Kestrel takes only the sound. Until then it listens as without the filter.</string>
     <string name="over_music_both_off">Both are off, so Kestrel hears you as usual.</string>
 
-    <string name="over_music_compare">Compare the four settings</string>
+    <string name="over_music_compare">Check how Kestrel hears you over music</string>
     <string name="over_music_compare_detail">Play music or a video on the phone\'s speaker, at your usual volume. Kestrel tries each setting and asks you to say its name %1$d times, about two minutes in all. Your switches stay as they are, and nothing that you say is kept.</string>
-    <string name="over_music_compare_allow">Without your yes to Android\'s question, the filter can\'t take part.</string>
+    <string name="over_music_compare_allow">To include the filter, start listening, turn the filter on and allow the sound before you tap Compare.</string>
     <string name="over_music_compare_start">Compare</string>
     <string name="over_music_compare_silent">The phone\'s speaker plays nothing. Start your music, then try again.</string>
     <string name="over_music_compare_ended">The comparison ended early. Try again.</string>
@@ -41,7 +41,7 @@
     <string name="over_music_case_filter">Filter</string>
     <string name="over_music_case_both">Both on</string>
     <string name="over_music_heard">heard %1$d of %2$d</string>
-    <string name="over_music_no_help">could not start</string>
+    <string name="over_music_no_help">unavailable</string>
     <string name="over_music_counting">now</string>
     <string name="over_music_wait">Wait a moment…</string>
     <string name="over_music_say">Say Kestrel\'s name now (%1$d of %2$d)</string>

@@ -94,7 +94,9 @@ internal class SoundComparison(
         // What an earlier check left must not count for this one.
         teaching.end()
         teaching.start(teach = false)
-        val lesson = teaching.lesson.first { it.phase == NamePhase.CHECKING || it.failure != null }
+        val lesson = withTimeoutOrNull(LOAD_MILLIS) {
+            teaching.lesson.first { it.phase == NamePhase.CHECKING || it.failure != null }
+        } ?: return ComparisonProblem.FAILED
         lesson.failure?.let { return if (it == NameFailure.BUSY) ComparisonProblem.BUSY else ComparisonProblem.FAILED }
         for (case in SoundCase.entries) {
             current.update { it.copy(case = case, say = 0) }
@@ -103,20 +105,23 @@ internal class SoundComparison(
             val works = withTimeoutOrNull(START_MILLIS) { now.first { case.works(it) } } != null
             // The filter needs a moment to find the sound in what the microphone hears.
             if (works) delay(SETTLE_MILLIS)
-            val heard = if (works) names() ?: return ComparisonProblem.FAILED else null
+            val heard = if (works) case.names() else null
+            if (teaching.lesson.value.phase != NamePhase.CHECKING || teaching.lesson.value.blocked) return ComparisonProblem.FAILED
+            if (!now.value.plays) return ComparisonProblem.NOTHING_PLAYS
             current.update { it.copy(heard = it.heard + (case to heard)) }
         }
         return null
     }
 
     // How many names Kestrel heard, or null once the check has ended without the owner.
-    private suspend fun names(): Int? {
+    private suspend fun SoundCase.names(): Int? {
         var heard = 0
         repeat(NAMES) { index ->
+            if (!works(now.value) || teaching.lesson.value.blocked) return null
             val before = teaching.lesson.value.checksHeard
             current.update { it.copy(say = index + 1) }
             val next = withTimeoutOrNull(SAY_MILLIS) { teaching.lesson.first { it.checksHeard > before || it.phase != NamePhase.CHECKING } }
-            if (next != null && next.phase != NamePhase.CHECKING) return null
+            if (!works(now.value) || (next != null && next.phase != NamePhase.CHECKING)) return null
             if (next != null) heard++
             current.update { it.copy(say = 0) }
             delay(PAUSE_MILLIS)
@@ -128,13 +133,15 @@ internal class SoundComparison(
     private fun SoundCase.works(now: HearingNow): Boolean = when (this) {
         SoundCase.BOTH_OFF -> now.way == MicrophoneWay.USUAL && now.filter == FilterNow.OFF
         SoundCase.CALL_MICROPHONE -> now.way == MicrophoneWay.CALL
-        SoundCase.FILTER -> now.filter == FilterNow.WORKS
+        SoundCase.FILTER -> now.filter == FilterNow.WORKS && now.way == MicrophoneWay.USUAL
         SoundCase.BOTH_ON -> now.filter == FilterNow.WORKS || now.way == MicrophoneWay.CALL
     }
 
     companion object {
         /** How many names the owner says with each setting. */
         const val NAMES = 5
+
+        const val LOAD_MILLIS = 60_000L
 
         /** From the prompt: to say the name, the pause that ends it, and the recogniser's time on a slow phone. */
         const val SAY_MILLIS = 7_000L

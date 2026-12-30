@@ -69,10 +69,9 @@ internal fun OverMusicPage(data: SettingsData, onAction: (SetupAction) -> Unit, 
             Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodyMedium,
         )
-    }
-    // Also with the filter off, for the comparison.
-    if (kestrelOn && !allowed) {
-        Button(onClick = { onAction(SetupAction.MEDIA_SOUND) }, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.over_music_filter_allow)) }
+        if (kestrelOn) {
+            Button(onClick = { onAction(SetupAction.MEDIA_SOUND) }, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.over_music_filter_allow)) }
+        }
     }
     SectionTitle(stringResource(R.string.over_music_now))
     HearingNowLine(data)

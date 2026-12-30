@@ -64,7 +64,7 @@ internal fun NameEntry(teaching: NameTeaching, onOpen: () -> Unit) {
  * whether it is in use, so that he can compare (section 8.11). A lesson ends, with its recordings, when the page or the app goes away.
  */
 @Composable
-internal fun NamePage(teaching: NameTeaching, data: SettingsData, status: SetupStatus, onAction: (SetupAction) -> Unit, onBack: () -> Unit) {
+internal fun NamePage(teaching: NameTeaching, data: SettingsData, status: SetupStatus, onAction: (SetupAction) -> Unit, onCompare: () -> Unit, onBack: () -> Unit) {
     val lesson by teaching.lesson.collectAsState()
     val names by teaching.names.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
@@ -85,7 +85,10 @@ internal fun NamePage(teaching: NameTeaching, data: SettingsData, status: SetupS
         NamePhase.LOADING -> Waiting(R.string.name_loading)
         NamePhase.TEACHING -> Teaching(teaching, lesson)
         NamePhase.LEARNING -> Waiting(R.string.name_learning)
-        NamePhase.CHECKING -> Checking(teaching, lesson, forget)
+        NamePhase.CHECKING -> {
+            Checking(teaching, lesson, forget)
+            TextButton(onClick = onCompare) { Text(stringResource(R.string.over_music_compare)) }
+        }
     }
 }
 

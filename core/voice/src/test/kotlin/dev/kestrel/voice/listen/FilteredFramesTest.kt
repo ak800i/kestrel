@@ -38,7 +38,20 @@ class FilteredFramesTest {
 
     private val frames = FilteredFrames(microphone, { played }, { error?.let { throw it } ?: MarkingCanceller() }, failed = { failures += it })
 
-    private fun sound() = PlayedSound({ _, _, _ -> 0 }, {})
+    private fun sound(): PlayedSound {
+        var left = PlayedSound.CUSHION / RecordFrames.FRAME + 1
+        return PlayedSound({ samples, _, count ->
+            samples.fill(1)
+            if (left-- > 0) count else 0
+        }, {})
+    }
+
+    @Test
+    fun noPlaybackSamplesMeanNoFilterAndNoDelay() {
+        played = PlayedSound({ _, _, _ -> 0 }, {})
+        repeat(PlayedSound.SILENT_FRAMES + 1) { assertEquals("no delay", it + 1, next()) }
+        assertEquals(0, closed)
+    }
 
     private fun next(): Int? = frames.next()?.first()?.toInt()
 

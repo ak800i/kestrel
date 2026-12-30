@@ -21,13 +21,17 @@ class PlayedSound(
     private var started = false
     private var closed = false
     private var silentFrames = 0
+    private var received = false
     private var failure: IllegalStateException? = null
 
     /**
      * Whether what plays reaches Kestrel. An app can forbid it, and then Android gives only zeros: so many of them in a row
      * that a pause in the music is no reason.
      */
-    val comes: Boolean get() = synchronized(this) { silentFrames < SILENT_FRAMES && failure == null }
+    val comes: Boolean get() = synchronized(this) { received && silentFrames < SILENT_FRAMES && failure == null && !closed }
+
+    /** Long enough to tell a silent app from a capture that has just started. */
+    val silent: Boolean get() = synchronized(this) { silentFrames >= SILENT_FRAMES }
 
     /** The failure of the capture, after which it gives silence. */
     val error: Exception? get() = synchronized(this) { failure }
@@ -40,7 +44,7 @@ class PlayedSound(
         if (waiting < FRAME) started = false
         if (waiting > MOST) skip(waiting - CUSHION - FRAME)
         if (!started) {
-            silentFrames++
+            silence()
             return FloatArray(FRAME)
         }
         var sounds = false
@@ -50,8 +54,17 @@ class PlayedSound(
             sample / 32_768f
         }
         skip(FRAME)
-        silentFrames = if (sounds) 0 else silentFrames + 1
+        if (sounds) {
+            received = true
+            silentFrames = 0
+        } else {
+            silence()
+        }
         frame
+    }
+
+    private fun silence() {
+        if (silentFrames < SILENT_FRAMES) silentFrames++
     }
 
     private fun skip(count: Int) {

@@ -80,8 +80,8 @@ internal class MediaSound(
 
     /** The owner answered Android's question. */
     fun answered(result: Int, data: Intent?) {
-        val given = result == Activity.RESULT_OK && data != null && on && consent.accept(result, data)
-        if (given || !on) return
+        if (!wanted) return
+        if (result == Activity.RESULT_OK && data != null && consent.accept(result, data)) return
         had = false
         show()
     }

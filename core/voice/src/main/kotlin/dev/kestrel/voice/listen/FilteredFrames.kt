@@ -16,6 +16,7 @@ internal class FilteredFrames(
     private val canceller: () -> EchoCanceller = ::SpeexEchoCanceller,
     private val filtered: (Float) -> Unit = {},
     private val failed: (Throwable) -> Unit = {},
+    private val canFilter: () -> Boolean = { true },
 ) : FrameSource,
     AutoCloseable {
     // Only the microphone's thread uses these, except [filter], which close() closes.
@@ -28,10 +29,24 @@ internal class FilteredFrames(
 
     override fun next(): FloatArray? {
         val now = played()
-        if (now !== sound) follow(now)
-        val by = filter ?: return held.removeFirstOrNull() ?: microphone.next()
+        if (now == null) {
+            if (sound != null) follow(null)
+            return held.removeFirstOrNull() ?: microphone.next()
+        }
+        // A new reference may already have samples waiting. Read it before deciding to drop the old filter's delay.
+        if (filter == null) held.removeFirstOrNull()?.let { return it }
         val heard = microphone.next() ?: return null
-        val plays = checkNotNull(sound).frame()
+        // Keep reading with the microphone so we notice when an app starts sharing, without delaying or changing
+        // the microphone while the reference is silent or the call recording is still in use.
+        val plays = now.frame()
+        val active = now.takeIf { it.comes && canFilter() }
+        if (active !== sound) follow(active)
+        val by = filter
+        if (by == null) {
+            if (held.isEmpty()) return heard
+            held.addLast(heard)
+            return held.removeFirst()
+        }
         held.addLast(heard)
         if (held.size <= HOLD) return null
         return held.removeFirst().also {

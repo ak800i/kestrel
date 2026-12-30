@@ -125,6 +125,8 @@ class PhoneOverMediaTest {
     fun theFilterTakesTheSoundOnlyWhileMediaPlays() = runTest {
         val overMedia = whilePlaying(filterMedia = true)
         assertNotNull(overMedia.played)
+        assertEquals("no sound has arrived yet", FilterNow.STARTS, overMedia.now.value.filter)
+        hears(checkNotNull(overMedia.played), 10)
         assertEquals(FilterNow.WORKS, overMedia.now.value.filter)
         assertEquals("the usual recording", MicrophoneWay.USUAL, overMedia.wanted)
 
@@ -146,6 +148,7 @@ class PhoneOverMediaTest {
 
         consent.given.value = true
         runCurrent()
+        hears(checkNotNull(overMedia.played), 10)
         assertEquals(FilterNow.WORKS, overMedia.now.value.filter)
         assertEquals(MicrophoneWay.USUAL, overMedia.wanted)
     }
@@ -154,6 +157,8 @@ class PhoneOverMediaTest {
     fun withBothOnTheCallMicrophoneHelpsWhereAnAppKeepsItsSoundToItself() = runTest {
         val overMedia = whilePlaying(callMicrophone = true, filterMedia = true)
         val sound = checkNotNull(overMedia.played)
+        assertEquals("the call microphone helps until the first sound", MicrophoneWay.CALL, overMedia.wanted)
+        hears(sound, 10)
         assertEquals(MicrophoneWay.USUAL, overMedia.wanted)
 
         consent.sample = 0
@@ -182,6 +187,7 @@ class PhoneOverMediaTest {
             runCurrent()
             playing.value = true
             runCurrent()
+            hears(checkNotNull(overMedia.played), 10)
             assertEquals("the next media tries again", FilterNow.WORKS, overMedia.now.value.filter)
             failure()
             overMedia.played?.frame()

@@ -16,6 +16,8 @@ target_include_directories(kestrel_echo PRIVATE speexdsp speexdsp-config)
 target_compile_definitions(kestrel_echo PRIVATE FLOATING_POINT USE_KISS_FFT EXPORT=)
 # Optimized in a debug build too, which would otherwise fall behind the microphone. Only the JNI functions are visible.
 target_compile_options(kestrel_echo PRIVATE -O2 -fvisibility=hidden -ffunction-sections -fdata-sections)
+# SpeexDSP's runtime assertions use __FILE__, which survives stripping the debug sections.
+target_compile_options(kestrel_echo PRIVATE "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.")
 target_link_options(kestrel_echo PRIVATE "-Wl,--gc-sections")
 target_link_libraries(kestrel_echo PRIVATE m)
 

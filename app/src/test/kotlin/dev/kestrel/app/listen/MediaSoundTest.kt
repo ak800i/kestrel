@@ -72,6 +72,9 @@ class MediaSoundTest {
         plays.value = true
         runCurrent()
 
+        yes()
+        runCurrent()
+        assertEquals("an answer after the filter went off is ignored", false, consent.given.value)
         assertEquals(0, offer.shown)
         assertEquals("no consent is touched", 0, consent.ends)
     }
