@@ -167,8 +167,9 @@ private val HOLDING = setOf(EndReason.INTERRUPTED, EndReason.PAUSED_AT_LIMIT)
 // The states of a task that has not ended, whose steps are those so far.
 private val OPEN_STATES = setOf(TaskState.WORKING, TaskState.WAITING_FOR_YOU, TaskState.PAUSED)
 
-// The tools whose step is what Kestrel says, so that its row stands before the words.
-private val TALKING = setOf(Tools.ASK_USER, Tools.SAY)
+// The tools whose step is what a line of its own says (Kestrel's words, or "Waited until 14:33"), so that its row stands before
+// the line.
+private val TALKING = setOf(Tools.ASK_USER, Tools.SAY, Tools.WAIT_FOR_TIME)
 private val LINES = setOf(EventKind.OWNER_LINE, EventKind.KESTREL_LINE)
 private val PRETTY = Json { prettyPrint = true }
 

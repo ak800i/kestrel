@@ -120,7 +120,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
             // happened to be on, so only a step that acts on the screen or opened one checks the screen after it; the next
             // step that acts on the screen checks its own screen before it. A screen that is not drawn yet is read once more.
             val after = (done.after ?: run.fresh()).let { if (ScreenTree.betweenScreens(it)) run.fresh() else it }
-            val brought = step.tool in Tools.ON_SCREEN || (step.tool != Tools.WAIT && done.after != null)
+            val brought = step.tool in Tools.ON_SCREEN || (step.tool !in Tools.WAITS && done.after != null)
             if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) {
                 return failed(ReplayFault.SCREEN_AFTER, "the screen after it was not the recorded one")
             }

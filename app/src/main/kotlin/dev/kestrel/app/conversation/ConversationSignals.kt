@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation
 
 import dev.kestrel.app.agent.CallBackstop
 import dev.kestrel.app.orchestrator.CallState
+import dev.kestrel.app.phone.ClockChanges
 import dev.kestrel.app.phone.PhoneSignals
 import dev.kestrel.app.phone.PhoneWatch
 import dev.kestrel.app.phone.ScreenStatus
@@ -24,9 +25,11 @@ import kotlinx.coroutines.launch
  * said so (plan 7B). Later signals go on from the readings that the conversation last got, so a change while nothing
  * watched counts at the next watch. Each time the screen comes on while it watches, locked or not, it sends
  * [PhoneSignal.SCREEN_ON], so that the engine ends the timers whose deadlines passed while the phone slept. Without the permission for the phone state it sees no call.
+ * A change of the phone's clock, by [clock], is [PhoneSignal.CLOCK_CHANGED], for a goal that waits for a time of day.
  */
 internal class ConversationSignals(
     private val phone: PhoneSignals,
+    private val clock: ClockChanges,
     private val backstop: CallBackstop,
     private val scope: CoroutineScope,
     private val signal: (PhoneSignal) -> Unit,
@@ -69,7 +72,7 @@ internal class ConversationSignals(
             report("Watching the calls", e)
             null
         }
-        return listOfNotNull(screen, calls)
+        return listOfNotNull(screen, calls, clock.watch { signal(PhoneSignal.CLOCK_CHANGED) })
     }
 
     private fun screenChanged(status: ScreenStatus) {

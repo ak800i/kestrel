@@ -151,6 +151,7 @@ class ConversationEngineTest {
         report: (String, Throwable) -> Unit = { _, error -> throw error },
         screen: ScreenTurn = FakeScreenTurn { false },
         timers: TimerSource = TimerSource.REAL,
+        alarm: WakeAlarm = WakeAlarm.NONE,
         engineScope: CoroutineScope = backgroundScope,
         mayTalk: () -> Boolean = { true },
     ): ConversationEngine {
@@ -164,7 +165,7 @@ class ConversationEngineTest {
         val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock, updates) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },
-            settings, testMode, kestrelOn, clock, report, onStep = onStep, timers = timers, mayTalk = mayTalk,
+            settings, testMode, kestrelOn, clock, report, onStep = onStep, timers = timers, alarm = alarm, mayTalk = mayTalk,
         )
         // The phone is unlocked with no call, as plan 7D's PhoneSignals says when it starts. The engine handles the signal
         // right after restore(), so the owner is there: a restored goal asks "Continue the task?" and final replies are given.
@@ -208,6 +209,138 @@ class ConversationEngineTest {
         assertEquals(listOf(ChannelOutput.Said(reply, typedCopy = true)), voice.shown)
         assertNull(view.goal)
         assertTrue(view.quiet is QuietClock.Running)
+    }
+
+    private fun waitFor(seconds: Int) = ScriptedModel.call("wait_for_time", null, null, null, "seconds" to seconds)
+
+    // The phone's clocks go on by [millis] for the run and for the conversation.
+    private fun TestScope.pass(environment: FakeGoalEnvironment, millis: Long, asleep: Boolean = false) {
+        environment.clock.elapsed += millis
+        environment.clock.time = environment.clock.time.plusNanos(millis * 1_000_000)
+        if (asleep) clock.sleep(millis) else advanceTimeBy(millis)
+        runCurrent()
+    }
+
+    // Main spec 11.7: the model asks once, and until the time comes the owner has his phone: his touch interrupts nothing and
+    // the round holds no screen turn, so that his instant commands work.
+    @Test
+    fun aGoalWaitsForATimeWithoutTheModelWhileTheOwnerUsesHisPhone() = scope.runTest {
+        val environment = environment(waitFor(300), fail)
+        val turn = FakeScreenTurn { false }
+        val engine = engine(environment, screen = turn)
+        engine.restore()
+        engine.submit(typed("Wait 5 minutes and check again"))
+        runCurrent()
+
+        assertEquals(GoalPhase.WAITING to "Waiting until 10:25", engine.view.value.goal to engine.view.value.waiting)
+        assertFalse(turn.holds)
+        environment.touches.emit(Unit)
+        pass(environment, 299_999)
+        assertEquals(GoalPhase.WAITING, engine.view.value.goal)
+        assertEquals(1, environment.model.requests.size)
+
+        pass(environment, 1)
+        assertNull(engine.view.value.goal)
+        assertNull(engine.view.value.waiting)
+        assertEquals(2, environment.model.requests.size)
+        // Its record holds the wait as one line, which the transcript shows at its place.
+        assertEquals(listOf(LineKind.NOTE to "Waited until 10:25"), engine.view.value.records.single().lines.map { it.kind to it.text })
+    }
+
+    @Test
+    fun hisWordsDuringAWaitReachTheRunAtOnce() = scope.runTest {
+        val environment = environment(waitFor(300), fail)
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(typed("Wait 5 minutes and check again"))
+        runCurrent()
+
+        engine.submit(spoken("Never mind the wait"))
+        runCurrent()
+
+        assertTrue(ConversationTexts.GOT_IT in voice.texts())
+        val request = environment.model.requests.last().text()
+        assertTrue(request, "the owner spoke during the wait, which had 300 seconds left" in request && "Never mind the wait" in request)
+    }
+
+    // A coroutine's delay stands still while the phone sleeps, so an alarm wakes Kestrel for the time that he named; the phone
+    // is locked then, so the task goes on with the unlock, by itself, and says how late it is.
+    @Test
+    fun aSleepingPhoneIsWokenForTheWaitsEndAndTheTaskGoesOnAfterTheUnlock() = scope.runTest {
+        val alarms = mutableListOf<Pair<Long, () -> Unit>>()
+        var takenBack = 0
+        val environment = environment(waitFor(300), fail)
+        val engine = engine(
+            environment,
+            alarm = { at, wake ->
+                alarms += at to wake
+                { takenBack++ }
+            },
+        )
+        engine.restore()
+        engine.submit(spoken("Wait 5 minutes and check again"))
+        runCurrent()
+        assertEquals(listOf(clock.sinceBootMillis() + 300_000), alarms.map { it.first })
+        engine.signal(PhoneSignal.LOCKED)
+        runCurrent()
+        val before = voice.shown.size
+
+        pass(environment, 300_000, asleep = true)
+        assertEquals("nothing woke Kestrel yet", before, voice.shown.size)
+        alarms.single().second()
+        runCurrent()
+        assertEquals(ChannelOutput.WhileLocked(outcome = null), voice.shown.last())
+        assertEquals(1, takenBack)
+
+        pass(environment, 120_000, asleep = true)
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+        assertTrue(voice.texts().toString(), "It's 10:27, 2 minutes late. I'm going on." in voice.texts())
+        assertEquals(2, environment.model.requests.size)
+    }
+
+    @Test
+    fun stopDuringAWaitEndsTheTaskAtOnceAndTakesItsAlarmBack() = scope.runTest {
+        var pending = 0
+        val environment = environment(waitFor(300))
+        val engine = engine(
+            environment,
+            alarm = { _, _ ->
+                pending++
+                { pending-- }
+            },
+        )
+        engine.restore()
+        engine.submit(typed("Wait 5 minutes and check again"))
+        runCurrent()
+        assertEquals(1, pending)
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.Stop))
+        runCurrent()
+
+        assertNull(engine.view.value.goal)
+        assertEquals(EndReason.CANCELLED, engine.view.value.records.single().end)
+        assertEquals("the phone sleeps on", 0, pending)
+        pass(environment, 300_000)
+        assertEquals(1, environment.model.requests.size)
+    }
+
+    // Main spec 11.7: the process ended during the wait; after "continue" the run knows when the wait was to end.
+    @Test
+    fun aRestartDuringAWaitKeepsItsEnd() = scope.runTest {
+        val engine = engine(environment(waitFor(300)))
+        engine.restore()
+        engine.submit(typed("Wait 5 minutes and check again"))
+        runCurrent()
+
+        val next = environment(fail).apply { clock.time = clock.time.plusMinutes(3) }
+        val restarted = engine(next, ArchivedConversationStore(archive, backgroundScope) {})
+        assertEquals(RestoreResult.GOAL_HELD, restarted.restore())
+        restarted.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+
+        val request = next.model.requests.single().text()
+        assertTrue(request, "The goal was waiting until 10:25, which is 120 seconds away; wait for the rest first." in request)
     }
 
     // Spec 8.9: silence after a spoken command would read as "not heard", so Kestrel answers before its model does.

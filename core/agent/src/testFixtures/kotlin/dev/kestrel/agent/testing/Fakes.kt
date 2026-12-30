@@ -77,7 +77,9 @@ import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.port.TimedWait
 import dev.kestrel.agent.port.TravelMode
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.ImageType
@@ -88,6 +90,10 @@ import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -305,6 +311,34 @@ class FakeOwner : OwnerPort {
     override suspend fun handOver(handOver: HandOver): HandOverEnd {
         handOvers += handOver
         return handOverEnds.removeFirstOrNull() ?: HandOverEnd.CANCELLED
+    }
+
+    /** The waits for a time, by their words, in order. */
+    val waits = mutableListOf<String>()
+
+    /** What happens during each wait and how it ends: a test moves its clock, or changes the screen, here. */
+    var onWait: suspend (TimedWait) -> WaitEnd = { WaitEnd.TIME }
+
+    /** Whether a wait for a time goes on now, while the owner's touches interrupt nothing. */
+    var waiting = false
+        private set
+
+    override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T {
+        waits += wait.words
+        waiting = true
+        try {
+            return coroutineScope {
+                block(
+                    async {
+                        // What Kestrel says as the wait begins comes first, as in any real wait.
+                        yield()
+                        onWait(wait)
+                    },
+                )
+            }
+        } finally {
+            waiting = false
+        }
     }
 
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd {

@@ -239,6 +239,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
     val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
+
+    // The owner without the record's trace, for Kestrel's words about a wait: the record names the wait itself.
+    private val untraced = given.owner
     val ledger = Ledger()
     val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits) { usage.credits }
 
@@ -277,6 +280,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val searches = HistorySteps(this)
     private val skills = SkillSteps(this)
     private val memories = MemorySteps(this)
+    private val waits = WaitSteps(this)
 
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
@@ -505,7 +509,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form)
+        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.waitsUntil?.let { WaitSteps.resumed(it, ports.clock.now()) })
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }
@@ -859,6 +863,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.OpenUrl, is AgentCall.OpenDeepLink -> screenSteps.openLink(call)
         is AgentCall.OpenSettings -> screenSteps.openSettings(call)
         is AgentCall.Wait -> screenSteps.wait(call)
+        is AgentCall.WaitForTime -> waits.forTime(call)
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
@@ -1093,7 +1098,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val currentModel: RoleModel get() = escalation.current
 
     /** The package of the app in front of the newest snapshot, the screen that the model sees for its next step. */
-    private fun frontApp(): String? = ScreenTree.frontWindow(snapshot)?.packageName
+    fun frontApp(): String? = ScreenTree.frontWindow(snapshot)?.packageName
 
     /** The observation of [after], which becomes the newest (D8), with the [formatting] that Kestrel read of that screen. */
     suspend fun observe(
@@ -1163,6 +1168,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     )
 
     // --- The owner ---
+
+    /** Says [text] about how the task stands, which its record says in another form. */
+    suspend fun status(text: String) = untraced.say(text)
 
     /**
      * The pause gate before a model call, an action or a question (D2); true when the task was paused and resumed, or the

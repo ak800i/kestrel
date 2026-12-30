@@ -15,6 +15,7 @@ import dev.kestrel.safety.Category
 import dev.kestrel.safety.TextPlace
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * A tool call whose arguments `ToolArguments` has checked (design D10 of sub-project 5). Its text form prints the tool
@@ -124,6 +125,17 @@ sealed interface AgentCall {
         override val tool: String get() = Tools.WAIT
 
         override fun toString(): String = "Wait(seconds=$seconds, reason=${reason.length} chars)"
+    }
+
+    /** `wait_for_time`: for [seconds], or until the phone's clock shows [clock]; exactly one of them. */
+    data class WaitForTime(val seconds: Int?, val clock: LocalTime?) : AgentCall {
+        init {
+            require((seconds == null) != (clock == null)) { "A wait has a length or an end" }
+        }
+
+        override val tool: String get() = Tools.WAIT_FOR_TIME
+
+        override fun toString(): String = "WaitForTime(seconds=$seconds, clock=$clock)"
     }
 
     data class LookCloser(val target: Int?, override val reason: String) : AgentCall {

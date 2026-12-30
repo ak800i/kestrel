@@ -66,6 +66,9 @@ internal class RunTrace(
     /** What Kestrel said: a `say`, a hand-over's sentence or a permission request's reason. */
     suspend fun said(text: String) = traced(TraceEntry.Said(recordText(text)))
 
+    /** A wait for a time of the owner's ended. */
+    suspend fun waited(text: String) = traced(TraceEntry.Waited(text))
+
     /** A question or a confirmation that Kestrel asks now. */
     suspend fun asked(text: String) = traced(TraceEntry.Asked(recordText(text)))
 

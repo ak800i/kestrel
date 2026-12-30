@@ -126,7 +126,7 @@ sealed interface Request {
  * 3. The name starts the utterance or comes after one greeting such as "hey" or "okay", or, when the spotter heard it,
  *    after one short word such as "well" or "stop". Further names right after it are dropped. Then the rest is nothing
  *    (the name on its own), a stop, "wake up", "stop listening", "turn off" or "switch off", "open settings", "open your
- *    settings" or "settings", "continue", "delete history", "check for updates", "update yourself", "new conversation",
+ *    settings" or "settings", "continue" or "go on now", "delete history", "check for updates", "update yourself", "new conversation",
  *    "continue the conversation [about <topic>]", "remember that <key> is <value>", "forget <key>", "save that as
  *    <name>", or a task.
  *    In an answer to "Yes?", "never mind", "forget it" and "nothing" are a named stop, which ends the wait. Any request
@@ -173,7 +173,10 @@ object Requests {
     private val TURN_OFF = setOf("turn off", "switch off")
     private val BEFORE_TRAILING_NAME = TURN_OFF + setOf("stop listening", "wake up")
     private val OPEN_SETTINGS = setOf("open settings", "open your settings", "settings")
+
+    // "Go on" alone may ask for more of an answer; phrase() leaves "now" out, so these words are compared whole.
     private const val CONTINUE = "continue"
+    private val GO_ON_NOW = listOf("go", "on", "now")
     private val DELETE_HISTORY = setOf("delete history", "delete the history", "delete my history", "clear history")
     private val CHECK_FOR_UPDATES = setOf("check for updates", "check for update", "check for an update", "check for kestrel updates")
     private val UPDATE_KESTREL = setOf("update yourself", "update kestrel", "update your app")
@@ -475,7 +478,7 @@ object Requests {
     private fun conversational(transcript: String, rest: List<Word>): Request? {
         val said = phrase(rest)
         return when {
-            said == CONTINUE -> Request.Continue
+            said == CONTINUE || rest.map { it.text }.filter { it != "please" } == GO_ON_NOW -> Request.Continue
             said in DELETE_HISTORY -> Request.DeleteHistory
             said in CHECK_FOR_UPDATES -> Request.CheckForUpdates
             said in UPDATE_KESTREL -> Request.UpdateKestrel

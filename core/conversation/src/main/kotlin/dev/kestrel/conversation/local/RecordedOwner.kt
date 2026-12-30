@@ -8,9 +8,12 @@ import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.conversation.context.RecordText
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
+import kotlinx.coroutines.Deferred
 
 /**
  * The owner port of a memory request (design 8.1 of sub-project 7: "A memory request fills a record with its question,
@@ -33,6 +36,8 @@ class RecordedOwner(private val owner: OwnerPort, private val traced: suspend (T
     override suspend fun confirm(confirmation: Confirmation): ConfirmEnd = owner.confirm(confirmation)
 
     override suspend fun handOver(handOver: HandOver): HandOverEnd = owner.handOver(handOver)
+
+    override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = owner.whileWaiting(wait, block)
 
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd = owner.askPermission(permissions, why)
 

@@ -350,6 +350,7 @@ internal object AgentHookAnswers {
     // A goal's phase in agent-state's words; the conversation's own question has no goal and counts as running.
     private fun phase(goal: GoalPhase?): String = when (goal) {
         GoalPhase.HANDED_OVER -> "handed-over"
+        GoalPhase.WAITING -> "waiting"
         GoalPhase.PAUSED -> "paused"
         GoalPhase.PAUSED_AT_LIMIT -> "paused-at-limit"
         GoalPhase.INTERRUPTED -> "interrupted"

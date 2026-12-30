@@ -110,6 +110,10 @@ class ConversationScreenRulesTest {
         assertEquals(GoalControls.Working(TaskWords.GOES_ON_AFTER_ANSWER), goal(ConversationView(id = id, goal = GoalPhase.ASKING)))
         assertEquals(GoalControls.Working(TaskWords.GOES_ON_AFTER_CONFIRM), goal(ConversationView(id = id, goal = GoalPhase.ASKING, asking = QuestionKind.CONFIRM)))
         assertEquals(GoalControls.Working(TaskWords.GOES_ON_AFTER_STEP), goal(ConversationView(id = id, goal = GoalPhase.HANDED_OVER)))
+        // A wait for a time has Stop and Continue, which goes on now, and takes his additions (main spec 11.7).
+        val waits = ConversationView(id = id, goal = GoalPhase.WAITING, waiting = "Waiting until 14:33")
+        assertEquals(GoalControls.Held("Waiting until 14:33. Continue goes on now."), goal(waits))
+        assertEquals(SendMeaning.ADDS, SendMeaning.of(waits, ended = false))
         // Plan 7E: while the round waits behind the owner's instant command, the screen says so where the goal shows.
         assertEquals(GoalControls.Working(GoalTexts.BEHIND_COMMAND), goal(ConversationView(id = id, goal = GoalPhase.ACTING, waitsBehindCommand = true)))
         // Each cause of a pause says its own why; the two kinds of call are one to the owner.

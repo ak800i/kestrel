@@ -25,7 +25,7 @@ internal sealed interface GoalControls {
         override fun toString(): String = "Working(now=${now.length} chars)"
     }
 
-    /** The goal is paused, and [why]. */
+    /** The goal is paused or waits for a time, and [why]. */
     data class Held(val why: String) : GoalControls {
         override fun toString(): String = "Held(why=${why.length} chars)"
     }
@@ -147,6 +147,7 @@ internal object ConversationScreenRules {
             when (view.goal) {
                 null -> GoalControls.None
                 GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER -> GoalControls.Working(TaskWords.now(view))
+                GoalPhase.WAITING -> GoalControls.Held(TaskWords.waiting(view))
                 GoalPhase.PAUSED, GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> GoalControls.Held(TaskWords.paused(view.hold))
             }
         },

@@ -1,6 +1,7 @@
 package dev.kestrel.app
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -38,6 +39,7 @@ import dev.kestrel.app.commands.ScreenTargets
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.AndroidOwnerSupport
 import dev.kestrel.app.conversation.AndroidPhoneSound
+import dev.kestrel.app.conversation.AndroidWakeAlarm
 import dev.kestrel.app.conversation.AppOffVoice
 import dev.kestrel.app.conversation.CardDesk
 import dev.kestrel.app.conversation.CardOffers
@@ -140,6 +142,7 @@ import dev.kestrel.app.listen.realTimeFactor
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.forVoice
+import dev.kestrel.app.phone.AndroidClockChanges
 import dev.kestrel.app.phone.AndroidScreenSource
 import dev.kestrel.app.phone.PhoneSignals
 import dev.kestrel.app.providers.BundledCatalog
@@ -1000,6 +1003,7 @@ class AppGraph(context: Context) {
                 conversationSteps?.invoke(event, state, step)
             },
             timers = { timer, millis -> conversationTimers.start(timer, millis) },
+            alarm = AndroidWakeAlarm(appContext.getSystemService(AlarmManager::class.java), reportFailure),
             mayTalk = ::mayTalk,
         ).also(::followConversation)
     }
@@ -1009,7 +1013,7 @@ class AppGraph(context: Context) {
     // posts without the service after a refusal (design 10.6; plan 7E).
     private fun followConversation(engine: ConversationEngine) {
         scope.launch { engine.view.forVoice().collect { view -> listening.send(Event.ConversationChanged(view)) } }
-        scope.launch { ConversationSignals(phoneSignals, callBackstop, scope, engine::signal, reportFailure).follow(engine.view) }
+        scope.launch { ConversationSignals(phoneSignals, AndroidClockChanges(appContext), callBackstop, scope, engine::signal, reportFailure).follow(engine.view) }
         scope.launch { goalForeground.follow(engine.view) }
         scope.launch { goalForeground.posted.collect { notice -> GoalNotification.post(appContext, notice) } }
         // Design 10.5 of sub-project 7: the bar shows a goal's progress, and that it is held, for both channels, through its

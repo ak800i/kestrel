@@ -7,8 +7,11 @@ import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
+import kotlinx.coroutines.Deferred
 
 /**
  * One run's owner port (plan 7A; design 8.1 of sub-project 7): it passes everything to [owner] and traces the dialogue for
@@ -44,6 +47,8 @@ internal class TracingOwner(private val owner: OwnerPort, private val trace: Run
         trace.said(handOver.text)
         return owner.handOver(handOver)
     }
+
+    override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = owner.whileWaiting(wait, block)
 
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd {
         trace.said(why)

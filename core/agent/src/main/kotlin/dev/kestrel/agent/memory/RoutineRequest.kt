@@ -66,6 +66,8 @@ internal object RoutineRequest {
             Tools.SET_TIMER -> request.duration(step.value("seconds")) && request.holds(step.value("label"))
             Tools.SET_ALARM -> request.time(step.value("hour"), step.value("minute")) && request.day(step.value("date"), step.values("days")) && request.holds(step.value("label"))
             Tools.COMPOSE_SMS -> request.holds(step.value("number")) && request.holds(step.value("text"))
+            // A wait repeats only a time that the owner's own words hold (spec 11.9).
+            Tools.WAIT_FOR_TIME -> step.value("clock")?.split(':')?.let { (hour, minute) -> request.time(hour, minute) } ?: request.duration(step.value("seconds"))
             Tools.FIND_CONTACT -> request.holds(step.value("name"))
             Tools.ADD_CONTACT -> request.holds(step.value("name")) && request.holds(step.value("number"))
             Tools.NAVIGATE -> {
@@ -253,6 +255,7 @@ internal object RoutineRequest {
         Tools.SCROLL to set("scroll up down"),
         Tools.SWIPE to set("swipe left right up down"),
         Tools.WAIT to set("wait"),
+        Tools.WAIT_FOR_TIME to set("wait until till then after sacekaj cekaj pricekaj do onda posle"),
         Tools.SET_SLIDER to set("set turn change adjust put up down percent slider postavi stavi podesi smanji pojacaj posto"),
         Tools.SET_ALARM to set("set alarm wake up get create add make postavi stavi namesti navij alarm budilnik probudi"),
         Tools.SET_TIMER to set("set start timer time create make countdown postavi stavi namesti pokreni tajmer"),

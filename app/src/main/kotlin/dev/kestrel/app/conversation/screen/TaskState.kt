@@ -42,7 +42,7 @@ internal enum class TaskState {
         }
 
         fun of(phase: GoalPhase): TaskState = when (phase) {
-            GoalPhase.ACTING -> WORKING
+            GoalPhase.ACTING, GoalPhase.WAITING -> WORKING
             GoalPhase.ASKING, GoalPhase.HANDED_OVER -> WAITING_FOR_YOU
             GoalPhase.PAUSED, GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> PAUSED
         }
@@ -74,6 +74,9 @@ internal object TaskWords {
         view.goal == GoalPhase.HANDED_OVER -> GOES_ON_AFTER_STEP
         else -> "Now: ${view.doing ?: NEXT_STEP}"
     }
+
+    /** What the task waits for, over Stop and Continue, whose Continue ends the wait early. */
+    fun waiting(view: ConversationView): String = "${view.waiting.orEmpty()}. Continue goes on now."
 
     /** Why the task is paused, in words that the owner can check against what he did. */
     fun paused(hold: GoalHold?): String = when (hold) {

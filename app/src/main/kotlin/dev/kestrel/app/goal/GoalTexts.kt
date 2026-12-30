@@ -43,5 +43,6 @@ internal object GoalTexts {
     const val STOP = "Stop"
     const val OPEN = "Open"
     const val CONTINUE = "Continue"
+    const val GO_ON = "Go on now"
     const val CANCEL = "Cancel"
 }

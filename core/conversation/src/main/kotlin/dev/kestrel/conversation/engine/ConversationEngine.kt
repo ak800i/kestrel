@@ -92,7 +92,8 @@ import kotlinx.coroutines.launch
  * on the clock that counts the phone's sleep ([ConversationClock.sinceBootMillis]): before it handles any message, an
  * input and a signal too, the loop ends every timer whose deadline has passed, and a coroutine's `delay`, which stops
  * while the phone sleeps, only wakes it; [timers] says how each timer ends, which in release builds is always at its
- * deadline ([TimerSource.REAL]), and a device test's source may hold a timer until the test ends it. Work that the
+ * deadline ([TimerSource.REAL]), and a device test's source may hold a timer until the test ends it; [alarm] wakes the phone
+ * for the end of a wait for a time that the owner named (main spec 11.7). Work that the
  * machine waits for gets its end on every path, also when its effect failed. Outputs are shown in order; each is taken
  * by its channels as the engine emits it (`OwnerChannel.take`), so that a stop of Kestrel's speech drops the outputs
  * that wait behind the one that plays (plan 7B's decision 10; plan 7F), and the end of a final reply's `show` is the
@@ -136,6 +137,7 @@ class ConversationEngine(
     private val machine: ConversationMachine = ConversationMachine { ConversationId.random() },
     private val onStep: (ConversationEvent, ConversationState, MachineStep) -> Unit = { _, _, _ -> },
     private val timers: TimerSource = TimerSource.REAL,
+    private val alarm: WakeAlarm = WakeAlarm.NONE,
     private val mayTalk: () -> Boolean = { true },
 ) {
     private sealed interface Message {
@@ -636,6 +638,8 @@ class ConversationEngine(
         state = step.state
         // Before the step's own words and questions, which never wait behind progress (spec 8.9).
         if (!acts()) narrating?.cancel()
+        // The end of a wait that is over changes nothing, but its alarm would still wake the phone.
+        if (state.goal?.phase != GoalPhase.WAITING) deadlines.remove(Timer.WAIT)?.wake?.cancel()
         // Before any write of this step is queued: a pending "Delete all" keeps every conversation that is open meanwhile.
         step.state.id?.let { id -> synchronized(keeping) { keeping.forEach { it += id } } }
         try {
@@ -690,6 +694,11 @@ class ConversationEngine(
                 effect.act?.let(::actedFor)
                 owner.endHandOver(effect.number, effect.end)
             }
+            is ConversationEffect.EndWait -> {
+                effect.act?.let(::actedFor)
+                owner.endWait(effect.number, effect.end)
+            }
+            is ConversationEffect.RetimeWait -> owner.retimeWait(effect.number)
             is ConversationEffect.AskContinueGoal -> askContinue(effect.ask)
             ConversationEffect.CancelContinueQuestion -> continueJob?.cancel()
             is ConversationEffect.Output -> emit(effect.output, effect.forOwner)
@@ -789,7 +798,7 @@ class ConversationEngine(
         goal.command = effect.command
         effect.input?.let { goal.options = it.options }
         (effect.input?.id ?: effect.tap)?.let(goal::actedFor)
-        val plan = plan(id, goal, record.request, effect.cause)
+        val plan = plan(id, goal, record.request, effect.cause, effect.waitsUntil)
         effect.steer?.let { steer(id, goal, SteeringMessage.of(it.text, it.channel)) }
         roundStep = null
         roundDoing = null
@@ -1073,9 +1082,17 @@ class ConversationEngine(
     }
 
     // Only a wake-up: a coroutine's delay does not count the time that the phone sleeps, so the loop reads the deadline.
-    private fun wake(timer: Timer, number: Int, at: Long): Job = scope.launch {
-        delay(at - clock.sinceBootMillis())
-        inbox.trySend(Message.Wake(timer, number))
+    // The alarm of a wait for a time goes with the job.
+    private fun wake(timer: Timer, number: Int, at: Long): Job {
+        val job = scope.launch {
+            delay(at - clock.sinceBootMillis())
+            inbox.trySend(Message.Wake(timer, number))
+        }
+        if (timer == Timer.WAIT) {
+            val takeBack = alarm.set(at) { inbox.trySend(Message.Wake(timer, number)) }
+            job.invokeOnCompletion { takeBack() }
+        }
+        return job
     }
 
     // Every timer whose deadline has passed ends, the earliest first; the end of an older timer changes nothing. A held
@@ -1193,7 +1210,7 @@ class ConversationEngine(
         dirty = true
     }
 
-    private fun plan(id: ConversationId, goal: RunningGoal, text: String, resume: ResumeCause?): RoundPlan = RoundPlan(
+    private fun plan(id: ConversationId, goal: RunningGoal, text: String, resume: ResumeCause?, waitsUntil: Long? = null): RoundPlan = RoundPlan(
         record = records[goal.record - 1],
         earlier = records.take(goal.record - 1),
         text = text,
@@ -1207,6 +1224,7 @@ class ConversationEngine(
         waiting = goal.inbox.pending().size,
         stored = ::stored,
         model = state.model,
+        waitsUntil = waitsUntil,
     )
 
     private fun load(snapshot: ConversationSnapshot) {
@@ -1476,6 +1494,7 @@ class ConversationEngine(
             waitsBehindCommand = own && roundBehindCommand && current.goal?.phase in WORKING,
             model = current.model,
             doing = roundDoing?.takeIf { own && current.goal?.phase == GoalPhase.ACTING },
+            waiting = current.goal?.takeIf { it.phase == GoalPhase.WAITING }?.wait?.words,
         )
     }
 
@@ -1490,9 +1509,9 @@ class ConversationEngine(
         const val MAX_OUTCOMES = 16
 
         // The waits that [endWait] ends, the open question's first.
-        private val WAITS = listOf(Timer.QUESTION, Timer.HAND_OVER)
+        private val WAITS = listOf(Timer.QUESTION, Timer.HAND_OVER, Timer.WAIT)
 
         // The phases in which a goal works and the bar shows its step.
-        private val WORKING = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER)
+        private val WORKING = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER, GoalPhase.WAITING)
     }
 }

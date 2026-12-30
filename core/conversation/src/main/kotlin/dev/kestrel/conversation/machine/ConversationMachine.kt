@@ -3,6 +3,7 @@ package dev.kestrel.conversation.machine
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.QuestionKind
@@ -44,7 +45,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             is ConversationEvent.ReplyShown -> MachineStep(if (state.replying == event.command) state.copy(replying = null) else state)
             is ConversationEvent.OwnerLeft -> GoalRules.ownerLeft(state, event.output)
             is ConversationEvent.TimerEnded ->
-                if (event.timer == Timer.QUIET) quietEnded(state, event.number) else GoalRules.timerEnded(state, event.timer, event.number)
+                if (event.timer == Timer.QUIET) quietEnded(state, event.number) else GoalRules.timerEnded(state, event.timer, event.number, now)
             is ConversationEvent.Composing -> GoalRules.composing(state.copy(composing = event.active))
             is ConversationEvent.Awaiting -> MachineStep(state.copy(awaiting = event.active))
             is ConversationEvent.Voice -> GoalRules.voice(state, event.on)
@@ -141,6 +142,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
         return when (goal.phase) {
             GoalPhase.ACTING, GoalPhase.ASKING -> MachineStep(state, listOf(ConversationEffect.SteerGoal(text, input.channel)))
             GoalPhase.HANDED_OVER -> refuse(state, ConversationTexts.finishHandOverFirst(input.channel))
+            GoalPhase.WAITING -> MachineStep(state, listOf(ConversationEffect.SteerGoal(text, input.channel))).then { GoalRules.endWait(it, WaitEnd.SPOKE, now, OwnerAct(input)) }
             GoalPhase.PAUSED -> refuse(state, ConversationTexts.ANSWER_CONTINUE_FIRST)
             GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> GoalRules.resume(state, goal, input, text, now)
         }
@@ -171,6 +173,10 @@ class ConversationMachine(private val ids: () -> ConversationId) {
                     ConversationEffect.AddLine(state.openId, goal.record, LineKind.OWNER_CONTINUED, ConversationTexts.CONTINUE_WORD, channel),
                 ),
             )
+            GoalPhase.WAITING -> MachineStep(
+                state,
+                listOf(ConversationEffect.AddLine(state.openId, goal.record, LineKind.OWNER_CONTINUED, ConversationTexts.CONTINUE_WORD, channel)),
+            ).then { GoalRules.endWait(it, WaitEnd.GO_ON, now, OwnerAct(input)) }
             GoalPhase.PAUSED -> GoalRules.resumePaused(state, goal, OwnerAct(input), channel, now)
             GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> GoalRules.resume(state, goal, input, steer = null, now = now)
         }

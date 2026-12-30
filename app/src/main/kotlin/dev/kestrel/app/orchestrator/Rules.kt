@@ -793,7 +793,7 @@ object Rules {
     private fun soundsHeard(before: State, step: Step): Step {
         val given = step.effects.filterIsInstance<Effect.Converse>().filter { it.heard != null }.map { it.intent }
         val last = given.lastOrNull()
-        val corrects = last is InputIntent.Command && before.goalWorks && InputIntent.Stop !in given
+        val corrects = last is InputIntent.Command && (before.goalWorks || before.goal == GoalPhase.WAITING) && InputIntent.Stop !in given
         val answered = last == InputIntent.Stop || corrects || step.effects.any { it is Effect.Say }
         return if (last == null || answered || !step.state.sounds) step else step.then { say(it, Reply.Heard, cue = Cue.HEARD) }
     }

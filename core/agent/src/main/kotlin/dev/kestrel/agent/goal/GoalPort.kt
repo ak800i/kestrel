@@ -126,6 +126,11 @@ sealed interface TraceEntry {
         override fun toString(): String = "AppUsed(label=${label.length} chars, package=${packageName.length} chars)"
     }
 
+    /** A wait for a time of the owner's ended (spec 11.4), in Kestrel's own words: "Waited until 14:33". */
+    data class Waited(val text: String) : TraceEntry {
+        override fun toString(): String = "Waited(${text.length} chars)"
+    }
+
     /** A line of the ledger: what Kestrel did, in its own words (design D24 of sub-project 5). */
     data class Did(val line: String) : TraceEntry {
         override fun toString(): String = "Did(${line.length} chars)"

@@ -99,8 +99,10 @@ internal class Launches(private val run: TaskRun) {
      * Back to the task's app [front] (D12, D15): when it is not in front within the wait, Kestrel opens it as its launcher
      * icon opens it, through the launch check. Whether [front] is in front afterwards.
      */
-    suspend fun returnTo(front: String): Boolean {
-        if (run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)) return true
+    suspend fun returnTo(front: String): Boolean = run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS) || reopen(front)
+
+    /** Opens the task's app [front] again, as [returnTo] does when it did not come by itself. */
+    suspend fun reopen(front: String): Boolean {
         val before = run.fresh()
         val opened = (app(front) as? Launch.Go)?.let { open(it.launch).done } == true
         return if (opened) {
