@@ -44,8 +44,8 @@ class NotificationNewsTest {
     fun aGroupsMessageCountsForItsWriterOnly() {
         val news = news(from = "ana")
         val mila = NotificationMessage("Mila", "Ana is here", 1)
-        assertNull(news.posted(chat(mila, title = "Ana's birthday", group = true)))
-        assertEquals(listOf(ana("yes", 2)), news.posted(chat(mila, ana("yes", 2), title = "Ana's birthday", group = true))?.messages)
+        assertNull(news.posted(chat(mila, title = "Trip with Ana", group = true)))
+        assertEquals(listOf(ana("yes", 2)), news.posted(chat(mila, ana("yes", 2), title = "Trip with Ana", group = true))?.messages)
         assertNotNull("a chat that names the person only in its title", news.posted(chat(NotificationMessage("+381 60 000", "hello", 3), title = "Ana Petrović", key = "other")))
     }
 
