@@ -1,6 +1,7 @@
 package dev.kestrel.app.voice
 
 import android.Manifest
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -10,18 +11,26 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.MainActivity
+import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.listen.FilterNow
 import dev.kestrel.app.listen.HearingNow
 import dev.kestrel.app.listen.ListeningOptions
+import dev.kestrel.app.listen.ListeningService
+import dev.kestrel.app.listen.MediaSoundActivity
 import dev.kestrel.app.listen.PhoneOverMedia
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SpeakerMedia
+import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.voice.listen.MicCapture
 import dev.kestrel.voice.listen.MicrophoneWay
+import dev.kestrel.voice.models.Engine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,7 +52,7 @@ class OverMediaTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val options = MutableStateFlow(ListeningOptions())
     private val errors = CopyOnWriteArrayList<Throwable>()
-    private val overMedia = PhoneOverMedia(scope, options, SpeakerMedia.follow(context), { _, error -> errors += error })
+    private val overMedia = PhoneOverMedia(scope, options, SpeakerMedia.follow(context), VoiceTests.graph.soundConsent, { _, error -> errors += error })
 
     @Before
     fun onAnEmulatorWithTheMicrophone() {
@@ -115,8 +124,62 @@ class OverMediaTest {
         waitFor("no recording stays") { recordings(MediaRecorder.AudioSource.VOICE_COMMUNICATION).isEmpty() }
     }
 
+    /**
+     * The whole way of the filter, with Kestrel's own listening: the owner's yes, which the shell gives here in place of
+     * Android's question, the service's type, the media's sound, and the end of all of it.
+     */
     @Test
-    fun withTheSwitchOffTheUsualRecordingGoesOnWhileMediaPlays() {
+    fun theFilterGetsTheSoundWhileMediaPlaysAndGivesTheConsentBackWhenKestrelGoesOff() {
+        VoiceTests.assumeModels(Engine.VAD, Engine.KWS, Engine.ASR, Engine.TTS)
+        VoiceTests.grantListeningPermissions()
+        val graph = VoiceTests.graph
+        val listening = graph.listening
+        val stored = runBlocking { graph.settings.get(SettingKeys.LISTENING_OPTIONS) }
+        fun hearing(what: String, condition: (HearingNow) -> Boolean) =
+            assertTrue("$what: ${graph.overMedia.now.value}", VoiceTests.waitUntil(10_000) { condition(graph.overMedia.now.value) })
+        try {
+            DeviceAutomation.shell("appops set dev.kestrel PROJECT_MEDIA allow")
+            runBlocking { graph.settings.set(SettingKeys.LISTENING_OPTIONS, ListeningOptions(filterMedia = true)) }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                listening.send(Event.Toggle)
+                assertTrue("The voice session did not open", VoiceTests.waitUntil(60_000) { listening.sessionPhase.value == SessionPhase.READY })
+                withMedia {
+                    hearing("no consent yet") { it.filter == FilterNow.ASKS }
+                    val before = media()
+                    context.startActivity(MediaSoundActivity.intent(context))
+                    hearing("the filter works") { it.filter == FilterNow.WORKS }
+                    assertEquals("the media's volume, place and mode", before, media())
+                    assertEquals("the usual recording", MicrophoneWay.USUAL, graph.overMedia.now.value.way)
+                    val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    assertTrue("the service's type", checkNotNull(serviceTypes()) and type == type)
+                    // It has had the time to notice zeros, which the emulator would give without the sound.
+                    Thread.sleep(7_000)
+                    assertEquals(FilterNow.WORKS, graph.overMedia.now.value.filter)
+                }
+                hearing("nothing plays") { it.filter == FilterNow.OFF }
+                assertTrue("the consent lasts for the next song", graph.soundAllowed.value)
+                withMedia { hearing("the next song") { it.filter == FilterNow.WORKS } }
+            }
+        } finally {
+            try {
+                VoiceTests.stopListening()
+            } finally {
+                DeviceAutomation.shell("appops set dev.kestrel PROJECT_MEDIA default")
+                runBlocking { graph.settings.set(SettingKeys.LISTENING_OPTIONS, stored) }
+            }
+        }
+        assertTrue("the consent is given back", VoiceTests.waitUntil(5_000) { !graph.soundAllowed.value })
+        assertFalse(DeviceAutomation.shell("dumpsys media_projection").contains("dev.kestrel"))
+    }
+
+    private fun serviceTypes(): Int? {
+        var types: Int? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { types = ListeningService.running()?.foregroundServiceType }
+        return types
+    }
+
+    @Test
+    fun withTheSwitchesOffTheUsualRecordingGoesOnWhileMediaPlays() {
         ActivityScenario.launch(MainActivity::class.java).use {
             val capture = MicCapture(context, overMedia = overMedia)
             capture.start(onFrame = {}, onError = { errors += it })

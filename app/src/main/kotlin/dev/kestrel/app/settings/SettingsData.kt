@@ -92,6 +92,12 @@ interface SettingsData {
     /** How Kestrel hears the owner over the phone's own sound right now (design spec, section 8.11). */
     val hearingNow: Flow<HearingNow> get() = flowOf(HearingNow())
 
+    /** Whether Kestrel is on, without which Android gives it no sound of other apps. */
+    val kestrelOn: Flow<Boolean> get() = flowOf(false)
+
+    /** Whether the owner lets Kestrel take the phone's own sound now. */
+    val soundAllowed: Flow<Boolean> get() = flowOf(false)
+
     /** The options of the instant commands (design spec, sections 9.5, 9.8 and 15). */
     val commandOptions: Flow<CommandOptions>
 
@@ -391,6 +397,10 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     }
 
     override val hearingNow: Flow<HearingNow> get() = graph.overMedia.now
+
+    override val kestrelOn: Flow<Boolean> get() = graph.listening.kestrelOn
+
+    override val soundAllowed: Flow<Boolean> get() = graph.soundAllowed
 
     override val commandOptions: Flow<CommandOptions> = graph.settings.observe(SettingKeys.COMMANDS)
 

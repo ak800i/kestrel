@@ -40,7 +40,8 @@ import kotlin.math.abs
  *
  * While the recording runs, [overMedia] may ask for another way to record (section 8.11): the source VOICE_COMMUNICATION, still
  * not privacy-sensitive. [ChangingFrames] then changes the recording without losing a word, and comes back to the usual one when
- * that way fails or Android silences it. The earbuds' microphone always records in the usual way.
+ * that way fails or Android silences it. The earbuds' microphone always records in the usual way. Or [overMedia] gives the
+ * phone's own sound, which [FilteredFrames] takes out of the recording.
  *
  * Any thread may call [start] and [stop], except the microphone's own thread.
  */
@@ -55,6 +56,7 @@ class MicCapture(
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
     private var frames: ChangingFrames? = null
+    private var filtering: FilteredFrames? = null
     private var background: ExecutorService? = null
 
     @Volatile
@@ -195,8 +197,10 @@ class MicCapture(
             refused = overMedia::refused,
         )
         frames = changing
+        val filtered = FilteredFrames(changing, overMedia::played, filtered = overMedia::filtered, failed = overMedia::filterFailed)
+        filtering = filtered
         threads.start(
-            source = changing,
+            source = filtered,
             onFrame = { frame ->
                 measure(frame)
                 onFrame(frame)
@@ -291,6 +295,8 @@ class MicCapture(
             }
             steps.attempt { frames?.close() ?: recording.close() }
             frames = null
+            steps.attempt { filtering?.close() }
+            filtering = null
             // It ends once the changes that wait for it are done.
             synchronized(lock) { background.also { background = null } }?.shutdown()
             steps.attempt { overMedia.stopped() }

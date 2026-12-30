@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  * name must come first, because the caller's voice can come through the speaker. [earbudMicrophone]: Kestrel records
  * with a connected Bluetooth headset's microphone. [offerToAsk]: an unnamed "open" phrase that is clearly a task gets the
  * "Ask Kestrel?" offer (section 22.7.2). [callMicrophone]: while the phone's loudspeaker plays media, Kestrel records in the
- * call microphone's mode. A fresh install, a value that this version cannot read, and a value stored before
+ * call microphone's mode. [filterMedia]: it takes the media's sound out of the recording. A fresh install, a value that this version cannot read, and a value stored before
  * a choice existed give the defaults.
  */
 @Serializable
@@ -21,4 +21,5 @@ data class ListeningOptions(
     val earbudMicrophone: Boolean = false,
     val offerToAsk: Boolean = true,
     val callMicrophone: Boolean = false,
+    val filterMedia: Boolean = false,
 )

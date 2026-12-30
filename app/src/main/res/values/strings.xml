@@ -55,6 +55,8 @@
     <string name="about_licence_hclust_summary">The licence of the clustering code in sherpa-onnx</string>
     <string name="about_licence_scowl">SCOWL\'s licences</string>
     <string name="about_licence_scowl_summary">The licences of the word list that checks a new name for Kestrel</string>
+    <string name="about_licence_speexdsp">SpeexDSP\'s licence</string>
+    <string name="about_licence_speexdsp_summary">For the filter of the sound that the phone plays</string>
     <string name="about_reading">Reading the text…</string>
     <string name="about_briefing">What Kestrel tells the model</string>
     <string name="about_briefing_summary">The instructions and the tools that every request to the model carries</string>

@@ -18,6 +18,9 @@ interface OverMedia {
     /** The way that a running recording should record now. The recording reads it before each frame and follows it. */
     val wanted: MicrophoneWay
 
+    /** The phone's own sound, which the recording takes out of what it hears, or null. The recording reads it before each frame. */
+    val played: PlayedSound? get() = null
+
     /** A recording started, which records in the usual way first. */
     fun started()
 
@@ -29,6 +32,12 @@ interface OverMedia {
      * another app, so it records in the usual way until [wanted] has changed and come back. [error] is null for the last.
      */
     fun refused(way: MicrophoneWay, error: Exception?)
+
+    /** Taking [played] out made the recording quieter by [reduction] decibels in the last seconds. It comes twice a second. */
+    fun filtered(reduction: Float) = Unit
+
+    /** [played] cannot be taken out, and the recording goes on as it is. */
+    fun filterFailed(error: Throwable) = Unit
 
     /** The recording stopped. */
     fun stopped()

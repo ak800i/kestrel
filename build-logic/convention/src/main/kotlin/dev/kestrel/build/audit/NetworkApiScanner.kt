@@ -107,6 +107,17 @@ object InstallSessionRules {
 }
 
 /**
+ * With the owner's consent Kestrel takes the sound that the phone plays, never the screen's picture (design spec, sections 8.11
+ * and 13.2), and Android gives an app the picture only through a virtual display of the consent. So no class may make one, and
+ * no rule excepts one.
+ */
+object ScreenPictureRules {
+    private const val PROJECTION = "android/media/projection/MediaProjection"
+
+    fun scanner() = NetworkApiScanner(isType = { false }) { owner, name, _ -> owner == PROJECTION && name == "createVirtualDisplay" }
+}
+
+/**
  * Finds references to network APIs in compiled JVM classes: to the types that [isType] names, and to the calls that
  * [isCall] names by their owner, name and descriptor.
  */

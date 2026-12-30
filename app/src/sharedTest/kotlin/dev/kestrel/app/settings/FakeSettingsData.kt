@@ -30,6 +30,8 @@ internal class FakeSettingsData : SettingsData {
     override val testMode = MutableStateFlow(true)
     override val listening = MutableStateFlow(ListeningOptions())
     override val hearingNow = MutableStateFlow(HearingNow())
+    override val kestrelOn = MutableStateFlow(false)
+    override val soundAllowed = MutableStateFlow(false)
     override val commandOptions = MutableStateFlow(CommandOptions())
     override val version = "9.9.9 (99)"
     override var providers: ProviderData? = null

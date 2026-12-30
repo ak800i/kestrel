@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import dev.kestrel.app.customization.screen.CustomizationsActivity
+import dev.kestrel.app.listen.MediaSoundActivity
 import dev.kestrel.app.providers.AndroidLocalNetworkAccess
 import dev.kestrel.app.settings.ModelCheck
 import dev.kestrel.app.settings.PageRequest
@@ -141,6 +142,8 @@ class MainActivity : ComponentActivity() {
             // the second, and only the owner's tap on its page opens it (D57).
             SetupAction.ALL_FILES_ACCESS -> startActivity(FileAccess(this).allFilesPage())
             SetupAction.INSTALLER_ACCESS -> startActivity(FileAccess(this).installerPage())
+            // Section 8.11: Android's question for the phone's own sound.
+            SetupAction.MEDIA_SOUND -> startActivity(MediaSoundActivity.intent(this))
             SetupAction.EARBUDS_PERMISSION_ONCE -> permissions.askOnce(Manifest.permission.BLUETOOTH_CONNECT)
         }
     }

@@ -109,6 +109,7 @@ import dev.kestrel.app.listen.ListeningAfterUpdate
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningSetting
+import dev.kestrel.app.listen.MediaSound
 import dev.kestrel.app.listen.ModeMemory
 import dev.kestrel.app.listen.NameCheck
 import dev.kestrel.app.listen.NameEngines
@@ -119,8 +120,10 @@ import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.OtherAudioWatch
 import dev.kestrel.app.listen.OwnName
 import dev.kestrel.app.listen.OwnedBar
+import dev.kestrel.app.listen.OwnersConsent
 import dev.kestrel.app.listen.PhoneOverMedia
 import dev.kestrel.app.listen.PhoneStateGrant
+import dev.kestrel.app.listen.PlaybackConsent
 import dev.kestrel.app.listen.PreviousExit
 import dev.kestrel.app.listen.ProblemNotifications
 import dev.kestrel.app.listen.ScreenBoostWords
@@ -130,6 +133,7 @@ import dev.kestrel.app.listen.SessionListener
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SessionRenewal
 import dev.kestrel.app.listen.SettingsOpener
+import dev.kestrel.app.listen.SoundOfferNotification
 import dev.kestrel.app.listen.SpeakerMedia
 import dev.kestrel.app.listen.StopReason
 import dev.kestrel.app.listen.StoredMode
@@ -1331,13 +1335,21 @@ class AppGraph(context: Context) {
             offers = CardOffers(cardDesk, scope) { event -> listening.send(event) },
             // Section 22.7.4: the offers' counts in the activity log, without words.
             noteOffer = { note -> logs.post(ActivityEvent(ActivityKind.NOTE, note.text), scope) },
-        ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers)
+        ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers).also(::followSound)
     }
 
     /** How Kestrel hears its owner while the phone plays, for the voice session's microphone and a lesson's (section 8.11). */
     internal val overMedia: PhoneOverMedia by lazy {
-        PhoneOverMedia(scope, listening.currentOptions, SpeakerMedia.follow(appContext), reportFailure)
+        PhoneOverMedia(scope, listening.currentOptions, SpeakerMedia.follow(appContext), soundConsent, reportFailure)
     }
+
+    internal val soundConsent: OwnersConsent by lazy { PlaybackConsent(appContext, ListeningService::shareSound, reportFailure) { mediaSound.lost() } }
+
+    /** When Kestrel asks the owner for the phone's own sound (section 8.11). */
+    internal val mediaSound: MediaSound by lazy { MediaSound(soundConsent, SoundOfferNotification(appContext)) }
+
+    /** Whether the owner lets Kestrel take the phone's own sound now. */
+    internal val soundAllowed: StateFlow<Boolean> get() = soundConsent.given
 
     private fun boostWordSource(names: CalledNames) = BoostWordSource(LauncherAppLabels(appContext), ownerNames, names.own, reportFailure)
 
@@ -1433,6 +1445,11 @@ class AppGraph(context: Context) {
             listening.send(Event.OtherAudio(playing))
         }
         scope.launch { listening.kestrelOn.collect(otherAudio::watch) }
+    }
+
+    private fun followSound(listening: Listening) {
+        val main = CoroutineScope(scope.coroutineContext + Dispatchers.Main)
+        mediaSound.follow(main, listening.currentOptions.map { it.filterMedia }, listening.kestrelOn, overMedia.now)
     }
 
     /**
