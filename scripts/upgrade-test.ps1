@@ -45,6 +45,8 @@ param(
     [Parameter(Mandatory = $true, Position = 0)][string]$From,
     [Parameter(Mandatory = $true, Position = 1)][string]$To,
     [Parameter(Mandatory = $true)][string]$FixtureApp,
+    [string]$Serial,
+    [switch]$SelfUpdate,
     [ValidateSet('Release', 'Debug')][string]$Signer = 'Release',
     [Nullable[int]]$WatchIntervalMinutes,
     [switch]$ProofInterval
@@ -56,6 +58,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-UpgradeTestSerial) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+if ($Serial -and $Serial -cne (Get-UpgradeTestSerial)) { throw 'The upgrade test accepts only its disposable emulator.' }
+if ($SelfUpdate -and $Signer -ne 'Release') { throw 'An in-app update needs published releases.' }
 Use-KestrelToolchain
 # avdmanager, apksigner and keytool run on the build's JDK.
 Use-KestrelJdk
@@ -223,6 +227,84 @@ function Wait-FieldHolds([string]$Label, [string]$Text) {
 # page's content.
 function Open-Page([string]$Page) {
     Invoke-Device @('shell', 'am', 'start', '-W', '--activity-clear-task', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
+}
+
+function Assert-ListeningChoices([switch]$Choose) {
+    Open-Page 'NAME'
+    if ($Choose) { Invoke-Tap 'Montana' }
+    if (-not (Test-UiTextHeld (Read-ScrolledPage) 'Kestrel now answers to "Montana"')) { throw 'The chosen name was not saved.' }
+    Open-Page 'LISTENING'
+    $option = 'Use the earbud microphone'
+    if ($Choose) { Invoke-Tap $option }
+    $screens = Read-ScrolledPage
+    if (-not ($screens | Where-Object { (Get-UiSwitchState $_ $option) -eq 'on' })) {
+        throw 'The earbud microphone was not on.'
+    }
+    'listening: Montana, earbud microphone on'
+}
+
+function Assert-MusicAndLogs {
+    Open-Page 'OVER_MUSIC'
+    Wait-Shown 'Hearing you over music'
+    $screens = Read-ScrolledPage
+    foreach ($option in "Use the phone's call microphone mode", 'Filter out the sound that the phone plays') {
+        if (-not ($screens | Where-Object { (Get-UiSwitchState $_ $option) -eq 'off' })) { throw "Not off: $option" }
+    }
+    Invoke-Tap 'Compare'
+    $response = Read-ScreenUntil {
+        param($screen)
+        (Test-UiTextHeld $screen 'The comparison ended early') -or (Test-UiTextHeld $screen "The phone's speaker plays nothing")
+    } 30
+    if (Test-UiTextHeld $response 'The comparison ended early') { 'Compare opened and ended early on the emulator without speech models.' }
+    elseif (Test-UiTextHeld $response "The phone's speaker plays nothing") { 'Compare opened and detected no music.' }
+    else { throw 'Compare did not respond.' }
+    'hearing over music: both off'
+    Open-Page 'ACTIVITY_LOG'
+    Wait-Shown 'Activity log'
+    Open-Page 'NETWORK_LOG'
+    Wait-Shown 'Network log'
+    'both logs opened'
+}
+
+function Invoke-SelfUpdate([string]$Version) {
+    Invoke-Device @('shell', 'appops', 'set', 'dev.kestrel', 'REQUEST_INSTALL_PACKAGES', 'allow') | Out-Null
+    Open-Page 'ABOUT'
+    $check = Wait-Node 'Check for updates'
+    if (-not $check) { throw 'The update check is missing.' }
+    $start = Get-Date
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Invoke-Device @('shell', 'input', 'tap', "$($check.X)", "$($check.Y)") | Out-Null
+    $notes = "What's new in $Version"
+    $offer = Read-ScreenUntil { param($screen) Get-UiNodeCentre -Dump $screen -Text $notes } 60
+    $where = Get-UiNodeCentre -Dump $offer -Text $notes
+    if (-not $where) { throw 'Kestrel did not offer the expected update.' }
+    $offered = $watch.Elapsed.TotalSeconds
+    Invoke-Device @('shell', 'input', 'tap', "$($where.X)", "$($where.Y)") | Out-Null
+    $shown = Read-ScreenUntil { param($screen) Test-UiTextHeld $screen "Hide what's new" } 30
+    if (-not (Test-UiTextHeld $shown "Hide what's new")) { throw 'Update notes did not open.' }
+    $read = $watch.Elapsed.TotalSeconds
+    Invoke-Tap "Hide what's new"
+    $update = Wait-Node 'Update'
+    if (-not $update) { throw 'Missing Update button.' }
+    $download = $watch.Elapsed.TotalSeconds
+    Invoke-Device @('shell', 'input', 'tap', "$($update.X)", "$($update.Y)") | Out-Null
+    $button = Wait-UpgradeValue { Get-UpgradeInstallerButton (Read-Screen) } { param($place) $null -ne $place } 300
+    if (-not $button) { throw 'The Android installer did not offer Update.' }
+    $confirm = $watch.Elapsed.TotalSeconds
+    Invoke-Device @('shell', 'input', 'tap', "$($button.X)", "$($button.Y)") | Out-Null
+    $installed = Wait-UpgradeValue {
+        (Invoke-Device @('shell', 'dumpsys', 'package', 'dev.kestrel')) -match "(?m)^\s*versionName=$([regex]::Escape($Version))\s*$"
+    } { param($ok) $ok } 120
+    if (-not $installed) { throw 'Android did not install the new version.' }
+    $end = $watch.Elapsed.TotalSeconds
+    'self-update: check {0:HH:mm:ss}, offer {1:N1}s, notes {2:N1}s, download to installer {3:N1}s, confirmation to install {4:N1}s, total {5:N1}s' -f $start, $offered, $read, ($confirm - $download), ($end - $confirm), $end
+    $base = (Invoke-Device @('shell', 'pm', 'path', 'dev.kestrel')).Trim() -replace '^package:', ''
+    if ($base -notmatch '^/data/app/[\w.+/=-]+/base\.apk$' -or
+        (Invoke-Device @('shell', 'sha256sum', $base)).Split(' ')[0] -ne (Get-FileHash -LiteralPath $toApk).Hash) {
+        throw 'Installed APK does not match the published universal APK.'
+    }
+    'installed APK matches the published universal APK'
+    Invoke-Device @('shell', 'appops', 'set', 'dev.kestrel', 'REQUEST_INSTALL_PACKAGES', 'default') | Out-Null
 }
 
 # The grouped settings page can put the Safety entry below the first screen.
@@ -662,7 +744,7 @@ function Stop-UpgradeTestEmulator($Emulator, [bool]$Kill) {
     $processes = @(Get-CimInstance Win32_Process)
     $tree = @(Get-ProcessTree $processes $Emulator.Id) + @(Get-EmulatorProcess $UpgradeTestAvd)
     $tree = @($tree | Sort-Object ProcessId -Unique)
-    if ($Kill) { Invoke-Device @('emu', 'kill') -Seconds 30 -AllowFailure | Out-Null }
+    if ($Kill) { & "$PSScriptRoot\stop-emulator.ps1" -Serial $serial | Out-Host }
     $left = Wait-UpgradeValue { Get-RunningProcess $tree } { param($running) -not $running } $(if ($Kill) { 60 } else { 0 })
     foreach ($process in @($left | Where-Object { $_ })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
     Wait-UpgradeValue { Get-RunningProcess $tree } { param($running) -not $running } 30 | Where-Object { $_ }
@@ -755,12 +837,16 @@ try {
         $problems = @(Get-UpgradeOldCustomizationsChange $oldCustomizations)
         if ($problems.Count) { throw "The old release's customizations are not complete: $($problems -join '; ')" }
     }
+    $hasName = [version]$versions[0].VersionName -ge [version]'1.8.0'
+    if ($hasName) { Assert-ListeningChoices -Choose }
     $recordBefore = Get-StubRecord $stub
     "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized), of the chat model: $($recordBefore.Chats)"
 
     # The new release over it.
     Invoke-Device @('logcat', '-c') | Out-Null
-    if ((Invoke-Device @('install', '-r', $toApk) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
+    if ($SelfUpdate) {
+        Invoke-SelfUpdate $versions[1].VersionName
+    } elseif ((Invoke-Device @('install', '-r', $toApk) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
     # As after every install of the scripts (Install-DeviceApk in scripts\lib\Kestrel.ps1).
     $unsynced = Invoke-DeviceSync -Serial $serial
     if ($unsynced) { throw "$unsynced after the install." }
@@ -783,6 +869,8 @@ try {
         if ($access -ne 'Restricted') { throw 'Network access must be Restricted after the update.' }
     }
     $recordRead = Get-StubRecord $stub
+    if ($hasName) { Assert-ListeningChoices }
+    if ([version]$versions[1].VersionName -ge [version]'1.9.0') { Assert-MusicAndLogs }
     "requests before the new release's data was read: $($recordRead.Total - $recordBefore.Total)"
     $newMemory = Read-NewMemory
     "memory after: $(Format-NewMemory $newMemory)"

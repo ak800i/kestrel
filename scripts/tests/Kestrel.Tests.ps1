@@ -1483,6 +1483,15 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
         @($calls) | Should -BeExactly @('emu avd name', 'shell sync', 'emu kill', 'devices')
     }
 
+    It 'syncs the disposable emulator only when its console name and reserved port agree' {
+        Mock Invoke-TimedProcess -ParameterFilter { "$ArgumentList" -like '* emu avd name' } {
+            [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "kestrel-release-test`r`nOK" }
+        }
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -Not -BeNullOrEmpty
+        Stop-KestrelEmulator -Serial 'emulator-5580' | Should -BeNullOrEmpty
+        @($calls) | Should -BeExactly @('shell sync', 'emu kill', 'devices')
+    }
+
     It 'reports <kind> instead of treating completion of the adb client as a delivered close' -ForEach @(
         @{ kind = 'a transport error'; code = 1; reply = ''; reason = 'adb exited 1' }
         @{ kind = 'a console refusal'; code = 0; reply = 'KO: arbitrary console text'; reason = 'the console refused the close' }

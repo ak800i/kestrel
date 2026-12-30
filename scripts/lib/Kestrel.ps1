@@ -1132,9 +1132,16 @@ function Wait-TestAvdBooted([string]$Name, [System.Diagnostics.Process]$Process)
 
 # The test AVD (an entry of Get-TestAvds) whose name the console of the emulator on $Serial answers to 'avd name' within
 # 30 s, or $null when it answers another name, such as zoran's, or none.
-function Get-EmulatorConsoleAvd([string]$Serial) {
+function Get-EmulatorConsoleAvd([string]$Serial, [switch]$ForClose) {
     $name = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList '-s', $Serial, 'emu', 'avd', 'name' -TimeoutSeconds 30
-    if ($name.Completed) { Get-AnsweredTestAvd $name.Output }
+    if (-not $name.Completed) { return }
+    $shared = Get-AnsweredTestAvd $name.Output
+    if ($shared -or -not $ForClose) { return $shared }
+    $answer = ConvertFrom-AvdNameAnswer $name.Output
+    if ($answer) {
+        $avd = Get-TestAvd -Name $answer
+        if ($avd.Disposable -and $Serial -ceq "emulator-$($avd.Port)") { return $avd }
+    }
 }
 
 # Why the emulator on $Serial was not closed when its console names no test AVD.
@@ -1222,7 +1229,7 @@ function Get-UnansweredEmulatorAdvice([string]$Serial, [string]$AvdName = 'the e
 # data, and the reason gives the one exception to the rule (Get-UnansweredEmulatorAdvice). Returns nothing when the
 # emulator's process has ended and adb lists its serial no more, and otherwise why not.
 function Stop-KestrelEmulator([string]$Serial) {
-    $avd = Get-EmulatorConsoleAvd -Serial $Serial
+    $avd = Get-EmulatorConsoleAvd -Serial $Serial -ForClose
     if (-not $avd) { return (Format-NotTestEmulator -Serial $Serial) }
     $name = $avd.Name
     $adb = Get-Adb

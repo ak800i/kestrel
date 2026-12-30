@@ -499,6 +499,15 @@ function Test-UpgradeFilesOff([string]$Dump) {
     $texts -ccontains 'Files on this phone' -and $texts -ccontains 'Off: Kestrel has no file tools.'
 }
 
+function Get-UpgradeInstallerButton([string]$Dump) {
+    foreach ($node in Get-UiDumpNodes $Dump) {
+        if ($node.GetAttribute('package') -match '^com\.(google\.)?android\.packageinstaller$' -and
+            $node.GetAttribute('enabled') -eq 'true' -and $node.GetAttribute('text') -eq 'Update') {
+            return Get-UiNodeCentre -Dump $node.OuterXml -Text 'Update'
+        }
+    }
+}
+
 function Test-UpgradeNoPermissionPage([string]$Log) {
     $starts = @($Log -split '\r?\n' | Where-Object { $_ -match '\bSTART u\d+ \{' })
     [bool]($starts -match 'cmp=dev\.kestrel/(?:dev\.kestrel)?\.app\.MainActivity\b') -and

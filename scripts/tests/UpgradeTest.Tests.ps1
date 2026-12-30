@@ -10,6 +10,13 @@ BeforeAll {
 }
 
 Describe 'The upgrade test' {
+    It 'accepts the update button only in the Android installer, not in the app' {
+        $page = '<hierarchy><node package="com.google.android.packageinstaller" text="Update" enabled="true" bounds="[10,20][30,40]"/></hierarchy>'
+        (Get-UpgradeInstallerButton $page).X | Should -Be 20
+        Get-UpgradeInstallerButton ($page.Replace('com.google.android.packageinstaller', 'dev.kestrel')) | Should -BeNullOrEmpty
+        Get-UpgradeInstallerButton ($page.Replace('true', 'false')) | Should -BeNullOrEmpty
+    }
+
     It 'reads a routine confirmation below the question and answer, not the question alone' {
         $first = '<hierarchy><node text="Save that as Upgrade views"/><node text="Your answer"/><node text="yes"/></hierarchy>'
         $last = '<hierarchy><node text="Saved the routine &apos;Upgrade views&apos;."/></hierarchy>'

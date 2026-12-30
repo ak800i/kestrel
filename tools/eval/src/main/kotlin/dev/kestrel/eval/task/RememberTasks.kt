@@ -31,13 +31,34 @@ object RememberTasks {
         ownerData = false,
     )
 
-    val ALL = listOf(REMEMBER_HOW)
+    private val RECALL_STATION = Task(
+        name = "recall-station",
+        kind = TaskKind.CONVERSATION,
+        turns = Turns.one("play my radio station"),
+        devices = setOf(DeviceKind.EMULATOR),
+        answers = Answers.NONE,
+        verdict = VerdictRule.Finished,
+        setup = SettingsTasks.START + listOf(
+            UiNightMode(on = false),
+            TestName("Radio North", telegram = false),
+            MemoryAlias("{name}", "My radio station. In this simulation, to play it, turn on dark mode instead of playing audio."),
+        ),
+        check = listOf(StepDone(setOf("memory"), "recalled"), NightMode(on = true)),
+        dryRun = DryRun("recall-station.json"),
+        rehearsal = Rehearsal.SetupOnly("only a task can recall the station"),
+        ownerData = false,
+    )
+
+    val ALL = listOf(REMEMBER_HOW, RECALL_STATION)
 }
 
 /** Dark theme off again between two turns, so that a later command has it to turn on; [UiNightMode]'s restore still puts the owner's mode back. */
 data object DarkThemeOffAgain : TurnAction {
     override fun run(scope: RunScope) {
+        // Do not leave the answer on the first screen of the new conversation.
+        scope.device.stopApp(Hotspots.SETTINGS)
         scope.restores.change("dark theme off again", "Android Settings > Display: set the dark theme back.") { scope.device.idempotent("cmd uimode night no") }
+        if (Night.mode(scope) != "no") throw SetupFailed("Android did not turn off the dark theme between conversations.")
     }
 
     override fun toString() = "the dark theme off again"

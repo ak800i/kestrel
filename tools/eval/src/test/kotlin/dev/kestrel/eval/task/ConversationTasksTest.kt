@@ -82,7 +82,14 @@ class ConversationTasksTest {
             val (bench, kestrel) = settingsBench()
             repeat(3) { kestrel.planned += FakeConversation.Command(asks = if (it == 1) asks else emptyList()) }
             val turnOn = kestrel.onInput
-            kestrel.onInput = { input -> turnOn(if (does && input == "spoken:do maple heron") "turn on dark mode" else input) }
+            kestrel.onInput = { input ->
+                if (input == "spoken:do maple heron") {
+                    assertEquals("The new conversation must not inherit the answer on the first screen", 2, bench.adb.commands.count { it == "am force-stop com.android.settings" })
+                    if (does) turnOn("turn on dark mode")
+                } else {
+                    turnOn(input)
+                }
+            }
             return bench to kestrel
         }
         val question = listOf("asking=yes-no confirming=none question=yes-no")
@@ -97,6 +104,23 @@ class ConversationTasksTest {
         // The dark theme of the first command is no proof of the third, and neither is a run without the question.
         assertEquals(Reason.CHECK, bench(question, does = false).first.run(RememberTasks.REMEMBER_HOW).reason)
         assertEquals(Reason.CHECK, bench(emptyList(), does = true).first.run(RememberTasks.REMEMBER_HOW).reason)
+    }
+
+    @Test
+    fun aParaphraseNeedsBothARecallAndTheActionSavedUnderAnotherName() {
+        val task = checkNotNull(Catalogue.find("recall-station"))
+        fun run(path: String, acted: Boolean): Reason {
+            val (bench, kestrel) = settingsBench()
+            kestrel.planned += FakeConversation.Command(end = "${FakeConversation.FINISHED} path=$path")
+            val turnOn = kestrel.onInput
+            kestrel.onInput = { if (acted) turnOn("turn on dark mode") }
+            val result = bench.run(task)
+            bench.assertPutBack()
+            return result.reason
+        }
+        assertEquals(Reason.OK, run("memory,open_settings,tap,finish", true))
+        assertEquals(Reason.CHECK, run("open_settings,tap,finish", true))
+        assertEquals(Reason.CHECK, run("memory,finish", false))
     }
 
     @Test

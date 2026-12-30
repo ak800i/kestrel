@@ -198,6 +198,8 @@ Passes when the first command prints nothing and the second prints the notes' pa
 
 ## 14. The pre-release, and the update from the previous release
 
+From 1.8.0 on, the test chooses Montana and turns on the earbud microphone before the update. It checks both choices afterwards. For a target of 1.9.0, it also checks that both new music switches are off, taps Compare and opens both logs. The disposable emulator has no speech models, so this checks the pages, not speech recognition. Give `-Serial emulator-5580` to name the disposable emulator explicitly. After publication, use the published universal APK for `-To` and add `-SelfUpdate` to test the app's own download and Android's confirmation instead of installing the update from the computer.
+
 For 1.5.0 and later the test checks Kestrel's All files access page without touching either button. It must print `all files access after: Off` and `permission pages opened: 0`. Android's activity log must show Kestrel starting after the update and no settings or permission page, even one that closed again.
 
 When the update first adds web access (from before 1.4.0 to 1.4.0 or later), the test also opens Network access without changing it. It must print `network access after: Restricted`. The test reads the selected option, not just the labels of the two choices.
