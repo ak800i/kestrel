@@ -92,18 +92,22 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
         SherpaSpeechDetector(models.file(VAD_MODEL))
     }
 
-    /** The keyword spotter, which also knows how the owner says the name when [name] has learned it. */
-    suspend fun keywordSpotter(checked: CheckedModels? = null, name: SpokenName = SpokenName()): KeywordSpotter = load(Engine.KWS, checked = checked) {
-        val spoken = KeywordLines.spellable(name, BpeVocab.pieces(models.file(KWS_TOKENS).readText()).toSet())
+    /** The keyword spotter, which hears each of [names] as Kestrel's name. */
+    suspend fun keywordSpotter(checked: CheckedModels? = null, names: List<SpokenName> = listOf(SpokenName())): KeywordSpotter = load(Engine.KWS, checked = checked) {
         SherpaKeywordSpotter(
             models.file(KWS_ENCODER),
             models.file(KWS_DECODER),
             models.file(KWS_JOINER),
             models.file(KWS_TOKENS),
             keywordsFile(),
-            KeywordLines.name(keywordTuning, spoken),
+            KeywordLines.names(names, keywordPieces(), keywordTuning),
         )
     }
+
+    private fun keywordPieces(): Set<String> = BpeVocab.pieces(models.file(KWS_TOKENS).readText()).toSet()
+
+    /** Whether the keyword model can spell [name], letters from a to z, in its word pieces (section 8.2). Throws when it cannot read them. */
+    suspend fun spells(name: String): Boolean = withContext(Dispatchers.IO) { KeywordLines.splits(name, keywordPieces()).isNotEmpty() }
 
     // sherpa-onnx reads keywords from a file, which holds only those that say nothing about the owner. An earlier build wrote
     // his spellings of the name into another file, which goes, with what a write of it left behind.

@@ -96,6 +96,7 @@ import dev.kestrel.app.listen.AndroidListeningConditions
 import dev.kestrel.app.listen.BoostWordBudget
 import dev.kestrel.app.listen.BoostWordSource
 import dev.kestrel.app.listen.CallActions
+import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.app.listen.EngineMemory
 import dev.kestrel.app.listen.FeedbackBar
 import dev.kestrel.app.listen.KokoroSpeed
@@ -107,12 +108,14 @@ import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningSetting
 import dev.kestrel.app.listen.ModeMemory
+import dev.kestrel.app.listen.NameCheck
 import dev.kestrel.app.listen.NameEngines
-import dev.kestrel.app.listen.NameKnowledge
 import dev.kestrel.app.listen.NamePhase
+import dev.kestrel.app.listen.NameStore
 import dev.kestrel.app.listen.NameTeacher
 import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.OtherAudioWatch
+import dev.kestrel.app.listen.OwnName
 import dev.kestrel.app.listen.OwnedBar
 import dev.kestrel.app.listen.PhoneStateGrant
 import dev.kestrel.app.listen.PreviousExit
@@ -262,6 +265,9 @@ object SettingKeys {
 
     /** How the owner says "Kestrel", as the page "Teach Kestrel your voice" learned it (design spec, section 8.3). */
     val LEARNED_NAME = SettingKey("learned-name", LearnedName.serializer(), LearnedName())
+
+    /** The name that the owner gave Kestrel beside "Kestrel", and how he says it (design spec, section 8.3). */
+    val OWN_NAME = SettingKey("own-name", OwnName.serializer(), OwnName())
 
     /** Kokoro's speed on this phone, measured at its first load for each model and install (sections 5.3 and 8.2). */
     val KOKORO_SPEED = SettingKey("kokoro-speed", KokoroSpeed.serializer(), KokoroSpeed())
@@ -921,6 +927,7 @@ class AppGraph(context: Context) {
 
                 override fun composing(active: Boolean) = conversations.composing(active)
             },
+            names = names::value,
         )
     }
 
@@ -1230,9 +1237,9 @@ class AppGraph(context: Context) {
                 override suspend fun open(microphone: Microphone, listener: SessionListener): Session {
                     // "Kestrel", the owner's names and the names of the apps that the launcher shows, read once in the
                     // background while the engines load (sections 8.3 and 8.5).
-                    val names = boostWordSource()
-                    // Read at each start, so that a lesson counts from the next one.
-                    val learned = nameKnowledge.current(reportFailure)
+                    // Read at each start, so that a lesson and a new name count from the next one.
+                    val called = nameStore.names.current(reportFailure)
+                    val names = boostWordSource(called)
                     return VoiceSession.open(
                         appContext,
                         voice,
@@ -1243,7 +1250,7 @@ class AppGraph(context: Context) {
                         boostWords = names::words,
                         // The labels on the screen before each utterance, from the newest snapshot (section 8.3).
                         screenWords = { screenLabels.words() },
-                        learnedName = learned,
+                        names = called,
                         // The owner's voice, read at each start, so that a change counts from the next one, and his speed at
                         // each reply.
                         // The page "Voice and speech" says when Kokoro did not load or was too slow.
@@ -1309,12 +1316,30 @@ class AppGraph(context: Context) {
         ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers)
     }
 
-    private fun boostWordSource() = BoostWordSource(LauncherAppLabels(appContext), ownerNames, reportFailure)
+    private fun boostWordSource(names: CalledNames) = BoostWordSource(LauncherAppLabels(appContext), ownerNames, names.own, reportFailure)
 
-    /** What Kestrel learned of how its owner says its name, while the speech models are those that learned it (section 8.3). */
-    internal val nameKnowledge: Flow<NameKnowledge> = settings.observe(SettingKeys.LEARNED_NAME)
-        .map { NameKnowledge.of(it, nameModels()) }
-        .flowOn(Dispatchers.IO)
+    /**
+     * Kestrel's names, with what it learned of how its owner says them while the speech models are those that learned it
+     * (section 8.3).
+     */
+    private val nameStore = object : NameStore {
+        override val names: Flow<CalledNames> = combine(settings.observe(SettingKeys.LEARNED_NAME), settings.observe(SettingKeys.OWN_NAME)) { learned, own ->
+            CalledNames.of(learned, own, nameModels())
+        }.flowOn(Dispatchers.IO)
+
+        override suspend fun keepLearned(learned: LearnedName) = settings.set(SettingKeys.LEARNED_NAME, learned)
+
+        override suspend fun keepOwn(own: OwnName) = settings.set(SettingKeys.OWN_NAME, own)
+    }
+
+    /** Kestrel's names now, for its own screen and the words typed there. */
+    internal val names: StateFlow<CalledNames> by lazy {
+        nameStore.names.catch { error -> report("Reading Kestrel's names", error) }.stateIn(scope, SharingStarted.Eagerly, CalledNames())
+    }
+
+    private suspend fun ordinaryWords(): Set<String> = withContext(Dispatchers.IO) {
+        appContext.assets.open(ENGLISH_WORDS).bufferedReader().useLines { it.toHashSet() }
+    }
 
     // Kestrel learns with the keyword spotter's model and the recogniser's.
     private fun nameModels(): String = models.manifest.fingerprint(setOf(Engine.KWS, Engine.ASR))
@@ -1323,12 +1348,19 @@ class AppGraph(context: Context) {
     internal val nameTeacher: NameTeaching by lazy {
         NameTeacher(
             scope = scope,
-            knowledge = nameKnowledge,
+            store = nameStore,
+            check = NameCheck(
+                ::ordinaryWords,
+                contacts = { withContext(Dispatchers.IO) { contacts.contacts()?.flatMap { it.names } } },
+                spells = voice::spells,
+            ),
+            ordinaryWords = ::ordinaryWords,
             models = { withContext(Dispatchers.IO) { nameModels() } },
-            store = { settings.set(SettingKeys.LEARNED_NAME, it) },
             lend = listening::lend,
             open = {
-                NameEngines.open(voice) { BoostWordBudget.combine(boostWordSource().words(), emptyList(), CommandVocabulary.BOOST) }
+                NameEngines.open(voice) {
+                    BoostWordBudget.combine(boostWordSource(nameStore.names.current(reportFailure)).words(), emptyList(), CommandVocabulary.BOOST)
+                }
             },
             microphone = { listening.microphones() },
             releasing = { block -> engineMemory.releasing(block) },
@@ -1492,5 +1524,8 @@ class AppGraph(context: Context) {
 
     private companion object {
         const val TAG = "Kestrel"
+
+        // SCOWL's small English word list (THIRD_PARTY_NOTICES.md), one word to a line, in small letters.
+        const val ENGLISH_WORDS = "english-words.txt"
     }
 }

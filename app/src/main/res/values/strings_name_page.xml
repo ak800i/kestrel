@@ -5,11 +5,11 @@
     <string name="setup_name_detail">So that Kestrel hears its name the way you say it. It takes about two minutes.</string>
     <string name="setup_open_name">Teach Kestrel</string>
 
-    <string name="name_not_taught">Kestrel listens for its name in its own way</string>
+    <string name="name_not_taught">Help Kestrel hear its name, or give it another one</string>
     <string name="name_taught">Heard %1$d of %2$d before, %3$d of %2$d now</string>
     <string name="name_model_changed">Kestrel has new speech models, so please teach it again</string>
 
-    <string name="name_intro">Say \"Kestrel\" eight times, alone and in short sentences, and then four sentences without it. Take your time. Kestrel finds out on this phone what makes it hear you.</string>
+    <string name="name_intro">Say \"%1$s\" eight times, alone and in short sentences, and then four sentences without it. Take your time. Kestrel finds out on this phone what makes it hear you.</string>
     <string name="name_privacy">What you say stays in memory, goes nowhere, and is dropped when you leave this page. Kestrel keeps only spellings, words and numbers, encrypted. While you teach it, it does not listen for commands.</string>
     <string name="name_start">Start</string>
     <string name="name_check">Check how Kestrel hears you</string>
@@ -19,6 +19,21 @@
     <string name="name_needs_models">Kestrel needs its speech models for this. Download them in the setup checklist.</string>
     <string name="name_busy">Kestrel is busy with a task or a call. Try again when it has ended.</string>
     <string name="name_failed">The microphone or the speech engines failed. Try again.</string>
+
+    <string name="name_other">Call it by another name</string>
+    <string name="name_other_detail">If Kestrel misses its name often, give it one that it hears more easily. It then answers to both. In tests with many accents, Kestrel heard these names best. A lesson teaches it how you say the new name.</string>
+    <string name="name_other_now">Kestrel now answers to \"%1$s\" and to \"Kestrel\".</string>
+    <string name="name_other_field">Or another name</string>
+    <string name="name_other_use">Use this name</string>
+    <string name="name_refused_word">A name must be one word, with letters only. Try one of the names above.</string>
+    <string name="name_refused_short">That is too short, so other words would sound like it. Try a name with at least five letters and two syllables.</string>
+    <string name="name_refused_long">That is too long. Try a name with two or three syllables.</string>
+    <string name="name_refused_kestrel">Kestrel already hears that as \"Kestrel\". Try a name that sounds different.</string>
+    <string name="name_refused_command">That sounds like one of Kestrel\'s commands, so Kestrel would mix them up. Try a name that sounds different.</string>
+    <string name="name_refused_ordinary">That is an ordinary word, so Kestrel would start when you only mention it. Try a made-up name, or the name of a far place.</string>
+    <string name="name_refused_contact">One of your contacts has that name, so \"call\" and the name would get mixed up. Try a name that nobody you know has.</string>
+    <string name="name_refused_spelling">Kestrel\'s speech model cannot spell that name. Try one with the letters a to z.</string>
+    <string name="name_refused_failed">Kestrel could not check that name. Try again.</string>
 
     <string name="name_loading">Getting ready…</string>
     <string name="name_say">Say:</string>
@@ -49,8 +64,8 @@
     <string name="name_result_words">I now also take these words for my name, when they sound like it: %1$s.</string>
     <string name="name_result_ordinary">For my name I sometimes write %1$s. That is an ordinary word, so I do not take it for my name.</string>
     <string name="name_result_false">I still take %1$d of your sentences without my name for my name.</string>
-    <string name="name_try_it">Say \"Kestrel\" to check it</string>
-    <string name="name_try_it_detail">Each time, I say whether I heard my name, and if not, why.</string>
+    <string name="name_try_it">Check it</string>
+    <string name="name_try_it_detail">Say \"%1$s\". Each time, I say whether I heard my name, and if not, why.</string>
     <string name="name_try_again">Try again</string>
     <string name="name_done">Done</string>
 </resources>

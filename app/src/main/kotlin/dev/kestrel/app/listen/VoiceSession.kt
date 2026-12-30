@@ -3,7 +3,6 @@ package dev.kestrel.app.listen
 import android.content.Context
 import android.os.SystemClock
 import dev.kestrel.app.orchestrator.Event
-import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.commands.CommandVocabulary
 import dev.kestrel.voice.CheckedModels
 import dev.kestrel.voice.KeywordSpotter
@@ -38,7 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * first utterances wait for the recogniser, and the first reply waits for the voice, while they load in the background
  * ([awaitEngines]). The microphone's thread feeds the pipeline and reports its errors to [listener]; transcription runs
  * one utterance at a time on [Dispatchers.Default], and the events go out from coroutines of the session. The engines'
- * boost words, "Kestrel", the owner's names and the app names, and [screenWords], the labels on the screen before each
+ * boost words, Kestrel's names, the owner's names and the app names, and [screenWords], the labels on the screen before each
  * utterance, go together with the command vocabulary through [BoostWordBudget] (section 8.3).
  */
 internal class VoiceSession private constructor(
@@ -47,7 +46,7 @@ internal class VoiceSession private constructor(
     private val microphone: Microphone,
     private val listener: SessionListener,
     private val screenWords: suspend () -> List<String>,
-    private val nameWords: Set<String>,
+    private val names: CalledNames,
 ) : Session {
     /**
      * A session with engines that have all loaded, as the device tests build it: it speaks with [voice], and its boost
@@ -67,7 +66,7 @@ internal class VoiceSession private constructor(
         microphone,
         listener,
         screenWords = { emptyList() },
-        nameWords = emptySet(),
+        names = CalledNames(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -78,7 +77,7 @@ internal class VoiceSession private constructor(
     private val pauseLock = Any()
     private var pipelineOpen = true
     private val player = VoicePlayer(context, engines.synthesizer)
-    private val echo = EchoFilter()
+    private val echo = EchoFilter(ownName = names.own?.lowercase())
 
     // The collector of the pipeline's events uses it one event at a time; the changes of recognition and the microphone's
     // start drop a start whose utterance ended without an event.
@@ -168,8 +167,8 @@ internal class VoiceSession private constructor(
     private fun forward(event: VoiceEvent) {
         when (event) {
             is VoiceEvent.Heard -> listener.send(
-                // What the recogniser writes for this owner's "Kestrel" goes on as the name itself (section 8.3).
-                Event.Heard(Requests.withName(event.text, nameWords, event.named), event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted),
+                // Whatever the owner calls Kestrel goes on as "Kestrel" (section 8.3).
+                Event.Heard(names.read(event.text, event.named, event.stopSpotted), event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted),
             )
             is VoiceEvent.Spotted -> listener.send(Event.Spotted(event.keyword))
             VoiceEvent.SpeechStarted -> {
@@ -202,7 +201,7 @@ internal class VoiceSession private constructor(
          * caller is cancelled, also during a native load that cannot stop half-way, [EngineLoads.start] closes the engines
          * that had loaded and throws, so no session reaches a cancelled caller. The session keeps the words, so that a
          * change of the installed apps counts from the next time that Kestrel turns on. [screenWords] gives the labels on
-         * the screen before each utterance, and [learnedName] how the owner says the name. The other loaders are parameters only for the tests.
+         * the screen before each utterance, and [names] what the owner calls Kestrel and how he says it. The other loaders are parameters only for the tests.
          */
         suspend fun open(
             context: Context,
@@ -211,10 +210,10 @@ internal class VoiceSession private constructor(
             listener: SessionListener,
             boostWords: suspend () -> List<String> = { listOf(BoostWordSource.NAME) },
             screenWords: suspend () -> List<String> = { emptyList() },
-            learnedName: LearnedName = LearnedName(),
+            names: CalledNames = CalledNames(),
             check: suspend () -> CheckedModels = { engines.check() },
             loadSpeechDetector: suspend (CheckedModels) -> SpeechDetector = { engines.speechDetector(it) },
-            loadKeywordSpotter: suspend (CheckedModels) -> KeywordSpotter = { engines.keywordSpotter(it, learnedName.spoken) },
+            loadKeywordSpotter: suspend (CheckedModels) -> KeywordSpotter = { engines.keywordSpotter(it, names.spoken) },
             loadVoice: suspend (CheckedModels, Job) -> LoadedVoice = { checked, _ ->
                 VoiceOptions().let { LoadedVoice(engines.synthesizer(it, checked), it) }
             },
@@ -229,7 +228,7 @@ internal class VoiceSession private constructor(
                 words = boostWords,
             )
             try {
-                return VoiceSession(context, loads, microphone, listener, screenWords, learnedName.words)
+                return VoiceSession(context, loads, microphone, listener, screenWords, names)
             } catch (e: Throwable) {
                 withContext(NonCancellable + Dispatchers.IO) { loads.close().forEach(e::addSuppressed) }
                 throw e

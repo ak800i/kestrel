@@ -84,6 +84,16 @@ class EchoFilterTest {
     }
 
     @Test
+    fun theOwnersOtherNameIsTheNameToo() {
+        val said = listOf(Spoken("Opening Tovari maps.", 0, 1_000))
+
+        assertFalse(filter.isOwnVoice(Keyword.KESTREL, hitMillis = 1_000, spoken = said))
+        assertTrue(EchoFilter(ownName = "tovari").isOwnVoice(Keyword.KESTREL, hitMillis = 1_000, spoken = said))
+        assertFalse(EchoFilter(ownName = "tovari").isOwnVoice(Keyword.STOP, hitMillis = 1_000, spoken = said))
+        assertTrue(EchoFilter(ownName = "tovari").isOwnVoice(Keyword.KESTREL, hitMillis = 1_000, spoken = listOf(Spoken("Kestrel here.", 0, 1_000))))
+    }
+
+    @Test
     fun withNothingSpokenEveryHitIsTheOwners() {
         assertFalse(filter.isOwnVoice(Keyword.STOP, hitMillis = 1_600, spoken = emptyList()))
     }

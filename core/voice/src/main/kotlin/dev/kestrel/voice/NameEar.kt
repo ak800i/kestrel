@@ -6,7 +6,7 @@ package dev.kestrel.voice
  * itself hears in it. It keeps no audio. Not thread-safe: use it from one thread at a time. Close it after the last call.
  */
 interface NameEar : AutoCloseable {
-    /** Whether a spotter with [name] hears "Kestrel" at the start of [speech], as the voice session's would. */
+    /** Whether a spotter with [name] alone hears it at the start of [speech], as the voice session's would. */
     fun hearsName(speech: Utterance, name: SpokenName): Boolean
 
     /** The word pieces that the spotter's model writes for [speech], without looking for a keyword. */

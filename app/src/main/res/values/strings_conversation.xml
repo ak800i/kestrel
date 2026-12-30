@@ -35,7 +35,7 @@
     <string name="conversation_empty">Type what Kestrel should do, or tap Speak and say it. While Kestrel listens, you can also say \"Kestrel\" and your request in any app.</string>
     <string name="conversation_starting">Starting…</string>
     <string name="conversation_listening">Listening…</string>
-    <string name="conversation_status_listening">Listening for \"Kestrel\"</string>
+    <string name="conversation_status_listening">Listening for \"%1$s\"</string>
     <string name="conversation_status_starting">Starting to listen…</string>
     <string name="conversation_status_paused">Listening paused</string>
     <string name="conversation_status_off">Not listening</string>

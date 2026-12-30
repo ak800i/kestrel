@@ -34,22 +34,35 @@ class NameSoundTest {
 
     @Test
     fun aLetterOfAnotherLanguageCountsAsItsPlainLetter() {
-        assertEquals(NameSound.distance("kestrel"), NameSound.distance("késtrél"))
-        assertEquals(NameSound.distance("kasstrel"), NameSound.distance("kaßtrel"))
+        assertEquals(NameSound.KESTREL.distance("kestrel"), NameSound.KESTREL.distance("késtrél"))
+        assertEquals(NameSound.KESTREL.distance("kasstrel"), NameSound.KESTREL.distance("kaßtrel"))
     }
 
     @Test
     fun whatMayBeLearnedIsNearTheNameAndNoOrdinaryWord() {
-        assertEquals(NameSound.Learnable.YES, NameSound.learnable(listOf("castro")))
-        assertEquals(NameSound.Learnable.YES, NameSound.learnable(listOf("kestão")))
-        assertEquals(NameSound.Learnable.YES, NameSound.learnable(listOf("cast", "true")))
-        assertEquals(NameSound.Learnable.ORDINARY, NameSound.learnable(listOf("castle")))
-        assertEquals(NameSound.Learnable.ORDINARY, NameSound.learnable(listOf("coastal")))
+        assertEquals(NameSound.Learnable.YES, NameSound.KESTREL.learnable(listOf("castro")))
+        assertEquals(NameSound.Learnable.YES, NameSound.KESTREL.learnable(listOf("kestão")))
+        assertEquals(NameSound.Learnable.YES, NameSound.KESTREL.learnable(listOf("cast", "true")))
+        assertEquals(NameSound.Learnable.ORDINARY, NameSound.KESTREL.learnable(listOf("castle")))
+        assertEquals(NameSound.Learnable.ORDINARY, NameSound.KESTREL.learnable(listOf("coastal")))
         // Two words must come nearer than one, because "guess the" and "cast a" are ordinary speech.
-        assertEquals(NameSound.Learnable.OTHER, NameSound.learnable(listOf("guess", "the")))
-        assertEquals(NameSound.Learnable.OTHER, NameSound.learnable(listOf("cast", "a")))
-        assertEquals(NameSound.Learnable.OTHER, NameSound.learnable(listOf("control")))
-        assertEquals(NameSound.Learnable.OTHER, NameSound.learnable(listOf("thank", "you")))
-        assertEquals(NameSound.Learnable.OTHER, NameSound.learnable(emptyList()))
+        assertEquals(NameSound.Learnable.OTHER, NameSound.KESTREL.learnable(listOf("guess", "the")))
+        assertEquals(NameSound.Learnable.OTHER, NameSound.KESTREL.learnable(listOf("cast", "a")))
+        assertEquals(NameSound.Learnable.OTHER, NameSound.KESTREL.learnable(listOf("control")))
+        assertEquals(NameSound.Learnable.OTHER, NameSound.KESTREL.learnable(listOf("thank", "you")))
+        assertEquals(NameSound.Learnable.OTHER, NameSound.KESTREL.learnable(emptyList()))
+    }
+
+    // Section 8.3: the owner's own name learns as "Kestrel" does, with every ordinary word kept out.
+    @Test
+    fun anotherNameLearnsByTheSameRule() {
+        val montana = NameSound("montana", setOf("month", "and", "mundane"))
+
+        assertEquals(0, montana.distance("mantanna"))
+        assertEquals(NameSound.Learnable.YES, montana.learnable(listOf("lantana")))
+        assertEquals(NameSound.Learnable.YES, montana.learnable(listOf("mon", "tana")))
+        assertEquals(NameSound.Learnable.ORDINARY, montana.learnable(listOf("mundane")))
+        assertEquals(NameSound.Learnable.OTHER, montana.learnable(listOf("month", "and")))
+        assertEquals(NameSound.Learnable.OTHER, montana.learnable(listOf("castro")))
     }
 }

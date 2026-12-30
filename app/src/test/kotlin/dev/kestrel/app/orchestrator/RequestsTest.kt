@@ -70,6 +70,47 @@ class RequestsTest {
         assertEquals("Kestrel, open the settings.", Requests.withName("Castro, open the settings.", learned, spotted = true))
     }
 
+    // Section 8.3: whatever "Kestrel" does, the name that the owner gave it does too, also when only the recogniser heard it.
+    @Test
+    fun theOwnersOwnNameReadsAsKestrelWhereverTheNameHasAMeaning() {
+        val said = listOf(
+            "Tovari.", "Tovari, open Viber.", "Hey Tovari, open Viber.", "Tovari, Tovari, open Viber.", "Tovari, wake up.", "Wake up, Tovari.",
+            "Stop Tovari", "Stop Tovari, please.", "Tovari, turn off.", "Turn off, Tovari.", "Stop it, Tovari.", "Tovari, stop.", "No, Tovari, cancel the task.",
+            "Never mind, Tovari.", "Tovari, update yourself.", "Stop listening, Tovari.", "Tovari, continue.", "Yes, Tovari.", "No, Tovari.", "Tovari, yes.",
+            "Yes, call, Tovari.",
+        )
+        for (text in said) {
+            val kestrel = text.replace("Tovari", "Kestrel")
+            assertEquals(kestrel, Requests.withName(text, emptySet(), spotted = false, own = "tovari"))
+            assertEquals(kestrel, Requests.withName(text, emptySet(), spotted = true, own = "tovari"))
+        }
+        for (text in listOf("Decline, Tovari.", "Tovari, answer.", "Answer on speaker, Tovari, please.")) {
+            val read = Requests.withName(text, emptySet(), spotted = false, own = "tovari")
+            assertEquals(text, Requests.readCall(text.replace("Tovari", "Kestrel"), spotted = false, ringing = true), Requests.readCall(read, spotted = false, ringing = true))
+        }
+        assertEquals(Request.HangUp, Requests.readCall(Requests.withName("Tovari, hang up.", emptySet(), spotted = false, own = "tovari"), spotted = false, ringing = false))
+    }
+
+    @Test
+    fun theOwnersOwnNameStaysAWordWhereItIsNoName() {
+        for (text in listOf("Call Tovari.", "Open the Tovari page.", "Search for Tovari", "I like Tovari", "Kestrel, call Tovari.", "Tovarish, open Viber.", "")) {
+            assertEquals(text, Requests.withName(text, emptySet(), spotted = true, own = "tovari"))
+        }
+        // "Um" may stand before the name only when the spotter heard it, as before "Kestrel".
+        assertEquals("Um, Tovari, open Viber.", Requests.withName("Um, Tovari, open Viber.", emptySet(), spotted = false, own = "tovari"))
+        assertEquals("Um, Kestrel, open Viber.", Requests.withName("Um, Tovari, open Viber.", emptySet(), spotted = true, own = "tovari"))
+    }
+
+    @Test
+    fun theOwnersOwnNameIsReadHoweverTheRecogniserWritesIt() {
+        for (text in listOf("tovari, open Viber.", "TOVARI, open Viber.", "Tóvari, open Viber.", "To vari, open Viber.")) {
+            assertEquals("Kestrel, open Viber.", Requests.withName(text, emptySet(), spotted = false, own = "tovari"))
+        }
+        // The spotter's "stop" allows a first word one letter away, as in "Stop Kestrel".
+        assertEquals("Stob Kestrel", Requests.withName("Stob Tovari", emptySet(), spotted = false, own = "tovari", stopSpotted = true))
+        assertEquals("Stob Tovari", Requests.withName("Stob Tovari", emptySet(), spotted = false, own = "tovari"))
+    }
+
     @Test
     fun wordsThatOnlyLookAlikeAreNotTheName() {
         assertEquals(Request.Other("Kettle on, please"), Requests.read("Kettle on, please", spotted = false))

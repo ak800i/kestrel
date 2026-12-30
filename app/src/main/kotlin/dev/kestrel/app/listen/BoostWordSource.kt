@@ -65,7 +65,8 @@ internal class OwnerNames(
 }
 
 /**
- * The boost words of a voice session (design spec, section 8.3): "Kestrel" first, then at most [MAX_PEOPLE] of the
+ * The boost words of a voice session (design spec, section 8.3): "Kestrel" first, then [ownName], the name that the owner
+ * gave it, then at most [MAX_PEOPLE] of the
  * owner's own names that [people] reads (D32 item 44 of sub-project 5), then the names of the apps that the owner
  * installed, and then those of the system apps, each group in the order in which it is read. sherpa-onnx gets at most
  * 100 phrases, so the cap drops system apps first: their common names, such as "Phone" or "Camera", need no boost, while
@@ -80,6 +81,7 @@ internal class OwnerNames(
 internal class BoostWordSource(
     private val labels: AppLabels,
     private val people: PeopleNames = PeopleNames { emptyList() },
+    private val ownName: String? = null,
     private val report: (String, Throwable) -> Unit,
 ) {
     /** Reads the names of the people and the apps on [Dispatchers.IO]. A voice session asks once, when it opens. */
@@ -95,7 +97,7 @@ internal class BoostWordSource(
         val names = (apps.filterNot { it.system } + apps.filter { it.system })
             .map { it.label.trim() }
             .filter(::fits)
-        return (listOf(NAME) + owners + names).map(::spellable).distinctBy { it.lowercase() }
+        return (listOfNotNull(NAME, ownName) + owners + names).map(::spellable).distinctBy { it.lowercase() }
     }
 
     private suspend fun <T> read(what: String, block: suspend () -> List<T>): List<T> = try {

@@ -10,7 +10,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -20,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /** The lesson of "Teach Kestrel your voice" from the microphone's frames on, with made-up engines. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -29,6 +30,19 @@ class NameTeacherTest {
     private val recognizer = FakeRecognizer()
     private val microphone = FakeMicrophone()
     private val stored = MutableStateFlow(LearnedName())
+    private val own = MutableStateFlow(OwnName())
+    private val store = object : NameStore {
+        override val names = combine(stored, own) { learned, own -> CalledNames.of(learned, own, MODELS) }
+
+        override suspend fun keepLearned(learned: LearnedName) {
+            stored.value = learned
+        }
+
+        override suspend fun keepOwn(own: OwnName) {
+            this@NameTeacherTest.own.value = own
+        }
+    }
+    private val check = NameCheck({ setOf("banana") }, { null }, { it != "damaged" || throw IOException("tokens.txt") })
     private val log = mutableListOf<String>()
     private val turnedOn = CompletableDeferred<Unit>()
     private var busy = false
@@ -56,7 +70,7 @@ class NameTeacherTest {
     private fun TestScope.teacher(open: suspend () -> NameEngines = { NameEngines(detector, ear, recognizer, listOf("Kestrel")) }): NameTeacher {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         return NameTeacher(
-            backgroundScope, stored.map { NameKnowledge.of(it, MODELS) }, { MODELS }, { stored.value = it }, ::lend, open, { microphone },
+            backgroundScope, store, check, { setOf("banana") }, { MODELS }, ::lend, open, { microphone },
             { block -> block().also { log += "released" } }, { what, _ -> log += what }, dispatcher, dispatcher,
         )
     }
@@ -72,7 +86,64 @@ class NameTeacherTest {
     }
 
     private fun sayAll(name: String, pieces: String) {
-        for (prompt in NamePrompts.ALL) if (prompt.named) say(prompt.text.replace("Kestrel", name), pieces) else say(prompt.text, "▁O PE N")
+        for (prompt in NamePrompts.of(name)) say(prompt.text, if (prompt.named) pieces else "▁O PE N")
+    }
+
+    // Section 8.3: the lesson teaches the owner's own name, and what it learned of "Kestrel" stays.
+    @Test
+    fun aLessonTeachesTheOwnersOwnName() = runTest(UnconfinedTestDispatcher()) {
+        val kestrel = LearnedName(MODELS, words = setOf("castro"))
+        stored.value = kestrel
+        val teacher = teacher()
+
+        assertNull(teacher.call(" Tovari "))
+        assertEquals(OwnName("Tovari"), own.value)
+        assertEquals("Kestrel opens its session again, which knows the name", listOf("off", "on"), log)
+        teacher.start(teach = true)
+        assertEquals("Tovari", teacher.now.prompt?.text)
+        sayAll("Tovaria", "▁T O V AR IA")
+
+        assertEquals(NameCounts(NamePrompts.NAMED, 0, 0), teacher.now.result?.before)
+        assertEquals(NamePrompts.NAMED, teacher.now.result?.after?.paused)
+        assertEquals("Tovari", own.value.text)
+        assertEquals(setOf("tovaria"), own.value.learned.words)
+        assertEquals(kestrel, stored.value)
+
+        // The same name again keeps what it learned.
+        assertNull(teacher.call("tovari"))
+        assertEquals(setOf("tovaria"), own.value.learned.words)
+    }
+
+    @Test
+    fun aRefusedNameChangesNothing() = runTest(UnconfinedTestDispatcher()) {
+        own.value = OwnName("Tovari")
+
+        assertEquals(NameRefusal.ORDINARY_WORD, teacher().call("Banana"))
+        assertEquals(OwnName("Tovari"), own.value)
+        assertEquals(emptyList<String>(), log)
+    }
+
+    // A model's file that cannot be read must not end the app.
+    @Test
+    fun aNameThatKestrelCannotCheckIsRefused() = runTest(UnconfinedTestDispatcher()) {
+        assertEquals(NameRefusal.FAILED, teacher().call("Damaged"))
+        assertEquals(OwnName(), own.value)
+        assertEquals(listOf("Giving Kestrel another name"), log)
+    }
+
+    @Test
+    fun theDefaultsTakeTheOwnNameAwayAndEndItsLesson() = runTest(UnconfinedTestDispatcher()) {
+        stored.value = LearnedName(MODELS, words = setOf("castro"))
+        own.value = OwnName("Tovari", LearnedName(MODELS, words = setOf("tovaria")))
+        val teacher = teacher()
+        teacher.start(teach = false)
+
+        teacher.forget()
+
+        assertEquals(OwnName(), own.value)
+        assertEquals(LearnedName(), stored.value)
+        assertEquals(NameLessonState(), teacher.now)
+        assertEquals(listOf("off", "on"), log.filter { it != "released" })
     }
 
     @Test

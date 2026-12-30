@@ -1,5 +1,6 @@
 package dev.kestrel.app.listen
 
+import dev.kestrel.app.orchestrator.NameSound
 import dev.kestrel.voice.NameEar
 import dev.kestrel.voice.Recognizer
 import dev.kestrel.voice.SpeechDetector
@@ -26,7 +27,7 @@ import kotlin.coroutines.CoroutineContext
 
 /** What the page "Teach Kestrel your voice" shows and does (design spec, sections 8.3 and 15). */
 interface NameTeaching {
-    val knowledge: Flow<NameKnowledge>
+    val names: Flow<CalledNames>
 
     val lesson: StateFlow<NameLessonState>
 
@@ -39,8 +40,25 @@ interface NameTeaching {
     /** Ends the lesson and drops its recordings. */
     fun end()
 
-    /** Goes back to Kestrel's defaults. */
+    /**
+     * Gives Kestrel the name [text] beside "Kestrel", in place of the one that it had, and says why not when [NameCheck]
+     * refuses it. Nothing of the lessons for "Kestrel" goes.
+     */
+    suspend fun call(text: String): NameRefusal?
+
+    /** Goes back to "Kestrel" alone, as Kestrel hears it by default. */
     suspend fun forget()
+}
+
+/** Where Kestrel keeps its names (design spec, section 13.4). */
+internal interface NameStore {
+    val names: Flow<CalledNames>
+
+    /** Keeps what a lesson taught of "Kestrel". */
+    suspend fun keepLearned(learned: LearnedName)
+
+    /** Keeps the owner's own name for Kestrel, and what a lesson taught of it. */
+    suspend fun keepOwn(own: OwnName)
 }
 
 /** The speech engines of a lesson and the recogniser's boost words, which the lesson uses until [close]. */
@@ -77,15 +95,18 @@ internal class NameEngines(val detector: SpeechDetector, val ear: NameEar, val r
  * (`Listening.lend`): [lend] runs its block with them, cancels it when the owner starts Kestrel, and returns false when a task
  * or a call has the phone. The lesson loads the engines with [open] and gives the frames of [microphone] to a [NameLesson],
  * until [end], a failure or the owner's start. Then it closes everything, the recordings with it, and Kestrel listens again
- * as before, with what it learned. The lesson works in [context], and the
+ * as before, with what it learned. It teaches the owner's own name for Kestrel when he gave it one, and otherwise
+ * "Kestrel". The lesson works in [context], and the
  * close, which waits for calls in progress, in [closing]. [releasing] runs a block that loads and
- * closes engines, and gives their memory back after it. [store] keeps what Kestrel learned; [models] names the speech models.
+ * closes engines, and gives their memory back after it. [store] keeps Kestrel's names and what it learned; [models] names the
+ * speech models, [check] checks a new name, and [ordinaryWords] are the words that a lesson never learns for it.
  */
 internal class NameTeacher(
     private val scope: CoroutineScope,
-    override val knowledge: Flow<NameKnowledge>,
+    private val store: NameStore,
+    private val check: NameCheck,
+    private val ordinaryWords: suspend () -> Set<String>,
     private val models: suspend () -> String,
-    private val store: suspend (LearnedName) -> Unit,
     private val lend: suspend (suspend () -> Unit) -> Boolean,
     private val open: suspend () -> NameEngines,
     private val microphone: () -> Microphone,
@@ -94,6 +115,8 @@ internal class NameTeacher(
     private val context: CoroutineContext = Dispatchers.Default,
     private val closing: CoroutineContext = Dispatchers.IO,
 ) : NameTeaching {
+    override val names: Flow<CalledNames> get() = store.names
+
     private val current = MutableStateFlow(NameLessonState())
     override val lesson: StateFlow<NameLessonState> = current.asStateFlow()
 
@@ -126,12 +149,35 @@ internal class NameTeacher(
         current.value = NameLessonState()
     }
 
+    override suspend fun call(text: String): NameRefusal? {
+        try {
+            check.refusal(text)?.let { return it }
+            // The same name again keeps what Kestrel learned of it.
+            if (CalledNames.nameKey(text) == store.names.first().ownKey) return null
+            store.keepOwn(OwnName(text.trim()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Giving Kestrel another name", e)
+            return NameRefusal.FAILED
+        }
+        listenAgain()
+        return null
+    }
+
     override suspend fun forget() {
-        store(LearnedName())
+        val own = store.names.first().own
+        store.keepLearned(LearnedName())
+        store.keepOwn(OwnName())
         val lesson = synchronized(this) { running }
-        // An open voice session keeps the spellings that it loaded with; it opens again after an empty loan. While a call or a
-        // task refuses that, the defaults count from the next session.
-        if (lesson != null) lesson.forget() else lend {}
+        // A lesson for "Kestrel" goes on with its defaults, and one for a name that is gone ends.
+        if (lesson != null && own == null) lesson.forget() else listenAgain()
+    }
+
+    // An open voice session keeps the names that it loaded with; it opens again when a lesson that runs has ended, or after an
+    // empty loan. While a call or a task refuses that, the change counts from the next session.
+    private suspend fun listenAgain() {
+        if (synchronized(this) { job?.isActive == true }) end() else lend {}
     }
 
     private suspend fun run(teach: Boolean, self: Job) {
@@ -155,7 +201,10 @@ internal class NameTeacher(
         // The lesson's worker is a child, so that a failure of the recogniser ends the lesson too.
         coroutineScope {
             val lesson = try {
-                NameLesson(engines, models(), knowledge.first().name, teach, store, this, context)
+                val names = store.names.first()
+                val taught = names.ownKey?.let { TaughtName(names.shown, it, NameSound(it, ordinaryWords())) } ?: TaughtName.KESTREL
+                val keep: suspend (LearnedName) -> Unit = { learned -> names.own?.let { store.keepOwn(OwnName(it, learned)) } ?: store.keepLearned(learned) }
+                NameLesson(engines, models(), taught, names.taught.name, teach, keep, this, context)
             } catch (e: Throwable) {
                 withContext(NonCancellable + closing) { engines.close() }
                 throw e

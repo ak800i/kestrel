@@ -55,6 +55,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -71,6 +72,7 @@ import dev.kestrel.app.conversation.CardButton
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.CardWord
 import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.customization.skills.SkillChoice
@@ -284,11 +286,12 @@ private fun StatusLine(talk: TalkStatus) {
     }
     Text(
         listOfNotNull(
-            stringResource(listening),
+            stringResource(listening, talk.name),
             safety?.let { stringResource(R.string.conversation_status_safety, stringResource(it)) },
             stringResource(R.string.conversation_status_test_mode).takeIf { talk.testMode },
         ).joinToString(" · "),
-        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        // The owner's own name for Kestrel is for his eyes, not for other accessibility tools or the agent.
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { if (talk.name != CalledNames.KESTREL) isSensitiveData = true },
         style = ConversationLook.small,
         color = ConversationLook.muted,
     )

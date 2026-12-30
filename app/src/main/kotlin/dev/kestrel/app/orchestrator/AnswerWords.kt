@@ -9,9 +9,16 @@ import dev.kestrel.commands.text.Normalizer
  * acceptance of the offer needs, is the caller's to say.
  */
 internal object AnswerWords {
+    /** The one answer that lets Kestrel call an emergency number (`CallCommands.confirmed`). */
+    val EMERGENCY_YES = listOf("yes", "call")
+
     private val FILLERS = setOf("please", "now", "ok", "okay", "thanks", "thank", "you", "oh", "well")
 
     /** The words of [text] that count for an answer; [named] says whether Kestrel heard the name, as [Requests.read] takes it. */
     fun phrase(text: String, named: Boolean): String =
         Normalizer.words(text).filter { it !in FILLERS && Requests.read(it, named) != Request.Name }.joinToString(" ")
+
+    /** Whether [words], without the name, are one of the fixed answers to a question or an offer of Kestrel's. */
+    fun isAnswer(words: List<String>): Boolean =
+        words.filter { it !in FILLERS }.let { it == EMERGENCY_YES || it.joinToString(" ") in VoiceAnswers.FIXED || it.joinToString(" ") in OfferAnswers.FIXED }
 }

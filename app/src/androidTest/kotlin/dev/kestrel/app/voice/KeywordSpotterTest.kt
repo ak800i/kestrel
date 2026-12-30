@@ -9,6 +9,7 @@ import dev.kestrel.app.voice.VoiceTests.speech
 import dev.kestrel.app.voice.VoiceTests.voice
 import dev.kestrel.voice.Keyword
 import dev.kestrel.voice.KeywordSpotter
+import dev.kestrel.voice.OwnNames
 import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.SpokenName
 import dev.kestrel.voice.models.Engine
@@ -58,7 +59,21 @@ class KeywordSpotterTest {
     fun theOwnersSpellingsCountAndAnUnknownWordPieceIsLeftOut() = runBlocking {
         val name = SpokenName(listOf("▁K ES S ▁STILL", "▁K ZZZ L", "Kestrel"))
         graph.voice.keywordSpotter().use { assertEquals(emptyList<Keyword>(), heard(it, "Kess till.")) }
-        graph.voice.keywordSpotter(name = name).use { assertEquals(listOf(Keyword.KESTREL), heard(it, "Kess till.")) }
+        graph.voice.keywordSpotter(names = listOf(name)).use { assertEquals(listOf(Keyword.KESTREL), heard(it, "Kess till.")) }
+    }
+
+    // Spec 8.2: the owner's own name for Kestrel counts beside "Kestrel", a suggested one and one that nobody measured.
+    @Test
+    fun theOwnersOwnNameCountsBesideKestrel() = runBlocking {
+        for (name in OwnNames.SUGGESTED + "tovari") {
+            graph.voice.keywordSpotter().use { assertEquals(name, emptyList<Keyword>(), heard(it, "$name, open the settings.")) }
+            graph.voice.keywordSpotter(names = listOf(SpokenName(), SpokenName(own = name))).use { spotter ->
+                assertEquals(name, listOf(Keyword.KESTREL), heard(spotter, "$name, open the settings."))
+                assertEquals(name, listOf(Keyword.KESTREL), heard(spotter, "Kestrel, open the settings."))
+                assertEquals(name, listOf(Keyword.STOP), heard(spotter, "Stop."))
+                assertEquals(name, emptyList<Keyword>(), heard(spotter, "Scroll down and tap the blue button."))
+            }
+        }
     }
 
     @Test

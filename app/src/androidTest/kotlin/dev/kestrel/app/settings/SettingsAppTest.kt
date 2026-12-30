@@ -35,6 +35,7 @@ import dev.kestrel.app.R
 import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.download.DownloadChoice
 import dev.kestrel.app.download.DownloadState
+import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.app.listen.LearnedName
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.NameAnswer
@@ -44,6 +45,7 @@ import dev.kestrel.app.listen.NameLessonState
 import dev.kestrel.app.listen.NameMiss
 import dev.kestrel.app.listen.NamePhase
 import dev.kestrel.app.listen.NamePrompts
+import dev.kestrel.app.listen.NameRefusal
 import dev.kestrel.app.listen.NameResult
 import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.VoiceOptionsSetting
@@ -61,6 +63,7 @@ import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.safety.Mode
 import dev.kestrel.screen.overlay.NumbersMode
+import dev.kestrel.voice.OwnNames
 import dev.kestrel.voice.VoiceChoice
 import dev.kestrel.voice.models.DownloadFailure
 import dev.kestrel.voice.models.Engine
@@ -137,7 +140,7 @@ class SettingsAppTest {
         teaching.lesson.value = NameLessonState(
             NamePhase.TEACHING, listOf(NameAnswer(heard = false, paused = false, NameMiss.ORDINARY_WORD, "castle")), faint = true, blocked = true,
         )
-        compose.onNodeWithText("\"${NamePrompts.ALL[1].text}\"").assertExists()
+        compose.onNodeWithText("\"${NamePrompts.of("Kestrel")[1].text}\"").assertExists()
         compose.onNodeWithText(text(R.string.name_missed_ordinary, "castle")).assertExists()
         compose.onNodeWithText(text(R.string.name_faint)).assertExists()
         compose.onNodeWithText(text(R.string.name_blocked)).assertExists()
@@ -166,7 +169,7 @@ class SettingsAppTest {
 
     @Test
     fun theNamePageSaysThatANewSpeechModelForgotTheOwner() {
-        data.nameTeaching = FakeNameTeaching().apply { knowledge.value = NameKnowledge.ModelChanged }
+        data.nameTeaching = FakeNameTeaching().apply { names.value = CalledNames(NameKnowledge.ModelChanged) }
         show(NOTHING_SET_UP.copy(models = ModelCheck.Done(listOf(READY_VOICE))))
         compose.onNodeWithText(text(R.string.name_model_changed)).performScrollTo().performClick()
 
@@ -176,8 +179,39 @@ class SettingsAppTest {
         assertEquals(listOf(SetupAction.PERMISSIONS), actions)
     }
 
+    // Spec 8.3: a suggestion or any other name, why one is refused, and the name on the page and in the lesson.
+    @Test
+    fun theNamePageGivesKestrelAnotherName() {
+        val teaching = FakeNameTeaching()
+        data.nameTeaching = teaching
+        show(EVERYTHING_SET_UP)
+        compose.onNodeWithText(text(R.string.settings_name)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.name_intro, "Kestrel")).assertExists()
+        compose.onAllNodesWithText(text(R.string.name_defaults)).assertCountEquals(0)
+
+        teaching.refusal = NameRefusal.ORDINARY_WORD
+        compose.onNodeWithText(text(R.string.name_other_field)).performScrollTo().performTextInput("Banana")
+        compose.onNodeWithText(text(R.string.name_other_use)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.name_refused_ordinary)).assertExists()
+
+        teaching.refusal = null
+        val suggested = OwnNames.SUGGESTED.first().replaceFirstChar(Char::uppercase)
+        compose.onNodeWithText(suggested).performScrollTo().performClick()
+        assertEquals(listOf("Banana", suggested), teaching.called)
+        compose.onNodeWithText(text(R.string.name_other_now, suggested)).assertExists()
+        compose.onNodeWithText(text(R.string.name_intro, suggested)).assertExists()
+        compose.onAllNodesWithText(text(R.string.name_refused_ordinary)).assertCountEquals(0)
+
+        compose.onNodeWithText(text(R.string.name_defaults)).performScrollTo().performClick()
+        assertEquals(1, teaching.forgets)
+        teaching.lesson.value = NameLessonState(NamePhase.TEACHING, name = suggested)
+        compose.onNodeWithText("\"$suggested\"").assertExists()
+    }
+
     private class FakeNameTeaching : NameTeaching {
-        override val knowledge = MutableStateFlow<NameKnowledge>(NameKnowledge.Defaults)
+        override val names = MutableStateFlow(CalledNames())
+        val called = mutableListOf<String>()
+        var refusal: NameRefusal? = null
         override val lesson = MutableStateFlow(NameLessonState())
         val starts = mutableListOf<Boolean>()
         var agains = 0
@@ -194,6 +228,12 @@ class SettingsAppTest {
 
         override fun end() {
             ends++
+        }
+
+        override suspend fun call(text: String): NameRefusal? {
+            called += text
+            if (refusal == null) names.value = CalledNames(own = text)
+            return refusal
         }
 
         override suspend fun forget() {

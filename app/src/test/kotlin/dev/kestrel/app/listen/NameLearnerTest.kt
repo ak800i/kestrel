@@ -1,18 +1,15 @@
 package dev.kestrel.app.listen
 
+import dev.kestrel.app.orchestrator.NameSound
 import dev.kestrel.voice.KeywordTuning
 import dev.kestrel.voice.NameEar
 import dev.kestrel.voice.SpokenName
 import dev.kestrel.voice.Utterance
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
 import kotlin.math.roundToInt
 
 class NameLearnerTest {
@@ -111,15 +108,15 @@ class NameLearnerTest {
 
     @Test
     fun theNamesPartLeavesOutAGreetingAndTheRestOfTheSentence() {
-        assertEquals(listOf("castro"), NameLearner.namePart(listOf("hey", "castro", "open")))
-        assertEquals(listOf("cast", "true"), NameLearner.namePart(listOf("cast", "true", "wake")))
-        assertEquals(listOf("castle"), NameLearner.namePart(listOf("castle", "is")))
-        assertEquals(emptyList<String>(), NameLearner.namePart(emptyList()))
-        assertEquals("▁CA S T RO", NameLearner.spelling("▁HE Y ▁CA S T RO ▁O PE N".split(' ')))
-        assertEquals("▁K ES S ▁STILL", NameLearner.spelling("▁AND ▁K ES S ▁STILL ▁O PE N".split(' ')))
-        assertEquals(null, NameLearner.spelling("▁CA S T LE".split(' ')))
-        assertEquals(null, NameLearner.spelling("▁K IS S AL".split(' ')))
-        assertEquals(null, NameLearner.spelling(emptyList()))
+        assertEquals(listOf("castro"), learner.namePart(listOf("hey", "castro", "open")))
+        assertEquals(listOf("cast", "true"), learner.namePart(listOf("cast", "true", "wake")))
+        assertEquals(listOf("castle"), learner.namePart(listOf("castle", "is")))
+        assertEquals(emptyList<String>(), learner.namePart(emptyList()))
+        assertEquals("▁CA S T RO", learner.spelling("▁HE Y ▁CA S T RO ▁O PE N".split(' ')))
+        assertEquals("▁K ES S ▁STILL", learner.spelling("▁AND ▁K ES S ▁STILL ▁O PE N".split(' ')))
+        assertEquals(null, learner.spelling("▁CA S T LE".split(' ')))
+        assertEquals(null, learner.spelling("▁K IS S AL".split(' ')))
+        assertEquals(null, learner.spelling(emptyList()))
     }
 
     // Section 13.5: how the owner speaks never reaches a log.
@@ -145,15 +142,23 @@ class NameLearnerTest {
         assertTrue(LearnedName().spoken == SpokenName())
     }
 
-    // A store that cannot be read costs only what Kestrel learned, never its start.
     @Test
-    fun withoutAReadableStoreKestrelUsesItsDefaults() = runTest {
-        val reports = mutableListOf<String>()
+    fun theOwnersOwnNameIsLearnedAsKestrelIs() {
+        val learner = NameLearner(ear, TaughtName("Montana", "montana", NameSound("montana", setOf("mundane", "month", "and"))))
+        val named = listOf(
+            tried("Montana.", spotted = true), tried("Montana.", "▁MO N T AN IA"), tried("Lantana, open Viber.", "▁MO N T AN IA"),
+            tried("Lantana.", "▁MO N TH ▁AND"), tried("Hey lantana.", "▁MO N TH ▁AND"), tried("Mundane.", "▁MO N T AN IA"),
+        )
 
-        assertEquals(LearnedName(), flow<NameKnowledge> { throw IOException("unreadable") }.current { what, _ -> reports += what })
-        assertEquals(1, reports.size)
-        assertEquals(LearnedName(MODELS), flowOf(NameKnowledge.Learned(LearnedName(MODELS))).current { what, _ -> reports += what })
-        assertEquals(1, reports.size)
+        val result = learner.learn(named, listOf(tried("Open the door.", "▁O PE N ▁THE")), LearnedName(), MODELS)
+
+        // "Month and" is ordinary speech, so it is no spelling of the name.
+        assertEquals(listOf("▁MO N T AN IA"), result.name.spellings)
+        assertEquals(setOf("lantana"), result.name.words)
+        assertEquals(listOf("mundane"), result.ordinary)
+        assertEquals(NameCounts(6, 2, 1), result.before)
+        assertEquals(NameCounts(6, 3, 3), result.after)
+        assertTrue(ear.asked.all { it == "montana" })
     }
 
     private companion object {
@@ -168,6 +173,9 @@ internal class FakeNameEar : NameEar {
     private val sounds = mutableListOf<Sound>()
     var closed = false
 
+    /** The owner's own names that [hearsName] listened for, or null for "Kestrel". */
+    val asked = mutableSetOf<String?>()
+
     /**
      * Speech in which the model writes [pieces]. The spotter hears the name in it with the defaults when [spotted], else
      * with a tuning at least as eager as [needs], or with a spelling that starts [pieces].
@@ -178,6 +186,7 @@ internal class FakeNameEar : NameEar {
     }
 
     override fun hearsName(speech: Utterance, name: SpokenName): Boolean {
+        asked += name.own
         val sound = sound(speech)
         val eager = name.tuning?.let { sound.needs != null && it.boost >= sound.needs.boost } ?: false
         return sound.spotted || eager || name.spellings.any { sound.pieces.startsWith(it) }

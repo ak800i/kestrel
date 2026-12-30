@@ -24,6 +24,9 @@ internal object OfferAnswers {
     private val UNNAMED_YES = setOf("yes", "ask", "do it", "go ahead")
     private val DISMISS = setOf("no", "dismiss", "cancel", "stop")
 
+    /** Every answer to an offer. */
+    val FIXED: Set<String> = ACCEPT + UNNAMED_YES + DISMISS
+
     /**
      * The answer in the transcript [text], which Requests read as [request] after Kestrel heard the name or not
      * ([named]), or null for none.
