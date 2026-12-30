@@ -31,6 +31,7 @@ enum class Licence(val asset: String) {
     ONNX_RUNTIME("licences/onnxruntime-ThirdPartyNotices.txt"),
     MPL("licences/MPL-2.0.txt"),
     HCLUST("licences/hclust-cpp.txt"),
+    SCOWL("licences/SCOWL.txt"),
 }
 
 /**
@@ -124,4 +125,5 @@ private fun texts(licence: Licence): Pair<Int, Int> = when (licence) {
     Licence.ONNX_RUNTIME -> R.string.about_licence_onnxruntime to R.string.about_licence_onnxruntime_summary
     Licence.MPL -> R.string.about_licence_mpl to R.string.about_licence_mpl_summary
     Licence.HCLUST -> R.string.about_licence_hclust to R.string.about_licence_hclust_summary
+    Licence.SCOWL -> R.string.about_licence_scowl to R.string.about_licence_scowl_summary
 }
