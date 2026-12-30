@@ -10,11 +10,11 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
-| [Updates and setup](#updates-and-setup) | 6 | Watch for Android's questions during installation (G42). |
+| [Updates and setup](#updates-and-setup) | 5 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **76** | Includes seven marked **To check**. |
+| **Total** | **75** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -82,7 +82,6 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 - **G42** (1.5.0) Samsung Auto Blocker or Play Protect can block installs and updates. Check Android's message promptly. If an update fails, follow the [manual install steps](setup.md).
 - **G43** (1.6.0) With the largest text size, setup instructions are long and the folder card is narrow. Scroll or temporarily reduce the font size.
 - **G44** (1.1.0) **To check:** a tap while the opening screen fades can be lost. Wait for the conversation to appear.
-- **G45** (1.7.0) Update notes show web addresses but don't open them. Use the address in your browser or open the release on GitHub.
 
 ## Phones and Android versions
 
@@ -130,4 +129,4 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5 (1.8.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G45 (1.8.1)

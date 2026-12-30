@@ -1,9 +1,5 @@
 package dev.kestrel.app.conversation.screen
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.app.conversation.markdown.openInBrowser
 import dev.kestrel.app.customization.screen.CustomizationsActivity
 import dev.kestrel.conversation.goal.SkillStart
 import dev.kestrel.conversation.model.InputIntent
@@ -166,18 +163,5 @@ internal fun ConversationApp(
                 )
             }
         }
-    }
-}
-
-// Spec 22.2.5: the owner confirmed this web address (only http and https reach here, MarkdownBlocks.isWeb), and only a
-// browser opens it, as the question said: the selector picks among the browsers, so a verified App Link of another app
-// does not take it. Without a browser, the tap does nothing.
-private fun openInBrowser(context: Context, address: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address))
-        .addCategory(Intent.CATEGORY_BROWSABLE)
-        .apply { selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER) }
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
     }
 }
