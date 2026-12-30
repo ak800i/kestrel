@@ -212,7 +212,7 @@ private fun Teaching(teaching: NameTeaching, lesson: NameLessonState) {
 
 @Composable
 private fun Checking(teaching: NameTeaching, lesson: NameLessonState, onForget: () -> Unit) {
-    lesson.result?.let { Result(it) }
+    lesson.result?.let { Result(it, kestrel = lesson.name == CalledNames.KESTREL) }
     SectionTitle(stringResource(R.string.name_try_it))
     Body(stringResource(R.string.name_try_it_detail, lesson.name), sensitive = lesson.name != CalledNames.KESTREL)
     Sounds(lesson)
@@ -232,7 +232,7 @@ private fun Sounds(lesson: NameLessonState) {
 }
 
 @Composable
-private fun Result(result: NameResult) {
+private fun Result(result: NameResult, kestrel: Boolean) {
     SectionTitle(stringResource(R.string.name_result))
     val (before, after) = result.before to result.after
     Body(stringResource(R.string.name_result_counts, before.listening, before.tries, after.listening), spoken = true)
@@ -245,7 +245,10 @@ private fun Result(result: NameResult) {
     if (result.ordinary.isNotEmpty()) Body(stringResource(R.string.name_result_ordinary, quoted(result.ordinary)), sensitive = true)
     if (result.falseAlarms > 0) Body(stringResource(R.string.name_result_false, result.falseAlarms))
     // Fewer than three tries in four would still annoy him every day.
-    if (after.listening * 4 < after.tries * 3) Body(stringResource(R.string.name_result_poor))
+    if (after.listening * 4 < after.tries * 3) {
+        if (kestrel) Body(stringResource(R.string.name_result_rename))
+        Body(stringResource(R.string.name_result_poor))
+    }
 }
 
 /** What Kestrel made of a try, with the name or without it, and why it missed the name. */

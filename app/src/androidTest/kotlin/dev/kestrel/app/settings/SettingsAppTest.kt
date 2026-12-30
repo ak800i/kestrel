@@ -159,6 +159,14 @@ class SettingsAppTest {
         compose.onNodeWithText(text(R.string.name_result_ordinary, "\"castle\"")).assertExists()
         compose.onNodeWithText(text(R.string.name_missed_quiet)).assertExists()
         compose.onAllNodesWithText(text(R.string.name_result_poor)).assertCountEquals(0)
+        compose.onAllNodesWithText(text(R.string.name_result_rename)).assertCountEquals(0)
+        // A lesson that did not help leads to another name, unless he teaches that one already.
+        val poor = NameLessonState(NamePhase.CHECKING, result = NameResult(LearnedName("models"), before, before, emptyList(), 0))
+        teaching.lesson.value = poor
+        compose.onNodeWithText(text(R.string.name_result_rename)).assertExists()
+        teaching.lesson.value = poor.copy(name = "Montana")
+        compose.onNodeWithText(text(R.string.name_result_poor)).assertExists()
+        compose.onAllNodesWithText(text(R.string.name_result_rename)).assertCountEquals(0)
         compose.onNodeWithText(text(R.string.name_defaults)).performScrollTo().performClick()
         assertEquals(1, teaching.forgets)
 
