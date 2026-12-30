@@ -602,13 +602,13 @@ object Tools {
         // Spec 11.4: Kestrel's notification listener ends the wait, so that no model looks again and again.
         tool(
             WAIT_FOR_NOTIFICATION,
-            "Wait for one new notification, such as a person's message or a finished download, and get its text, before you do what comes after it. " +
-                "Never for every time or always: tell the owner that you can't, and offer to wait once. " +
-                "For what only a screen shows: $WAIT_FOR_TIME, then look.",
+            "ONE TIME ONLY. For 'whenever' or any recurring rule, do not wait. Call $FAIL with the reason: I can wait for the next notification, but not every one. " +
+                "Get one new notification's text. For an app or a finished download set app only. For a person set from, plus app if known. " +
+                "For a screen: $WAIT_FOR_TIME, then look.",
             listOf(
-                "from" to string("Who writes."),
-                "app" to string("Its app, if known."),
-                "words" to string("Words in it, if he gives any."),
+                "from" to string("Person who writes. Never an app or service."),
+                "app" to string("Name of the app that sends the notification."),
+                "words" to string("Only literal words the owner requires in the message. Do not guess."),
                 "minutes" to integer("At most ${WaitTime.MAX_MINUTES}, the default."),
             ),
             emptyList(),
