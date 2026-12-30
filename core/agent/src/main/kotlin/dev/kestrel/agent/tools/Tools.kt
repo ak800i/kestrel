@@ -584,7 +584,7 @@ object Tools {
         // stands before the tools that only some rounds have, and has no reason, because Kestrel words a wait itself.
         tool(
             WAIT_FOR_TIME,
-            "Keep every wait and time of day that the owner asked for, even seconds, whatever the screen does; first do what can be done before it. " +
+            "Keep every wait and time of day that the owner asked for, even seconds, whatever the screen does. Call it before you do what comes after it. " +
                 "If it has passed today, call this too and do not act. If it is over ${WaitTime.MAX_MINUTES} minutes away, do not wait, nor in parts: " +
                 "ask him if an alarm or a reminder will do.",
             listOf("seconds" to integer("How long."), "clock" to string("Or until this time: HH:MM, 24-hour.")),
