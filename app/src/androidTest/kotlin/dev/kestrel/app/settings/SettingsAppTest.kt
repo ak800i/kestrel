@@ -994,7 +994,7 @@ class SettingsAppTest {
         val approval = dev.kestrel.app.agent.eyes.ScreenshotApproval("com.example.maps", "github-copilot")
         data.approvals.value = listOf(dev.kestrel.app.agent.eyes.ScreenshotApprovalRow(approval, "Maps", "GitHub Copilot"))
         show(NOTHING_SET_UP)
-        compose.onNodeWithText(text(R.string.settings_safety)).performClick()
+        openFromHome(R.string.settings_safety)
         compose.onNodeWithText(text(R.string.safety_screenshots_row, "Maps", "GitHub Copilot")).performScrollTo().assertIsDisplayed()
 
         compose.onNodeWithText(text(R.string.safety_screenshots_revoke)).performScrollTo().performClick()

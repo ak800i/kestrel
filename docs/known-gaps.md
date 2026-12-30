@@ -12,9 +12,9 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), 30 December 2026. Each number stays
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
 | [Updates and setup](#updates-and-setup) | 5 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
-| [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
+| [Not yet tried](#not-yet-tried) | 15 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **75** | Includes seven marked **To check**. |
+| **Total** | **77** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -95,7 +95,7 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), 30 December 2026. Each number stays
 
 <a name="not-yet-tried"></a>
 <details>
-<summary>Not yet tried (13)</summary>
+<summary>Not yet tried (15)</summary>
 
 - **G53** (1.0.0) No phone test of a real ringing call on the A71 (no SIM), hotspot sharing or navigation to the Waze test location. The dial pad was inspected without placing a call.
 - **G54** (1.0.0) The earbud microphone still needs a real test. It can lower music quality. Headsets, cars and speakers need reply checks (1.3.2), including locking and disconnecting (1.6.0).
@@ -110,6 +110,8 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), 30 December 2026. Each number stays
 - **G63** (1.7.0) Kestrel updated itself from 1.7.0 to 1.7.1 on an emulator. A real phone, mobile data, Android 13, updates by voice and Samsung's installer haven't been tried.
 - **G75** (1.8.0) A task's wait for a time was tried only on Android 17 emulators, with one AI model (GPT-6 Luna). A phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late. A wait for a notification has run only with a test app's notifications on an emulator, with no AI model, no real messenger and no browser's download.
 - **G80** (1.8.0) Only computer voices tried Kestrel's other names, none of them Serbian and none on a real phone. The three suggestions were chosen and tuned with the same voices, so expect less in daily use. Compare the counts of a lesson before you rely on a name.
+- **G83** (1.9.0) Nobody has tried **Use the phone's call microphone mode** on a real phone. Some phones may take out nothing of their own sound, or hear you less well from a distance. Tap **Compare** on its page while music plays, and turn it off if it doesn't help.
+- **G84** (1.9.0) **Filter out the sound that the phone plays** has only been measured on a computer, with computer voices and a simulated speaker. Loud, distorted sound and speech in videos stay hard for it. Some apps don't share their sound, and Android may ask you again.
 
 </details>
 

@@ -5,8 +5,10 @@ import dev.kestrel.app.agent.eyes.ScreenshotApprovalRow
 import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.download.DownloadChoice
 import dev.kestrel.app.download.DownloadState
+import dev.kestrel.app.listen.HearingNow
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.NameTeaching
+import dev.kestrel.app.listen.SoundComparing
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
@@ -30,6 +32,10 @@ import kotlinx.coroutines.sync.withLock
 internal class FakeSettingsData : SettingsData {
     override val testMode = MutableStateFlow(true)
     override val listening = MutableStateFlow(ListeningOptions())
+    override val hearingNow = MutableStateFlow(HearingNow())
+    override val kestrelOn = MutableStateFlow(false)
+    override val soundAllowed = MutableStateFlow(false)
+    override var soundComparison: SoundComparing? = null
     override val commandOptions = MutableStateFlow(CommandOptions())
     override val version = "9.9.9 (99)"
     override var providers: ProviderData? = null

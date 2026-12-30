@@ -60,10 +60,11 @@ internal fun NameEntry(teaching: NameTeaching, onOpen: () -> Unit) {
 /**
  * The page "Teach Kestrel your voice" (design spec, sections 8.3 and 15): the owner says the name and a few sentences without
  * it, Kestrel learns on the phone what makes it hear him, and says how it went and why it missed a try. He can also give
- * Kestrel another name, which the lesson then teaches. A lesson ends, with its recordings, when the page or the app goes away.
+ * Kestrel another name, which the lesson then teaches. While a way to hear him over the phone's sound is on, a lesson shows
+ * whether it is in use, so that he can compare (section 8.11). A lesson ends, with its recordings, when the page or the app goes away.
  */
 @Composable
-internal fun NamePage(teaching: NameTeaching, status: SetupStatus, onAction: (SetupAction) -> Unit, onBack: () -> Unit) {
+internal fun NamePage(teaching: NameTeaching, data: SettingsData, status: SetupStatus, onAction: (SetupAction) -> Unit, onCompare: () -> Unit, onBack: () -> Unit) {
     val lesson by teaching.lesson.collectAsState()
     val names by teaching.names.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
@@ -77,12 +78,17 @@ internal fun NamePage(teaching: NameTeaching, status: SetupStatus, onAction: (Se
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { teaching.end() }
     val forget = { scope.launch(start = CoroutineStart.UNDISPATCHED) { teaching.forget() }.let { } }
     PageHeader(stringResource(R.string.settings_name), onBack)
+    val options by data.listening.collectAsState(initial = null)
+    if (running && options?.overMedia == true) HearingNowLine(data)
     when (lesson.phase) {
         NamePhase.OFF -> Start(teaching, lesson.failure, names, status, onAction, forget)
         NamePhase.LOADING -> Waiting(R.string.name_loading)
         NamePhase.TEACHING -> Teaching(teaching, lesson)
         NamePhase.LEARNING -> Waiting(R.string.name_learning)
-        NamePhase.CHECKING -> Checking(teaching, lesson, forget)
+        NamePhase.CHECKING -> {
+            Checking(teaching, lesson, forget)
+            TextButton(onClick = onCompare) { Text(stringResource(R.string.over_music_compare)) }
+        }
     }
 }
 

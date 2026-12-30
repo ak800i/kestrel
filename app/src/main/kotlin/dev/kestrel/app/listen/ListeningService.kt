@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 /**
  * Keeps Kestrel listening (design spec, sections 7.2, 8.5 and 8.6): a foreground service of the types microphone and
  * media playback, because Android lets Kestrel record and play audio in the background only while such a service runs
- * (B5). [Listening] starts and stops it, and holds the voice session while it runs. The service shows the notification
+ * (B5). While the owner lets Kestrel take the phone's own sound, it is one of the type media projection too (section 8.11). [Listening] starts and stops it, and holds the voice session while it runs. The service shows the notification
  * with Pause or Resume and Stop, with only Stop during a call, or without actions once Kestrel is turning off, and
  * tells [Listening] whether the screen is on and the phone unlocked, from the app graph's
  * [dev.kestrel.app.phone.PhoneSignals], which the conversation shares (plan 7D). The actions are broadcasts to
@@ -45,6 +45,9 @@ class ListeningService : Service() {
     private val listening: Listening get() = (application as KestrelApplication).graph.listening
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var foreground = false
+
+    // Whether it also takes the phone's own sound, with the owner's consent (section 8.11).
+    private var sharing = false
     private lateinit var notifications: NotificationManager
 
     // The service's watch of the screen and the lock (section 8.5), from its creation to its end. Only the main thread
@@ -85,7 +88,7 @@ class ListeningService : Service() {
             startForeground(
                 NOTIFICATION_ID,
                 notification(if (mode == Mode.OFF && intent?.action == ACTION_START) Mode.LISTENING else mode),
-                FOREGROUND_TYPES,
+                types(),
             )
         } catch (e: Exception) {
             // For example a SecurityException without the microphone permission, or a start from the background that
@@ -122,6 +125,23 @@ class ListeningService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         listening.onServiceDestroyed(this)
         super.onDestroy()
+    }
+
+    private fun types() = if (sharing) FOREGROUND_TYPES or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else FOREGROUND_TYPES
+
+    // Android checks the owner's consent as the type comes. Its going needs nothing.
+    private fun share(on: Boolean): Boolean {
+        if (sharing == on) return true
+        if (!foreground) return false
+        sharing = on
+        try {
+            startForeground(NOTIFICATION_ID, notification(listening.state.value.shownMode), types())
+        } catch (e: RuntimeException) {
+            sharing = false
+            listening.onSharingFailed(e)
+            return false
+        }
+        return true
     }
 
     /**
@@ -180,6 +200,12 @@ class ListeningService : Service() {
          * thread may call it.
          */
         internal fun running(): ListeningService? = current
+
+        /**
+         * Lets the running service take the phone's own sound too, as Android asks for before it gives an app the sound, or no
+         * longer (section 8.11). Returns whether it did. Only the main thread may call it.
+         */
+        internal fun shareSound(on: Boolean): Boolean = current?.share(on) ?: false
 
         /**
          * The intent of the problems notification's "Start listening": it starts the service with [ACTION_START]. A

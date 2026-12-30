@@ -36,7 +36,7 @@ import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
 
 /** The pages of the settings app (design spec, section 15). Later sub-projects add their own pages. */
-enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS, FILES, NAME }
+enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS, FILES, NAME, OVER_MUSIC }
 
 /** The pages that show how the model files stand: the voice page offers Kokoro, and the name page its lesson, only with them. */
 private val MODEL_PAGES = setOf(SettingsPage.CHECKLIST, SettingsPage.ABOUT, SettingsPage.VOICE, SettingsPage.NAME)
@@ -66,6 +66,7 @@ enum class SetupAction {
     ALL_FILES_ACCESS,
     INSTALLER_ACCESS,
     CUSTOMIZATIONS,
+    MEDIA_SOUND,
 }
 
 /**
@@ -148,8 +149,13 @@ fun SettingsApp(
             SettingsPage.VOICE -> ScrollingPage { VoicePage(data, status, onAction, home) }
             SettingsPage.NAME -> ScrollingPage {
                 val teaching = data.nameTeaching
-                if (teaching != null) NamePage(teaching, status, onAction, home) else PageHeader(stringResource(R.string.settings_name), home)
+                if (teaching != null) {
+                    NamePage(teaching, data, status, onAction, { page = SettingsPage.OVER_MUSIC }, home)
+                } else {
+                    PageHeader(stringResource(R.string.settings_name), home)
+                }
             }
+            SettingsPage.OVER_MUSIC -> ScrollingPage { OverMusicPage(data, onAction, home) }
             SettingsPage.COMMANDS -> ScrollingPage { CommandsPage(data, home) }
             SettingsPage.SAFETY -> ScrollingPage { SafetyPage(data, home) }
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }
@@ -201,6 +207,7 @@ internal fun HomePage(
     }
     PageEntry(stringResource(R.string.settings_voice), voiceSummary(voice)) { onOpen(SettingsPage.VOICE) }
     data.nameTeaching?.let { NameEntry(it) { onOpen(SettingsPage.NAME) } }
+    OverMusicEntry(data) { onOpen(SettingsPage.OVER_MUSIC) }
     PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
         onOpen(SettingsPage.CONVERSATIONS)
     }

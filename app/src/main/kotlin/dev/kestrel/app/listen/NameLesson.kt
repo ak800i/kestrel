@@ -86,7 +86,7 @@ enum class NameFailure {
 
 /**
  * The lesson as the page shows it. [name] is the name that it teaches. [answers] belong to the first prompts of
- * [NamePrompts.of] it, in order. [check] is the last try while [phase] is CHECKING. [faint]: the last sound was no speech for the speech detector. [blocked]: Android silences
+ * [NamePrompts.of] it, in order. [check] is the last try while [phase] is CHECKING, and [checksHeard] how many of those tries it heard. [faint]: the last sound was no speech for the speech detector. [blocked]: Android silences
  * the microphone.
  */
 data class NameLessonState(
@@ -96,6 +96,7 @@ data class NameLessonState(
     val blocked: Boolean = false,
     val result: NameResult? = null,
     val check: NameAnswer? = null,
+    val checksHeard: Int = 0,
     val failure: NameFailure? = null,
     val name: String = CalledNames.KESTREL,
 ) {
@@ -211,7 +212,7 @@ internal class NameLesson(
         val tried = NameTry(speech, engines.recognizer.transcribe(speech.samples, engines.boostWords).text)
         val answer = answer(tried)
         if (state.phase == NamePhase.CHECKING) {
-            current.update { it.copy(check = answer, faint = false) }
+            current.update { it.copy(check = answer, checksHeard = it.checksHeard + if (answer.heard) 1 else 0, faint = false) }
             return
         }
         tries += tried
