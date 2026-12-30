@@ -39,7 +39,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
-private class ModeChoice(val mode: Mode, @StringRes val title: Int, @StringRes val detail: Int)
+/** A mode with its name and spec 12.3's sentence for it, as the Safety page and the conversation screen say them. */
+internal class ModeChoice(val mode: Mode, @StringRes val title: Int, @StringRes val detail: Int) {
+    companion object {
+        fun of(mode: Mode): ModeChoice = MODES.first { it.mode == mode }
+    }
+}
 
 private val MODES = listOf(
     ModeChoice(Mode.STANDARD, R.string.safety_mode_standard, R.string.safety_mode_standard_detail),

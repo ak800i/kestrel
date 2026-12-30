@@ -5,7 +5,7 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
-| [Conversations](#conversations) | 4 | Tap Stop rather than correcting a send in progress (G8). |
+| [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
 | [Tasks and apps](#tasks-and-apps) | 12 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
@@ -14,7 +14,7 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **75** | Includes seven marked **To check**. |
+| **Total** | **74** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -32,7 +32,6 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 ## Conversations
 
 - **G8** (1.1.0) A correction can come one step too late, even for a confirmed send. Use Stop or touch the screen instead. Check what already happened.
-- **G9** (1.6.1) The conversation shows the safety mode but doesn't explain it. See **Settings → Safety**.
 - **G10** (1.6.1) For tasks with more than about 120 steps, the list opens in the middle. Scroll up for earlier steps.
 - **G12** (1.2.0) The activity log can be hard to follow. Check the task's steps for details. Very long conversations can lose detail after 32 MB.
 
@@ -129,4 +128,4 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G45 (1.8.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G45 (1.8.1)

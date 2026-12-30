@@ -247,12 +247,8 @@ private fun voiceSummary(options: VoiceOptionsSetting?): String {
 @Composable
 private fun safetySummary(safety: SafetySettings?): String {
     if (safety == null) return ""
-    val mode = when (safety.mode) {
-        Mode.STANDARD -> R.string.safety_mode_standard
-        Mode.RELAXED -> R.string.safety_mode_relaxed
-        Mode.FULL_AUTO -> R.string.safety_mode_full_auto
-    }
-    return stringResource(if (safety.testMode) R.string.settings_test_mode_on else R.string.settings_test_mode_off, stringResource(mode))
+    val mode = stringResource(ModeChoice.of(safety.mode).title)
+    return stringResource(if (safety.testMode) R.string.settings_test_mode_on else R.string.settings_test_mode_off, mode)
 }
 
 @Composable

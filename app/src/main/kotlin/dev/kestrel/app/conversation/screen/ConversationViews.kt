@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isSensitiveData
@@ -73,6 +74,7 @@ import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.CardWord
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.listen.CalledNames
+import dev.kestrel.app.settings.ModeChoice
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.customization.skills.SkillChoice
@@ -101,6 +103,7 @@ internal class ConversationActions(
     val chooseModel: (ModelChoice) -> Unit,
     val openPicker: () -> Unit,
     val toggleListening: () -> Unit = {},
+    val safety: () -> Unit = {},
 )
 
 /**
@@ -158,7 +161,7 @@ internal fun ConversationScreen(
             }
             MoreMenu(ui.model, total, choices, listens(talk), actions)
         }
-        StatusLine(talk)
+        StatusLine(talk, actions.safety)
         if (nextStep != null) {
             Card(onClick = actions.setup, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Text(stringResource(R.string.conversation_setup, stringResource(nextStep)), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
@@ -268,9 +271,14 @@ private fun speakLabel(state: SpeakState): Int = when (state) {
 
 private fun listens(talk: TalkStatus): Boolean = talk.listening == ListeningLine.LISTENING || talk.listening == ListeningLine.STARTING
 
-/** "Listening for "Kestrel" · Safety: Standard · Test mode on" (spec 22.2), which the menu and the settings change. */
+/**
+ * "Listening for "Kestrel" · Safety: Standard · Test mode on" (spec 22.2), which the menu and the settings change. A tap
+ * says what the mode asks and doesn't ask, with the way to the Safety page ([onSafety]).
+ */
 @Composable
-private fun StatusLine(talk: TalkStatus) {
+private fun StatusLine(talk: TalkStatus, onSafety: () -> Unit) {
+    var explaining by rememberSaveable { mutableStateOf(false) }
+    val mode = talk.safety
     val listening = when (talk.listening) {
         ListeningLine.OFF -> R.string.conversation_status_off
         ListeningLine.STARTING -> R.string.conversation_status_starting
@@ -278,22 +286,47 @@ private fun StatusLine(talk: TalkStatus) {
         ListeningLine.PAUSED -> R.string.conversation_status_paused
         ListeningLine.CALL -> R.string.conversation_status_call
     }
-    val safety = when (talk.safety) {
-        null -> null
-        Mode.STANDARD -> R.string.safety_mode_standard
-        Mode.RELAXED -> R.string.safety_mode_relaxed
-        Mode.FULL_AUTO -> R.string.safety_mode_full_auto
-    }
     Text(
         listOfNotNull(
             stringResource(listening, talk.name),
-            safety?.let { stringResource(R.string.conversation_status_safety, stringResource(it)) },
+            mode?.let { safetyTitle(it) },
             stringResource(R.string.conversation_status_test_mode).takeIf { talk.testMode },
         ).joinToString(" · "),
         // The owner's own name for Kestrel is for his eyes, not for other accessibility tools or the agent.
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { if (talk.name != CalledNames.KESTREL) isSensitiveData = true },
+        Modifier.fillMaxWidth()
+            .clickable(enabled = mode != null, onClickLabel = stringResource(R.string.conversation_safety_explain), role = Role.Button) { explaining = true }
+            .padding(bottom = 8.dp).semantics { if (talk.name != CalledNames.KESTREL) isSensitiveData = true },
         style = ConversationLook.small,
         color = ConversationLook.muted,
+    )
+    if (explaining && mode != null) {
+        SafetyExplained(mode, talk.testMode, onDismiss = { explaining = false }) {
+            explaining = false
+            onSafety()
+        }
+    }
+}
+
+@Composable
+private fun safetyTitle(mode: Mode): String = stringResource(R.string.conversation_status_safety, stringResource(ModeChoice.of(mode).title))
+
+/** What [mode] asks and doesn't ask, in the Safety page's words, and what test mode adds. */
+@Composable
+private fun SafetyExplained(mode: Mode, testMode: Boolean, onDismiss: () -> Unit, onSafety: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(safetyTitle(mode)) },
+        text = {
+            GuardWindow()
+            val words = listOfNotNull(
+                ModeChoice.of(mode).detail,
+                R.string.conversation_safety_unasked.takeIf { mode != Mode.FULL_AUTO },
+                R.string.conversation_safety_test_mode.takeIf { testMode },
+            )
+            Text(words.map { stringResource(it) }.joinToString(" "), Modifier.verticalScroll(rememberScrollState()))
+        },
+        confirmButton = { TextButton(onClick = onSafety) { Text(stringResource(R.string.conversation_safety_open)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.providers_close)) } },
     )
 }
 

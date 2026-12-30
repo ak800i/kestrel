@@ -72,7 +72,7 @@ class ConversationControlsTest {
     private val actions = ConversationActions(
         send = {}, speak = { taps += "speak" }, stop = {}, continueGoal = {}, cancel = {}, newConversation = {}, settings = { taps += "settings" }, past = {},
         customizations = {}, review = {}, setup = { taps += "setup" }, showApp = {}, choose = { _, _ -> }, chooseModel = { chosen = it }, openPicker = { taps += "read" },
-        toggleListening = { taps += "toggle" },
+        toggleListening = { taps += "toggle" }, safety = { taps += "safety" },
     )
 
     private fun show(
@@ -114,6 +114,30 @@ class ConversationControlsTest {
         show(TalkStatus(ListeningLine.LISTENING, name = "Tovari"))
 
         compose.onNodeWithText(text(R.string.conversation_status_listening, "Tovari")).assert(SemanticsMatcher.expectValue(SemanticsProperties.IsSensitiveData, true))
+    }
+
+    // Spec 22.2: a tap on the line says what the mode asks and doesn't ask, and leads to the Safety page.
+    @Test
+    fun aTapOnTheStatusLineExplainsTheSafetyModeAndOpensItsPage() {
+        show(TalkStatus(ListeningLine.OFF, safety = Mode.STANDARD))
+        val unasked = text(R.string.conversation_safety_unasked)
+        assertEquals(0, compose.onAllNodes(hasText(unasked, substring = true)).fetchSemanticsNodes().size)
+
+        compose.onNodeWithText(text(R.string.conversation_status_safety, text(R.string.safety_mode_standard)), substring = true).performClick()
+        compose.onNodeWithText("${text(R.string.safety_mode_standard_detail)} $unasked").assertExists()
+        compose.onNodeWithText(text(R.string.conversation_safety_open)).performClick()
+
+        assertEquals(listOf("safety"), taps)
+        assertEquals(0, compose.onAllNodes(hasText(unasked, substring = true)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun fullAutoIsExplainedByItselfAndTestModeSaysWhatItAdds() {
+        show(TalkStatus(ListeningLine.OFF, safety = Mode.FULL_AUTO, testMode = true))
+
+        compose.onNodeWithText(text(R.string.conversation_status_test_mode), substring = true).performClick()
+
+        compose.onNodeWithText("${text(R.string.safety_mode_full_auto_detail)} ${text(R.string.conversation_safety_test_mode)}").assertExists()
     }
 
     @Test

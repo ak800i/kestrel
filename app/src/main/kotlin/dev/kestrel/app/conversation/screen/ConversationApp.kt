@@ -15,6 +15,7 @@ import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.app.conversation.markdown.openInBrowser
 import dev.kestrel.app.customization.screen.CustomizationsActivity
+import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.conversation.goal.SkillStart
 import dev.kestrel.conversation.model.InputIntent
 import kotlinx.coroutines.flow.flowOf
@@ -35,7 +36,7 @@ internal fun ConversationApp(
     screen: ConversationScreenViewModel,
     @StringRes nextStep: Int?,
     onSettings: () -> Unit,
-    onSetup: () -> Unit,
+    onPage: (SettingsPage) -> Unit,
     onCustomizations: () -> Unit,
     reviewCount: Int,
     openReview: () -> Unit,
@@ -109,12 +110,13 @@ internal fun ConversationApp(
         past = screen::openPast,
         customizations = onCustomizations,
         review = openReview,
-        setup = onSetup,
+        setup = { onPage(SettingsPage.CHECKLIST) },
         showApp = onShowApp,
         choose = screen::choose,
         chooseModel = screen::chooseModel,
         openPicker = screen::loadPicker,
         toggleListening = screen::toggleListening,
+        safety = { onPage(SettingsPage.SAFETY) },
     )
     // The card's buttons arm again on each of the screen's visits in front (review of Task 7), on the conversation and on
     // the past conversations' pages alike.
