@@ -163,7 +163,7 @@ class OwnerStoreGuard internal constructor(
 
         // The goal's phases in which its round runs: a lock or a call pauses the round, which waits at its gate, while a
         // limit, a touch or a restart ended it (GoalHold).
-        private val ROUND_PHASES = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER, GoalPhase.PAUSED)
+        private val ROUND_PHASES = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER, GoalPhase.WAITING, GoalPhase.PAUSED)
 
         private const val NO_RUN = "The device tests run only through scripts\\connected-test.ps1, which passes the run's id as the instrumentation " +
             "argument $RUN_ARGUMENT, under which OwnerStoreGuard keeps the owner's store"

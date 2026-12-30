@@ -12,13 +12,13 @@ import com.k2fsa.sherpa.onnx.KeywordSpotter as SherpaSpotter
 
 /**
  * sherpa-onnx's English keyword model, listening to one continuous stream of audio (B37) for the keywords of the file [others]
- * and those of [name], as [KeywordLines.name] writes them. A call after [close] throws
+ * and those of [names], as [KeywordLines.names] writes them. A call after [close] throws
  * [IllegalStateException]; [close] waits for a call that is going on. Close the spotter only after the last call has
  * returned.
  */
-internal class SherpaKeywordSpotter(encoder: File, decoder: File, joiner: File, tokens: File, others: File, name: String) : KeywordSpotter {
+internal class SherpaKeywordSpotter(encoder: File, decoder: File, joiner: File, tokens: File, others: File, names: String) : KeywordSpotter {
     private val spotter = SherpaSpotter(config = config(keywordModel(encoder, decoder, joiner, tokens), others))
-    private val stream = spotter.createStream(name)
+    private val stream = spotter.createStream(names)
     private var samplesSeen = 0L
     private var closed = false
 

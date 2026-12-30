@@ -1,10 +1,12 @@
 package dev.kestrel.app.conversation.screen
 
+import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.State
 import dev.kestrel.app.orchestrator.Work
 import dev.kestrel.safety.SafetySettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import dev.kestrel.app.orchestrator.Mode as ListeningMode
 import dev.kestrel.safety.Mode as SafetyMode
@@ -37,5 +39,13 @@ class TalkStatusTest {
         val read = TalkStatus.of(State(), SessionPhase.CLOSED, SafetySettings(testMode = false, mode = SafetyMode.FULL_AUTO))
         assertEquals(SafetyMode.FULL_AUTO to false, read.safety to read.testMode)
         assertEquals(null to false, TalkStatus.of(State(), SessionPhase.CLOSED, null).let { it.safety to it.testMode })
+    }
+
+    @Test
+    fun itSaysWhatKestrelListensFor() {
+        assertEquals("Kestrel", TalkStatus.of(State(), SessionPhase.CLOSED, null).name)
+        val named = TalkStatus.of(State(), SessionPhase.CLOSED, null, CalledNames(own = "Tovari"))
+        assertEquals("Tovari", named.name)
+        assertFalse("$named", "Tovari" in "$named")
     }
 }

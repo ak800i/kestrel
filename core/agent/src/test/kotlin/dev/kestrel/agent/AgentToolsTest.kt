@@ -558,6 +558,37 @@ class AgentToolsTest {
         assertEquals(3, report.shareItems)
     }
 
+    // Spec 11.7: the owner had his phone since his yes, for a wait or a pause, so the same share to the same chat asks again.
+    @Test
+    fun aYesForAShareEndsWhenTheOwnerHadHisPhone() = runTest {
+        suspend fun asked(vararg between: JsonObject, onPick: (Harness) -> Unit = {}): Pair<Int, TaskReport> {
+            val pick = call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading")
+            val send = call("tap", "Send", null, null, "reason" to "send them", "category" to "sending")
+            val finish = call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "3 photos"))))
+            val harness = Harness(Screens.app("com.android.launcher3", "Home"), shareSteps(pick, *between, send, finish))
+            harness.data.answer("find_media", photos("m1", "m2", "m3"))
+            harness.data.answer("share_media", DataResult.Opens(IntentSpec("android.intent.action.SEND_MULTIPLE", packageName = telegram), "Kestrel opened the share screen."))
+            harness.data.onCall = { if (it == "share_media") harness.screen.current = picker() }
+            harness.screen.on({ action, before -> action is ScreenAction.Tap && before.elements.none { it.label == "Send" } }) {
+                onPick(harness)
+                picker(send = true)
+            }
+            harness.screen.onTap("Send", john())
+            harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES)
+            val report = harness.run("Send yesterday's photos to John on Telegram")
+            return harness.owner.confirmations.size to report
+        }
+
+        val (once, _) = asked()
+        assertEquals(1, once)
+        val (afterWait, sent) = asked(call("wait_for_time", null, null, null, "seconds" to 60))
+        assertEquals(2, afterWait)
+        assertEquals(listOf("Sent to John Smith on Telegram."), sent.sends)
+        assertEquals("a yes that no longer counts adds no second share", 3, sent.shareItems)
+        val (afterLock, _) = asked(onPick = { it.owner.gates += Gate.RESUMED })
+        assertEquals(2, afterLock)
+    }
+
     @Test
     fun aDoubtedTapOfAShareAsksAgainAndTheTapThatWorksIsReported() = runTest {
         val harness = Harness(

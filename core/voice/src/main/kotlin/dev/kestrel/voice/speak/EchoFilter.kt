@@ -44,9 +44,10 @@ private fun weight(text: CharSequence): Int = text.sumOf(::weight)
  * It places the end of the keyword's letters in the sentence's playing time, in proportion to the characters up to that
  * point. A digit counts as three characters, because both voices speak digits as words. A hit is Kestrel's own voice
  * when the keyword ended at most [lateMillis] before the hit or at most [earlyMillis] after it, because the spotter
- * reports a keyword a little after it ends, and the estimate is rough. Both margins must be 0 or more.
+ * reports a keyword a little after it ends, and the estimate is rough. Both margins must be 0 or more. [ownName] is the
+ * name that the owner gave Kestrel, in small letters, which the spotter reports as "Kestrel" too.
  */
-class EchoFilter(private val lateMillis: Long = 1_500, private val earlyMillis: Long = 1_000) {
+class EchoFilter(private val lateMillis: Long = 1_500, private val earlyMillis: Long = 1_000, private val ownName: String? = null) {
     init {
         require(lateMillis >= 0 && earlyMillis >= 0) { "The margins must be 0 or more" }
     }
@@ -56,9 +57,9 @@ class EchoFilter(private val lateMillis: Long = 1_500, private val earlyMillis: 
      * must come from the same clock as [Spoken]'s times, `SystemClock.elapsedRealtime()`.
      */
     fun isOwnVoice(keyword: Keyword, hitMillis: Long, spoken: List<Spoken>): Boolean {
-        val word = keyword.name.lowercase()
+        val words = listOfNotNull(keyword.name.lowercase(), ownName.takeIf { keyword == Keyword.KESTREL })
         return spoken.any { sentence ->
-            keywordEnds(sentence.text, word).any { end ->
+            words.flatMap { keywordEnds(sentence.text, it) }.any { end ->
                 val sinceEnd = hitMillis - estimatedTime(sentence, end)
                 sinceEnd in -earlyMillis..lateMillis
             }

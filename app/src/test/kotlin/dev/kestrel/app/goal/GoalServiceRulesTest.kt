@@ -14,7 +14,7 @@ class GoalServiceRulesTest {
     private fun viewed(state: GoalServiceState, goal: GoalPhase?, command: Int = 1, replying: Boolean = false, stopping: Boolean = false): GoalServiceStep {
         val notice = when (goal) {
             null -> null
-            GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER -> working
+            GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER, GoalPhase.WAITING -> working
             GoalPhase.PAUSED, GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> held
         }
         return GoalServiceRules.next(state, GoalServiceEvent.Viewed(goal, stopping, command, replying, notice))
@@ -30,6 +30,8 @@ class GoalServiceRulesTest {
         val running = running()
         assertTrue(viewed(running, GoalPhase.ASKING).commands.isEmpty())
         assertTrue(viewed(running, GoalPhase.HANDED_OVER).commands.isEmpty())
+        // A wait for a time keeps the service, so that the process lives until its end (main spec 11.7).
+        assertTrue(viewed(running, GoalPhase.WAITING).commands.isEmpty())
 
         val interrupted = viewed(running, GoalPhase.INTERRUPTED)
         assertTrue(interrupted.commands.isEmpty())

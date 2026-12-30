@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
+import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.State
 import dev.kestrel.app.orchestrator.Work
@@ -15,16 +16,21 @@ internal enum class SpeakState { READY, STARTING, LISTENING }
 
 /**
  * The conversation screen's status (spec 22.2): whether Kestrel listens, what its Speak button does now, and the safety
- * mode and test mode that a task given there runs in ([safety]; null until they have been read).
+ * mode and test mode that a task given there runs in ([safety]; null until they have been read). [name] is what Kestrel
+ * listens for: "Kestrel", or the name that the owner gave it.
  */
 internal data class TalkStatus(
     val listening: ListeningLine = ListeningLine.OFF,
     val speak: SpeakState = SpeakState.READY,
     val safety: SafetyMode? = null,
     val testMode: Boolean = false,
+    val name: String = CalledNames.KESTREL,
 ) {
+    // The name may be the owner's own (spec 13.5).
+    override fun toString() = "TalkStatus($listening, $speak, safety=$safety, testMode=$testMode)"
+
     companion object {
-        fun of(state: State, phase: SessionPhase, safety: SafetySettings?): TalkStatus {
+        fun of(state: State, phase: SessionPhase, safety: SafetySettings?, names: CalledNames = CalledNames()): TalkStatus {
             val loading = state.mode != ListeningMode.OFF && phase != SessionPhase.READY
             return TalkStatus(
                 listening = when (state.mode) {
@@ -40,6 +46,7 @@ internal data class TalkStatus(
                 },
                 safety = safety?.mode,
                 testMode = safety?.testMode == true,
+                name = names.shown,
             )
         }
     }

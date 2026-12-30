@@ -173,6 +173,12 @@ data class State(
 ) {
     val speaking: Boolean get() = speeches > 0
 
+    /** Whether the voice session may close for a lesson: not during a call, a command or anything stoppable (section 8.3). */
+    val lendable: Boolean get() = !stoppable && !inCall && work != Work.RUNNING_COMMAND
+
+    /** Whether the voice session may also close and open again by itself, without taking a word or a wait from the owner. */
+    val settled: Boolean get() = lendable && work == Work.IDLE && !speaking
+
     /** The mode for the tile and the notification: while Kestrel lends its microphone, it does not listen. */
     val shownMode: Mode get() = if (lent && mode == Mode.LISTENING) Mode.PAUSED else mode
 
@@ -290,7 +296,8 @@ sealed interface Event {
      * ends when the numbers changed after it (section 9.4). [seconds] is the length of its audio, and [endedAt] the end
      * of its speech on the phone's clock (SystemClock.elapsedRealtime), or 0 when it is not known; only the A71 session's
      * counts and times read them (plan 2E). [closedAt] is when its end-of-speech pause ended, on the same clock, or 0
-     * (plan 4D). [stopSpotted] is true when the keyword spotter heard "stop" at its start (plan 4E).
+     * (plan 4D). [stopSpotted] is true when the keyword spotter heard "stop" at its start (plan 4E). [text] has "Kestrel" in
+     * place of the owner's own name for it (section 8.3), and [said] is what he said: [Rules] decides which of them counts.
      */
     data class Heard(
         val text: String,
@@ -300,6 +307,7 @@ sealed interface Event {
         val endedAt: Long = 0L,
         val closedAt: Long = 0L,
         val stopSpotted: Boolean = false,
+        val said: String = text,
     ) : Event {
         override fun toString() = "Heard(${text.length} characters, named=$named)"
     }
@@ -775,6 +783,25 @@ object Rules {
      * the Rules keep no copy of the executor's state, and every rule of the step reads the same focus and time.
      */
     fun next(state: State, event: Event, reading: EventReading = EventReading.NONE): Step =
+        step(state, if (event is Event.Heard) addressed(state, event, reading) else event, reading)
+
+    // Section 8.3: the one place that decides whether his own name for Kestrel addresses it or is a word of what he says. In
+    // open speech it always does, as "Kestrel" does; where his words are an answer, a request without a name or dictation,
+    // Requests.addresses says, and otherwise the words that he said count.
+    private fun addressed(state: State, event: Event.Heard, reading: EventReading): Event.Heard {
+        if (event.said == event.text || state.inCall) return event
+        val words = when {
+            state.work == Work.RUNNING_COMMAND && state.asking -> Requests.Words.COMMAND_ANSWER
+            state.openQuestion?.kind == QuestionKind.FREE -> Requests.Words.FREE_ANSWER
+            state.work == Work.AWAITING_TASK || state.work == Work.FOLLOWING_UP -> Requests.Words.REQUEST
+            state.openQuestion == null && reading.dictates(event.said) -> Requests.Words.DICTATION
+            else -> return event
+        }
+        val addresses = Requests.addresses(event.said, event.text, event.named, event.stopSpotted, words)
+        return if (addresses) event else event.copy(text = event.said)
+    }
+
+    private fun step(state: State, event: Event, reading: EventReading): Step =
         countStops(
             event,
             switchVoices(
@@ -793,7 +820,7 @@ object Rules {
     private fun soundsHeard(before: State, step: Step): Step {
         val given = step.effects.filterIsInstance<Effect.Converse>().filter { it.heard != null }.map { it.intent }
         val last = given.lastOrNull()
-        val corrects = last is InputIntent.Command && before.goalWorks && InputIntent.Stop !in given
+        val corrects = last is InputIntent.Command && (before.goalWorks || before.goal == GoalPhase.WAITING) && InputIntent.Stop !in given
         val answered = last == InputIntent.Stop || corrects || step.effects.any { it is Effect.Say }
         return if (last == null || answered || !step.state.sounds) step else step.then { say(it, Reply.Heard, cue = Cue.HEARD) }
     }
@@ -836,10 +863,10 @@ object Rules {
 
     // Section 8.3: the voice session closes for the lesson, so what it said or waited for ends. The mode stays.
     private fun lend(state: State): Step =
-        if (state.stoppable || state.inCall || state.work == Work.RUNNING_COMMAND) {
-            Step(state)
-        } else {
+        if (state.lendable) {
             Step(state.copy(lent = true, work = Work.IDLE), listOfNotNull(Effect.StopSaying.takeIf { state.speaking }))
+        } else {
+            Step(state)
         }
 
     // The owner's start takes the microphone back, and so do Off and a call. The tile and the notification show Kestrel as

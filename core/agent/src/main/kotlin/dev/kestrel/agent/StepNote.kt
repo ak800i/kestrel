@@ -33,13 +33,15 @@ data class StepNote(
     val cause: String? = null,
     /** The tools of the steps that a `finish` cited as its evidence, which [wire] leaves out and [cited] names. */
     val cited: List<String> = emptyList(),
+    /** How many seconds a `wait_for_time` waited, so that the evaluation sees whether it kept its time. */
+    val waitedSeconds: Long? = null,
 ) {
     /**
-     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[#<cause>][/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
+     * The step as one word: `<tool>[=<seconds>s][:<typed>][><field>][+<verdict>][~<failure>[#<cause>][/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
      * with `none` for a reply without a known tool.
      */
     val wire: String
-        get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
+        get() = (tool ?: NO_TOOL) + waitedSeconds?.let { "=${it}s" }.orEmpty() + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
             verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() + cause?.let { "#$it" }.orEmpty() + refusedBy?.let { "/${it.wire}" }.orEmpty() +
             refusedApp?.let { "@$it" }.orEmpty() + fault?.let { "!${it.wire}" }.orEmpty()
 

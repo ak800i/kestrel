@@ -709,6 +709,19 @@ class Listening internal constructor(
         }
     }
 
+    /**
+     * Opens the voice session again, so that it knows what has changed since it opened (section 8.3), and returns when it has,
+     * or once Kestrel is off, because the next session knows it anyway. It costs the owner no call, task, answer or reply: it
+     * waits until nothing needs the session, and calls [waits] when it has to.
+     */
+    internal suspend fun reopen(waits: () -> Unit) {
+        while (state.value.mode != Mode.OFF) {
+            if (state.value.settled && lend {}) return
+            waits()
+            state.first { it.mode == Mode.OFF || it.settled }
+        }
+    }
+
     // Runs [use] off the controller's thread until it ends or the owner takes the microphone back.
     private suspend fun borrow(use: suspend () -> Unit) = coroutineScope {
         val borrower = launch(scope.coroutineContext.minusKey(Job)) { use() }

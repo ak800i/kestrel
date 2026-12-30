@@ -84,10 +84,10 @@ internal object TaskText {
      * that the model plans within them (plan 9B, A79): a model that did not know them spent them checking rows one by one. The
      * date's own time shows the 24-hour [form]; a phone in the 12-hour form gets a line that asks for it.
      */
-    fun message(task: TaskRequest, request: Redacted, date: String, allowance: String, note: String?, quoting: Quoting, started: Boolean, steps: Int, form: ClockForm): Redacted {
+    fun message(task: TaskRequest, request: Redacted, date: String, allowance: String, note: String?, quoting: Quoting, started: Boolean, steps: Int, form: ClockForm, waited: String? = null): Redacted {
         val resume = task.resume
         val opening = when {
-            resume != null -> resumed(task, request, resume, quoting, started)
+            resume != null -> resumed(task, request, resume, quoting, started, waited)
             task.conversation == null -> owner(task, request.text, started, OwnerLines::task)
             else -> owner(task, request.text, started, OwnerLines::newCommand)
         }
@@ -143,12 +143,13 @@ internal object TaskText {
     // ledger's lines hold labels from the screen and contacts' names, so both are quoted as data, and no line break in
     // them can start a line of Kestrel's own; the goal and the steering are the owner's own words, whole, in their
     // record's form, which was redacted once already. The checklist and the notes are data, which [quoting] marks.
-    private fun resumed(task: TaskRequest, goal: Redacted, resume: ResumeNote, quoting: Quoting, started: Boolean): List<String> =
+    private fun resumed(task: TaskRequest, goal: Redacted, resume: ResumeNote, quoting: Quoting, started: Boolean, waited: String?): List<String> =
         owner(task, goal.text, started, OwnerLines::goal) + listOfNotNull(
             "You are continuing this goal after ${resume.after.words}.",
             task.checklist?.let { checklistLine(it, quoting) },
             doneLine(resume.done, quoting),
             loadedLine(resume.loaded),
+            waited,
         ) + resume.steered.map { OwnerLines.added(it.channel, EARLIER_ROUND, it.text) } + "Look at the screen afresh; it may have changed."
 
     // The skills and instructions files that the goal's earlier runs loaded (spec 22.6.2; plan 8F), by their names in their

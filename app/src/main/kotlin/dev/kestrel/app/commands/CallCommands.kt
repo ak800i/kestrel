@@ -12,6 +12,7 @@ import android.telephony.TelephonyManager
 import android.view.accessibility.AccessibilityNodeInfo
 import dev.kestrel.app.listen.AndroidCallMonitor
 import dev.kestrel.app.listen.CallMonitor
+import dev.kestrel.app.orchestrator.AnswerWords
 import dev.kestrel.app.orchestrator.CallState
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.commands.CallTarget
@@ -598,7 +599,7 @@ internal class EmergencyGuard(
         fun confirmed(answer: String?): Boolean {
             val words = Normalizer.words(answer ?: return false).toMutableList()
             if (words.lastOrNull() == NAME) words.removeAt(words.lastIndex)
-            return words == listOf("yes", "call")
+            return words == AnswerWords.EMERGENCY_YES
         }
 
         /** R2's packages: [PHONE_PACKAGES] and the default phone app. */

@@ -239,6 +239,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
     val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
+
+    // The owner without the record's trace, for Kestrel's words about a wait: the record names the wait itself.
+    private val untraced = given.owner
     val ledger = Ledger()
     val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits) { usage.credits }
 
@@ -277,6 +280,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val searches = HistorySteps(this)
     private val skills = SkillSteps(this)
     private val memories = MemorySteps(this)
+    private val waits = WaitSteps(this)
 
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
@@ -288,7 +292,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var switchUnclear = false
 
     // The run's steps for the evaluation's record (spec 16.5).
-    private val path = StepPath()
+    internal val path = StepPath()
     private var typedSecret = false
     private var routineNote: String? = null
 
@@ -490,7 +494,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     }
                 }
                 events.handedToAgent()
-                observation = observe(fresh(), last = null, targetKey = null)
+                if (!ownerKeepsPhone) observation = observe(fresh(), last = null, targetKey = null)
             }
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, RunCourse.OUTSIDE, it) }
@@ -505,7 +509,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form)
+        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.waitsUntil?.let { WaitSteps.resumed(it, ports.clock.now()) })
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }
@@ -535,10 +539,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val today: String by lazy { DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(ports.clock.now()) }
 
     private suspend fun turn() {
-        if (gate() || resumePending) resumed()
+        gate()
+        if (resumePending && !ownerKeepsPhone) resumed()
         checkLimits()
         // A resume during the limit's question is observed before this turn's model call too (D2).
-        if (resumePending) resumed()
+        if (resumePending && !ownerKeepsPhone) resumed()
         steer()
         recalled(null) { routes?.advice(observation, redactor) }?.let {
             conversation.addGuidance(replies, it)
@@ -652,7 +657,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val gated = TaskScope.ofTool(reply.name)?.let(::held)
         val finishing = gated == null && call is AgentCall.Finish
         val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps(), finishing = true) } else null
-        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(call, riding)
+        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: waits.takenBack(call) ?: execute(call, riding)
         done.held?.let { held ->
             path.ended()
             notYet(message, reply, held, started)
@@ -859,6 +864,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.OpenUrl, is AgentCall.OpenDeepLink -> screenSteps.openLink(call)
         is AgentCall.OpenSettings -> screenSteps.openSettings(call)
         is AgentCall.Wait -> screenSteps.wait(call)
+        is AgentCall.WaitForTime -> waits.forTime(call)
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
@@ -1093,7 +1099,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val currentModel: RoleModel get() = escalation.current
 
     /** The package of the app in front of the newest snapshot, the screen that the model sees for its next step. */
-    private fun frontApp(): String? = ScreenTree.frontWindow(snapshot)?.packageName
+    fun frontApp(): String? = ScreenTree.frontWindow(snapshot)?.packageName
 
     /** The observation of [after], which becomes the newest (D8), with the [formatting] that Kestrel read of that screen. */
     suspend fun observe(
@@ -1114,6 +1120,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         observation = next
         front?.let { audits.read(label(it) ?: it, replies, next.text, next.fingerprint) }
         resumePending = false
+        ownerKeepsPhone = false
         return next
     }
 
@@ -1164,6 +1171,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // --- The owner ---
 
+    /** Says [text] about how the task stands, which its record says in another form. */
+    suspend fun status(text: String) = untraced.say(text)
+
     /**
      * The pause gate before a model call, an action or a question (D2); true when the task was paused and resumed, or the
      * goal's screen turn waited for an instant command at its end ([waitForOwner]). Such a resume, which no observation has
@@ -1172,7 +1182,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun gate(): Boolean {
         val turns = turnsWaited
         val paused = waitForOwner { ports.owner.gate() } == Gate.RESUMED
-        if (paused) lookAgain()
+        if (paused) hadPhone()
         return paused || turnsWaited > turns
     }
 
@@ -1189,16 +1199,29 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val result = limits.waiting { wait() }
         if (limits.waiting { ports.goal.takeScreen() }) {
             turnsWaited++
-            lookAgain()
+            hadPhone()
         }
         return result
     }
 
-    // The screen may have changed since the newest observation: the next turn observes it again first.
-    private fun lookAgain() {
+    /**
+     * The owner had his phone, in a pause, an instant command or a wait for a time, so nothing from before it counts any more
+     * (spec 11.7): the newest observation is old, and the next turn observes the screen first; no yes of his covers a later
+     * action; and an e-mail's Cc and Bcc are opened again before a question. An open share flow stays, because it only makes
+     * the safety check ask.
+     */
+    fun hadPhone() {
         talk.countAgain()
         resumePending = true
+        sends.forgetConfirmedFlow()
+        expanded.clear()
     }
+
+    /**
+     * Whether the owner still has his phone since his words ended a wait (spec 11.7). The newest observation is the old one
+     * then, no turn observes his app, and [WaitSteps.takenBack] brings the task's app back once a step needs the screen.
+     */
+    var ownerKeepsPhone = false
 
     // How many of the goal's screen turns waited for an instant command, so that a gate can tell whether its own did.
     private var turnsWaited = 0

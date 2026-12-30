@@ -46,6 +46,14 @@ sealed interface DialogueEvent {
 
     data class HandedOver(val number: Int) : DialogueEvent
 
+    /** The goal waits for a time, [millis] from now (main spec 11.7); a second one of the same [number] is the same wait after a change of the phone's clock. */
+    data class Waits(val number: Int, val words: String, val millis: Long) : DialogueEvent {
+        override fun toString(): String = "Waits(number=$number, words=${words.length} chars, millis=$millis)"
+    }
+
+    /** Wait [number] is over, and what Kestrel says about it has been said: the goal acts again. */
+    data class WaitDone(val number: Int) : DialogueEvent
+
     /**
      * Hand-over [number] ended. [act] is the number of the owner's tap among his inputs when a card's Continue or Cancel
      * ended it, and null when an input ended it, which reached the engine as its own event, or when it ended by itself

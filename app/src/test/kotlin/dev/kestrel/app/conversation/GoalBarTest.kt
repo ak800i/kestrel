@@ -35,6 +35,7 @@ class GoalBarTest {
         assertEquals(GoalBar.ON_HOLD, GoalBar.text(ConversationView(goal = GoalPhase.PAUSED, hold = GoalHold.LOCK)))
         assertNull(GoalBar.text(ConversationView(goal = GoalPhase.ASKING, step = 3, asking = QuestionKind.FREE)))
         assertNull(GoalBar.text(ConversationView(goal = GoalPhase.HANDED_OVER, step = 3)))
+        assertEquals("Waiting until 14:33", GoalBar.text(ConversationView(goal = GoalPhase.WAITING, step = 3, waiting = "Waiting until 14:33")))
         assertNull(GoalBar.text(ConversationView()))
     }
 

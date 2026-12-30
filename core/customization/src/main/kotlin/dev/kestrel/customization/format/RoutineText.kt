@@ -55,6 +55,7 @@ object RoutineText {
             Tools.BACK -> "Go back"
             Tools.HOME -> "Go to the home screen"
             Tools.WAIT -> argument(step, "seconds")?.let { "Wait up to $it seconds" } ?: "Wait"
+            Tools.WAIT_FOR_TIME -> argument(step, "clock")?.let { "Wait until $it" } ?: "Wait ${argument(step, "seconds").orEmpty()} seconds"
             else -> (ACTIONS[step.tool] ?: "Use ${step.tool}") + slotArguments(step)
         }
         return action + (step.titleSlot?.let { ", then see the screen of {$it}" } ?: "") + "."

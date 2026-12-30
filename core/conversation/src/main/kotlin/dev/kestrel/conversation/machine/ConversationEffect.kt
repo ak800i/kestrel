@@ -4,6 +4,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.local.LocalRequest
 import dev.kestrel.conversation.model.AnswerSource
@@ -24,9 +25,16 @@ sealed interface ConversationEffect {
     /**
      * Runs a held goal's next round as [command], after [cause], with [steer] as its first steering. [input] is the owner's
      * input that resumed it, whose options the round takes; null when he answered "Continue the task?" on its card, and
-     * [tap] is then the number of his tap (plan 7F).
+     * [tap] is then the number of his tap (plan 7F). [waitsUntil] is when the wait ends that the goal was in, on the wall clock.
      */
-    data class ResumeGoal(val command: Int, val cause: ResumeCause, val steer: Steering?, val input: OwnerInput?, val tap: Long? = null) : ConversationEffect
+    data class ResumeGoal(
+        val command: Int,
+        val cause: ResumeCause,
+        val steer: Steering?,
+        val input: OwnerInput?,
+        val tap: Long? = null,
+        val waitsUntil: Long? = null,
+    ) : ConversationEffect
 
     /**
      * The owner's steering of the acting goal (design 7.3). The engine says "Got it." once the goal's inbox took it, and at
@@ -77,6 +85,12 @@ sealed interface ConversationEffect {
 
     /** Ends hand-over [number] with [end]: for the owner's [act] ("Kestrel, continue"), or by itself (null), as at its 3 minutes. */
     data class EndHandOver(val number: Int, val end: HandOverEnd, val act: OwnerAct? = null) : ConversationEffect
+
+    /** Ends wait [number] for a time with [end]: for the owner's [act], or by itself (null), as when its time has come. */
+    data class EndWait(val number: Int, val end: WaitEnd, val act: OwnerAct? = null) : ConversationEffect
+
+    /** Asks the run how long wait [number] still lasts, because the phone's clock changed. */
+    data class RetimeWait(val number: Int) : ConversationEffect
 
     /** Asks "Continue the task?" (design 6.5 and 6.7). */
     data class AskContinueGoal(val ask: Int) : ConversationEffect

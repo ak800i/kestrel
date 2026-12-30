@@ -1,6 +1,6 @@
 package dev.kestrel.voice
 
-/** The words that the keyword spotter listens for (design spec, section 8.2). */
+/** The words that the keyword spotter listens for (design spec, section 8.2). [KESTREL] is any name that Kestrel answers to. */
 enum class Keyword { KESTREL, STOP, CANCEL }
 
 /**
@@ -24,13 +24,14 @@ data class KeywordTuning(val boost: Float = 2.0f, val threshold: Float = 0.15f) 
 }
 
 /**
- * How Kestrel's owner says its name, as the page "Teach Kestrel your voice" learned it (design spec, section 8.2):
- * [spellings] in the keyword model's word pieces, which add to Kestrel's own, and the [tuning] of every spelling of the
- * name, or null for the tuning of the other keywords.
+ * A name that Kestrel answers to (design spec, section 8.2): "Kestrel", or the [own] name that the owner gave it, in the
+ * letters a to z. [spellings] in the keyword model's word pieces, as the page "Teach Kestrel your voice" learned them, add to
+ * those that Kestrel knows for the name; [tuning] is that of every spelling of this name, or null for the tuning of the
+ * other keywords.
  */
-data class SpokenName(val spellings: List<String> = emptyList(), val tuning: KeywordTuning? = null) {
-    // The spellings say how the owner speaks, which must not reach a log (design spec, section 13.5).
-    override fun toString() = "SpokenName(${spellings.size} spellings, tuning=$tuning)"
+data class SpokenName(val spellings: List<String> = emptyList(), val tuning: KeywordTuning? = null, val own: String? = null) {
+    // How the owner speaks and what he calls Kestrel must not reach a log (design spec, section 13.5).
+    override fun toString() = "SpokenName(${spellings.size} spellings, tuning=$tuning, own=${own != null})"
 }
 
 /**

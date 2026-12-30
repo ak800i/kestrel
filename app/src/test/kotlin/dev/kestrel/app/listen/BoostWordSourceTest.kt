@@ -18,6 +18,14 @@ class BoostWordSourceTest {
 
     private fun system(label: String) = AppLabel(label, system = true)
 
+    // Section 8.3: the recogniser hears the name that the owner gave Kestrel as well as "Kestrel".
+    @Test
+    fun theOwnersOwnNameForKestrelComesRightAfterKestrel() = runTest {
+        val words = BoostWordSource({ listOf(installed("Viber"), installed("tovari")) }, { listOf("Ana") }, ownName = "Tovari") { what, error -> reports += what to error }.words()
+
+        assertEquals(listOf("Kestrel", "Tovari", "Ana", "Viber"), words)
+    }
+
     @Test
     fun kestrelComesFirstAndThenTheNamesOfTheApps() = runTest {
         val labels = listOf("Settings", " Maps ", "Kestrel", "settings", "X", "Mi", "TV 2", "A.I.", "Viber").map { installed(it) }

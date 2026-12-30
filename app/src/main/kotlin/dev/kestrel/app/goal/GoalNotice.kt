@@ -11,7 +11,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A button of the goal notification (design 10.6 of sub-project 7): [STOP] and [CANCEL] stop the goal, as "stop" does,
- * and [CONTINUE] goes on with a held goal, as "Kestrel, continue" does (design 6.4); each reaches Kestrel as a broadcast
+ * and [CONTINUE] goes on with a held goal, as "Kestrel, continue" does (design 6.4), and [GO_ON] ends a goal's wait for a time
+ * early in the same way (main spec 11.7); each reaches Kestrel as a broadcast
  * with the action [broadcast], which only Kestrel's own notification can send. [OPEN] opens Kestrel's screen and gives no
  * input. A button that [resumes] what Kestrel does asks Android for the owner's unlock first, so that nobody resumes a goal
  * from the lock screen (the owner's decision of 2026-11-25); a button that stops Kestrel needs none.
@@ -21,6 +22,7 @@ internal enum class GoalAction(val label: String, val intent: InputIntent?, val 
     OPEN(GoalTexts.OPEN, null, resumes = false),
     CONTINUE(GoalTexts.CONTINUE, InputIntent.Continue, resumes = true),
     CANCEL(GoalTexts.CANCEL, InputIntent.Stop, resumes = false),
+    GO_ON(GoalTexts.GO_ON, InputIntent.Continue, resumes = true),
     ;
 
     /** Whether the button stops the goal: Stop while it works, Cancel while it is held (design 6.4). */
@@ -80,7 +82,8 @@ internal data class GoalNotice(
 /**
  * The goal notification for the conversation's view (design 10.6 of sub-project 7; plan 7E). While the goal works (it
  * acts, asks or has handed a step over): "Kestrel is working", the current checklist item, or "Waiting for your command
- * to finish" while its round waits behind the owner's instant command, the checklist's progress, Stop and Open. While it
+ * to finish" while its round waits behind the owner's instant command, the checklist's progress, Stop and Open. While it waits
+ * for a time: "Waiting until 14:33" as the title, with "Go on now" between Stop and Open. While it
  * is held: "Continue the task?", how to go on for its hold (the sentence that Kestrel says), Cancel and then Continue, so
  * that the first button always ends the goal. Without a goal: none. Buttons need the goal's name ([NoticeGoal]), which an
  * open goal always has; a goal without it gets no buttons, because none of them could ever count.
@@ -100,6 +103,7 @@ internal object GoalNotices {
         val checklist = view.checklist
         val progress = checklist?.takeIf { it.total > 0 }?.let { NoticeProgress(it.done, it.total) }
         val text = if (view.waitsBehindCommand) GoalTexts.BEHIND_COMMAND else checklist?.current
+        view.waiting?.let { return GoalNotice(NoticeKind.WORKING, it, text, progress, buttons(GoalAction.STOP, GoalAction.GO_ON, GoalAction.OPEN), goal) }
         return GoalNotice(NoticeKind.WORKING, GoalTexts.WORKING, text, progress, buttons(GoalAction.STOP, GoalAction.OPEN), goal)
     }
 }

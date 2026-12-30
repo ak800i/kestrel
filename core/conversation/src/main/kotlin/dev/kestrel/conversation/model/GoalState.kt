@@ -4,11 +4,25 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.ResumeCause
+import dev.kestrel.agent.port.WaitEnd
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
-/** A goal's phase (design 5.3 of sub-project 7); the last three are held (D17). */
-enum class GoalPhase { ACTING, ASKING, HANDED_OVER, PAUSED, PAUSED_AT_LIMIT, INTERRUPTED }
+/**
+ * A goal's phase (design 5.3 of sub-project 7); the last three are held (D17). A goal that is [WAITING] waits for a time that
+ * the owner named (main spec 11.7), while he uses his phone.
+ */
+enum class GoalPhase { ACTING, ASKING, HANDED_OVER, WAITING, PAUSED, PAUSED_AT_LIMIT, INTERRUPTED }
+
+/**
+ * The wait for a time that a goal is in (main spec 11.7): Kestrel's [words] for it, "Waiting until 14:33", and when it ends
+ * on the wall clock, which a goal that a restart cut keeps. [number] is the owner's dialogue's, and [due] how the wait has
+ * ended while the owner was away, so that the goal goes on when he is back; both belong to this process and are not stored.
+ */
+@Serializable
+data class GoalWait(val words: String, val endsAtWall: Long, @Transient val number: Int = 0, @Transient val due: WaitEnd? = null) {
+    override fun toString(): String = "GoalWait(endsAtWall=$endsAtWall, number=$number, due=$due)"
+}
 
 /**
  * Why a goal is held (D13 and D17 of sub-project 7), with the phase that it gives and how it resumes. A lock or a call
@@ -61,7 +75,7 @@ data class GoalStop(val reason: EndReason, val sentence: String? = null) {
  * The open goal (design 6.1 and 7.7 of sub-project 7): the [record] of the command that started it, its [phase], why it
  * is held, when it last changed on the wall clock (a restored goal is held for 30 minutes from then, design 6.7), how
  * many rounds it has had and how many steps its ended rounds took ([stepsBefore], which the bar's step adds to the running
- * round's, design 10.5). [command] (the number of the input that started or last resumed it), [ending], [stop] (exactly
+ * round's, design 10.5), and the [wait] for a time that it is in, or was in when a restart or Android's refusal cut it. [command] (the number of the input that started or last resumed it), [ending], [stop] (exactly
  * while it is stopping), [handOver] (the open hand-over's number) and [saidWaiting] (whether the lock screen said that the
  * task waits, spec 8.4, until it goes on) belong to this process and are not stored.
  */
@@ -73,6 +87,7 @@ data class GoalState(
     val hold: GoalHold? = null,
     val rounds: Int = 1,
     val stepsBefore: Int = 0,
+    val wait: GoalWait? = null,
     @Transient val command: Int = 0,
     @Transient val ending: GoalEnding? = null,
     @Transient val handOver: Int? = null,
@@ -82,6 +97,7 @@ data class GoalState(
     init {
         require(hold?.phase == phase || (hold == null && phase !in HELD)) { "A goal is held exactly in a held phase, by its hold" }
         require((ending == GoalEnding.STOPPING) == (stop != null)) { "A goal that is stopping keeps its stop, and only then" }
+        require(phase != GoalPhase.WAITING || wait != null) { "A goal that waits for a time has its wait" }
     }
 
     companion object {

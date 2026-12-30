@@ -17,6 +17,10 @@ internal object VoiceAnswers {
     private val CONFIRM = setOf("confirm", "yes", "send it")
     private val GO_ON = setOf("yes", "continue", "go on")
     private val YES = setOf("yes")
+    private const val NO = "no"
+
+    /** Every answer that is not in the owner's own words. */
+    val FIXED: Set<String> = CONFIRM + GO_ON + YES + NO
 
     /** The answer to a question of [kind] in the transcript [text], which Requests read as [request], or null for none. */
     fun read(kind: QuestionKind, text: String, named: Boolean, request: Request): ChannelAnswer? = when (kind) {
@@ -33,7 +37,7 @@ internal object VoiceAnswers {
 
     private fun yesOrNo(text: String, named: Boolean, yes: Set<String>): ChannelAnswer? = when (AnswerWords.phrase(text, named)) {
         in yes -> ChannelAnswer.Yes
-        "no" -> ChannelAnswer.No
+        NO -> ChannelAnswer.No
         else -> null
     }
 }

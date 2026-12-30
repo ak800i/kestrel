@@ -1,6 +1,5 @@
 package dev.kestrel.app.listen
 
-import dev.kestrel.app.orchestrator.NameSound
 import dev.kestrel.app.orchestrator.NameSound.Learnable
 import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.voice.Utterance
@@ -23,15 +22,16 @@ data class NamePrompt(val text: String, val named: Boolean)
 
 /** The lesson of the page "Teach Kestrel your voice": the name alone and in short sentences, then sentences without it. */
 object NamePrompts {
-    val ALL: List<NamePrompt> =
-        listOf(
-            "Kestrel", "Kestrel", "Kestrel, open the settings", "Kestrel",
-            "Kestrel, what time is it?", "Hey Kestrel", "Kestrel", "Kestrel, call my brother",
-        ).map { NamePrompt(it, named = true) } +
-            // The castle is near the name on purpose.
-            listOf("Open the door, please", "The castle is closed today", "I will call you tomorrow", "What time is it?").map { NamePrompt(it, named = false) }
+    private val WITH_NAME = listOf("%s", "%s", "%s, open the settings", "%s", "%s, what time is it?", "Hey %s", "%s", "%s, call my brother")
 
-    val NAMED: Int = ALL.count { it.named }
+    // The castle is near "Kestrel" on purpose.
+    private val WITHOUT = listOf("Open the door, please", "The castle is closed today", "I will call you tomorrow", "What time is it?")
+
+    /** The prompts of a lesson for [name]. */
+    fun of(name: String): List<NamePrompt> = WITH_NAME.map { NamePrompt(it.format(name), named = true) } + WITHOUT.map { NamePrompt(it, named = false) }
+
+    val NAMED: Int = WITH_NAME.size
+    val COUNT: Int = WITH_NAME.size + WITHOUT.size
 }
 
 /** Why Kestrel did not hear its name (section 8.3). */
@@ -65,7 +65,7 @@ enum class NamePhase {
     /** The speech engines load. */
     LOADING,
 
-    /** The page waits for the next of [NamePrompts.ALL]. */
+    /** The page waits for the next of [NamePrompts.of]. */
     TEACHING,
 
     /** Kestrel looks for what works. */
@@ -85,8 +85,8 @@ enum class NameFailure {
 }
 
 /**
- * The lesson as the page shows it. [answers] belong to the first prompts of [NamePrompts.ALL], in order. [check] is the last
- * try while [phase] is CHECKING. [faint]: the last sound was no speech for the speech detector. [blocked]: Android silences
+ * The lesson as the page shows it. [name] is the name that it teaches. [answers] belong to the first prompts of
+ * [NamePrompts.of] it, in order. [check] is the last try while [phase] is CHECKING. [faint]: the last sound was no speech for the speech detector. [blocked]: Android silences
  * the microphone.
  */
 data class NameLessonState(
@@ -97,13 +97,18 @@ data class NameLessonState(
     val result: NameResult? = null,
     val check: NameAnswer? = null,
     val failure: NameFailure? = null,
+    val name: String = CalledNames.KESTREL,
 ) {
-    val prompt: NamePrompt? get() = if (phase == NamePhase.TEACHING) NamePrompts.ALL.getOrNull(answers.size) else null
+    val prompt: NamePrompt? get() = if (phase == NamePhase.TEACHING) NamePrompts.of(name).getOrNull(answers.size) else null
+
+    // The name may be the owner's own (design spec, section 13.5).
+    override fun toString() =
+        "NameLessonState($phase, answers=$answers, faint=$faint, blocked=$blocked, result=$result, check=$check, failure=$failure)"
 }
 
 /**
  * One lesson with engines that have loaded (design spec, section 8.3). The microphone's thread feeds [accept], and a worker in
- * [context] judges one try at a time, with [active], what Kestrel has learned until now. After the last prompt it learns, hands
+ * [context] judges one try at [name] at a time, with [active], what Kestrel has learned of it until now. After the last prompt it learns, hands
  * the result to [store], and goes on with what it learned, so that the owner can check it. With [teach] false it only checks.
  *
  * The recordings live in this object alone, until it has learned from them or [close] ends it. [close] does not close the
@@ -112,13 +117,14 @@ data class NameLessonState(
 internal class NameLesson(
     private val engines: NameEngines,
     private val models: String,
+    private val name: TaughtName,
     private var active: LearnedName,
     teach: Boolean,
     private val store: suspend (LearnedName) -> Unit,
     scope: CoroutineScope,
     context: CoroutineContext,
 ) {
-    private val current = MutableStateFlow(NameLessonState(if (teach) NamePhase.TEACHING else NamePhase.CHECKING))
+    private val current = MutableStateFlow(NameLessonState(if (teach) NamePhase.TEACHING else NamePhase.CHECKING, name = name.text))
     val state: StateFlow<NameLessonState> = current.asStateFlow()
 
     private sealed interface Work {
@@ -132,7 +138,7 @@ internal class NameLesson(
     }
 
     private val queue = Channel<Work>(Channel.UNLIMITED)
-    private val learner = NameLearner(engines.ear)
+    private val learner = NameLearner(engines.ear, name)
 
     // Only the worker uses it.
     private val tries = mutableListOf<NameTry>()
@@ -146,7 +152,7 @@ internal class NameLesson(
                 }
                 is Work.Restart -> {
                     tries.clear()
-                    current.update { NameLessonState(if (work.teach) NamePhase.TEACHING else NamePhase.CHECKING, blocked = it.blocked) }
+                    current.update { NameLessonState(if (work.teach) NamePhase.TEACHING else NamePhase.CHECKING, blocked = it.blocked, name = name.text) }
                 }
                 Work.Forget -> {
                     active = LearnedName()
@@ -209,12 +215,13 @@ internal class NameLesson(
             return
         }
         tries += tried
-        val done = tries.size == NamePrompts.ALL.size
+        val prompts = NamePrompts.of(name.text)
+        val done = tries.size == prompts.size
         current.update {
             it.copy(phase = if (done) NamePhase.LEARNING else it.phase, answers = it.answers + answer, faint = false)
         }
         if (!done) return
-        val (named, others) = tries.withIndex().partition { NamePrompts.ALL[it.index].named }
+        val (named, others) = tries.withIndex().partition { prompts[it.index].named }
         val result = learner.learn(named.map { it.value }, others.map { it.value }, active, models)
         tries.clear()
         store(result.name)
@@ -225,11 +232,11 @@ internal class NameLesson(
     private fun answer(tried: NameTry): NameAnswer {
         val hearing = learner.hearing(tried, active)
         if (hearing.heard) return NameAnswer(heard = true, paused = hearing.spotted)
-        val part = NameLearner.namePart(Requests.nameWords(tried.transcript))
+        val part = learner.namePart(Requests.nameWords(tried.transcript))
         val miss = when {
             tried.speech.level() < QUIET -> NameMiss.TOO_QUIET
             part.isEmpty() -> NameMiss.NO_WORDS
-            NameSound.learnable(part) == Learnable.ORDINARY -> NameMiss.ORDINARY_WORD
+            name.sound.learnable(part) == Learnable.ORDINARY -> NameMiss.ORDINARY_WORD
             else -> NameMiss.OTHER_WORD
         }
         return NameAnswer(heard = false, paused = false, miss, part.joinToString(" ").takeIf { miss != NameMiss.TOO_QUIET && it.isNotEmpty() })

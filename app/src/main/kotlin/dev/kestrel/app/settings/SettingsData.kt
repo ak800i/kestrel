@@ -70,7 +70,7 @@ interface SettingsData {
     val nameTeaching: NameTeaching? get() = null
 
     /** Whether the owner taught Kestrel his voice with the present speech models, for the checklist. */
-    val nameTaught: Flow<Boolean> get() = nameTeaching?.knowledge?.map { it is NameKnowledge.Learned } ?: flowOf(false)
+    val nameTaught: Flow<Boolean> get() = nameTeaching?.names?.map { it.taught is NameKnowledge.Learned } ?: flowOf(false)
 
     /** Whether the owner chose Kokoro and Piper spoke instead the last time that Kestrel turned on (section 14). */
     val kokoroFailed: Flow<Boolean>

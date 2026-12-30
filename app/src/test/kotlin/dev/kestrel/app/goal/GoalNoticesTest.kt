@@ -60,6 +60,20 @@ class GoalNoticesTest {
         )
     }
 
+    // Main spec 11.7: the notice says until when the goal waits, for its whole time; "Go on now" counts only for that wait.
+    @Test
+    fun aGoalThatWaitsForATimeSaysUntilWhenWithStopAndGoOnNow() {
+        val view = view(GoalPhase.WAITING, checklist = ChecklistSummary(1, 2, "Press Send")).copy(waiting = "Waiting until 14:33")
+        val notice = checkNotNull(GoalNotices.of(view))
+
+        assertEquals("Waiting until 14:33" to "Press Send", notice.title to notice.text)
+        assertEquals(listOf(GoalAction.STOP, GoalAction.GO_ON, GoalAction.OPEN), notice.actions)
+        assertEquals("Go on now", GoalAction.GO_ON.label)
+        assertEquals("nobody goes on from the lock screen", true, GoalAction.GO_ON.resumes)
+        assertEquals(InputIntent.Continue, GoalButtons.input(GoalAction.GO_ON.broadcast, goal, notice, InputChannel.TEXT, 1, 0)?.intent)
+        assertNull(GoalButtons.input(GoalAction.GO_ON.broadcast, goal, GoalNotices.of(view(GoalPhase.ACTING)), InputChannel.TEXT, 1, 0))
+    }
+
     @Test
     fun aHeldGoalAsksToContinueAndSaysHowForItsHoldWithCancelFirst() {
         // Cancel first: a tap meant as Stop, while a touch holds the goal, lands on Cancel (the owner's decision).

@@ -1,0 +1,4 @@
+[
+  {"tool": "wait_for_time", "arguments": {"seconds": 5}},
+  {"tool": "finish", "arguments": {"summary": "The display settings are on the screen, with the brightness and the dark theme.", "evidence": [{"target": {"contains": "Dark theme"}}]}}
+]

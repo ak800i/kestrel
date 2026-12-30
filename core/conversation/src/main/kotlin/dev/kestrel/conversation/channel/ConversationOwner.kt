@@ -7,6 +7,8 @@ import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -101,6 +103,7 @@ class ConversationOwner(
     private val lock = Any()
     private var openQuestion: Waiting<Given>? = null
     private var openHandOver: Waiting<HandOverEnd>? = null
+    private var openWait: Pair<Waiting<WaitEnd>, TimedWait>? = null
     private var pause: CompletableDeferred<Unit>? = null
     private var fresh = false
 
@@ -179,6 +182,19 @@ class ConversationOwner(
         return handedOver(handOver.kind, { answered(it.handOver(handOver)) }, { answered(it.handOver(handOver, HandOverPart.CARD)) }) { it }
     }
 
+    // The wait has no channel of its own: the view shows it, and Kestrel's words about it are the run's.
+    override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = inTurnAfterPause {
+        val waiting = Waiting<WaitEnd>(numbers.incrementAndGet(), goal = true)
+        synchronized(lock) { openWait = waiting to wait }
+        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left()))
+        try {
+            block(waiting.done)
+        } finally {
+            synchronized(lock) { openWait = null }
+            events(DialogueEvent.WaitDone(waiting.number))
+        }
+    }
+
     // Android's dialog is shown once, by the owner's channel. The card that a spoken conversation gets once Kestrel is off
     // is a hand-over's card, whose Continue checks what Android granted, so the dialog never shows a second time.
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd {
@@ -234,6 +250,17 @@ class ConversationOwner(
     /** Ends hand-over [number] with [end]: "Kestrel, continue", "cancel" or its 3 minutes. */
     fun endHandOver(number: Int, end: HandOverEnd) {
         synchronized(lock) { openHandOver?.takeIf { it.number == number } }?.done?.complete(end)
+    }
+
+    /** Ends wait [number] with [end]; one that has ended keeps its first end. */
+    fun endWait(number: Int, end: WaitEnd) {
+        synchronized(lock) { openWait?.first?.takeIf { it.number == number } }?.done?.complete(end)
+    }
+
+    /** The phone's clock changed during wait [number]: how long it still lasts goes out anew. */
+    fun retimeWait(number: Int) {
+        val (waiting, wait) = synchronized(lock) { openWait?.takeIf { it.first.number == number } } ?: return
+        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left()))
     }
 
     /** A lock or a call paused the goal: its open question is withdrawn, and the gate closes. */

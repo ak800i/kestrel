@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation
 
+import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.app.orchestrator.Request
 import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.app.orchestrator.VoiceAnswers
@@ -11,7 +12,7 @@ import dev.kestrel.conversation.model.InputIntent
 
 /**
  * The owner's typed words on Kestrel's own screen as an input of the conversation (design 12.2 of sub-project 7), read by
- * plan 7D's typed reading (`Requests.typed`): only the exact name counts, Kestrel's own requests need no name, and the
+ * plan 7D's typed reading (`Requests.typed`): only the exact name, or the owner's own name for Kestrel (spec 8.3), counts, Kestrel's own requests need no name, and the
  * requests that only the voice reads, such as "never mind", "turn off" and "forget it", stay the owner's words. "Stop" and
  * "cancel" always stop. While [view]'s question waits, the words answer it as the voice reads spoken words
  * (`VoiceAnswers`), a memory question's other words being the owner's edited entry (plan 8E), and the answer names that question's number, so that it never answers a later one (plan 7D's
@@ -23,10 +24,15 @@ import dev.kestrel.conversation.model.InputIntent
  * without words.
  */
 internal object TypedInputs {
-    fun read(text: String, view: ConversationView): InputIntent? {
-        val intent = (if (SkillStart.parse(text) != null) InputIntent.Command(text.trim()) else Requests.typed(text)) ?: return null
-        if (intent == InputIntent.Stop) return intent
+    // The questions that take the owner's own words.
+    private val OWN_WORDS = setOf(QuestionKind.FREE, QuestionKind.MEMORY)
+
+    fun read(typed: String, view: ConversationView, names: CalledNames = CalledNames()): InputIntent? {
+        val skill = SkillStart.parse(typed) != null
         val asking = view.asking
+        val text = if (skill) typed else names.typed(typed, if (asking in OWN_WORDS) Requests.Words.FREE_ANSWER else Requests.Words.TYPED)
+        val intent = (if (skill) InputIntent.Command(text.trim()) else Requests.typed(text)) ?: return null
+        if (intent == InputIntent.Stop) return intent
         if (asking != null && asking != QuestionKind.CONFIRM) {
             // The words after the exact name, as the owner typed them.
             val words = (intent as? InputIntent.Command)?.text ?: text.trim()

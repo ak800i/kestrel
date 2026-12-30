@@ -89,7 +89,7 @@ class GoalServiceTest {
         val command = AgentTests.run("read my newest notification", model)
         awaitCalls(model, 1)
 
-        val working = awaitShown("the working goal") { it.title == GoalTexts.WORKING }
+        val working = GoalNoticeProbe.await("the working goal") { it.title == GoalTexts.WORKING }
         assertEquals(listOf(GoalTexts.STOP, GoalTexts.OPEN), working.actions)
         awaitTypes(setOf(ForegroundType.SPECIAL_USE))
 
@@ -102,7 +102,7 @@ class GoalServiceTest {
         awaitCalls(model, 2)
         model.release()
         assertEquals(EndReason.FAILED_BY_MODEL, AgentTests.ended(command).report.end)
-        check(VoiceTests.waitUntil(15_000) { GoalService.runningTypes() == null && shown() == null }) { "The service outlived the goal" }
+        check(VoiceTests.waitUntil(15_000) { GoalService.runningTypes() == null && GoalNoticeProbe.shown() == null }) { "The service outlived the goal" }
     }
 
     @Test
@@ -135,9 +135,9 @@ class GoalServiceTest {
         val model = HeldModel(ScriptedModel(listOf(onIt, fail)))
         val command = AgentTests.run("read my newest notification", model)
         awaitCalls(model, 1)
-        awaitShown("Stop") { GoalTexts.STOP in it.actions }
+        GoalNoticeProbe.await("Stop") { GoalTexts.STOP in it.actions }
 
-        press(GoalTexts.STOP)
+        GoalNoticeProbe.press(GoalTexts.STOP)
 
         assertEquals(EndReason.CANCELLED, AgentTests.ended(command).report.end)
         assertEquals(1, model.calls)
@@ -155,17 +155,17 @@ class GoalServiceTest {
 
         // D13: a touch holds the goal; the conversation takes it as the touch watcher gives it.
         conversations.touched()
-        val held = awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        val held = GoalNoticeProbe.await("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         assertEquals(ConversationTexts.GO_ON, held.text)
         // The owner's decisions of 2026-11-25: Cancel first, and only Continue, which resumes the goal, asks for the unlock.
         assertEquals(listOf(GoalTexts.CANCEL, GoalTexts.CONTINUE), held.actions)
-        val buttons = checkNotNull(notification()).actions.associateBy { it.title.toString() }
+        val buttons = checkNotNull(GoalNoticeProbe.notification()).actions.associateBy { it.title.toString() }
         assertTrue(checkNotNull(buttons[GoalTexts.CONTINUE]).isAuthenticationRequired)
         assertFalse(checkNotNull(buttons[GoalTexts.CANCEL]).isAuthenticationRequired)
         assertEquals(GoalPhase.INTERRUPTED, conversations.view.value.goal)
         assertEquals(starts, graph.goalForeground.status().starts)
 
-        press(GoalTexts.CONTINUE)
+        GoalNoticeProbe.press(GoalTexts.CONTINUE)
 
         // Design 10.6: the resume starts the service again, from the notification's broadcast.
         awaitCalls(model, 2)
@@ -191,7 +191,7 @@ class GoalServiceTest {
         screen.shell("input swipe ${width / 2} 5 ${width / 2} ${height / 2}")
 
         check(VoiceTests.waitUntil(15_000) { conversations.view.value.goal == GoalPhase.INTERRUPTED }) { "The pull of the shade did not hold the goal" }
-        val held = awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        val held = GoalNoticeProbe.await("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         assertEquals(listOf(GoalTexts.CANCEL, GoalTexts.CONTINUE), held.actions)
     }
 
@@ -203,7 +203,7 @@ class GoalServiceTest {
         // Listening's notification is Kestrel's second one, which Android would put in one collapsed group with the goal's.
         assertTrue(context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == ListeningService.NOTIFICATION_ID })
         conversations.touched()
-        awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        GoalNoticeProbe.await("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
 
         runBlocking { screen.session.actions.global(GlobalAction.NOTIFICATIONS) }
         // Design 10.6: the owner sees the held goal's buttons in the shade as it opens, with no row or group to expand first.
@@ -228,7 +228,7 @@ class GoalServiceTest {
         // The round is inside its first model call, which held the screen's turn; the pause is a wait for the owner, so the
         // round has let go of it at once (plan 7E; plan 7D's re-review, R5-1).
         assertFalse(graph.screenTurns.roundHolds())
-        awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        GoalNoticeProbe.await("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         // The model's first reply goes; the paused goal waits at its next step and asks the model nothing more.
         model.release()
         wake()
@@ -236,7 +236,7 @@ class GoalServiceTest {
         assertEquals(1, model.calls)
 
         // With listening off, the notification answers it (and, from plan 7F, the conversation screen).
-        press(GoalTexts.CONTINUE)
+        GoalNoticeProbe.press(GoalTexts.CONTINUE)
 
         awaitCalls(model, 2)
         awaitStarts(starts + 1)
@@ -259,12 +259,12 @@ class GoalServiceTest {
         // No action of the agent's came before the call, so the call backstop leaves it alone: the owner placed it.
         screen.shell("am start -W -a android.intent.action.CALL -d tel:0640000000")
         check(VoiceTests.waitUntil(15_000) { conversations.view.value.goal == GoalPhase.PAUSED }) { "The call did not pause the goal" }
-        awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        GoalNoticeProbe.await("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         model.release()
         endCall()
         check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking == QuestionKind.CONTINUE_GOAL }) { "No \"Continue the task?\" after the call" }
 
-        press(GoalTexts.CONTINUE)
+        GoalNoticeProbe.press(GoalTexts.CONTINUE)
 
         awaitCalls(model, 2)
         model.release()
@@ -304,8 +304,8 @@ class GoalServiceTest {
         AgentTests.run("read my newest notification", first)
         awaitCalls(first, 1)
         conversations.touched()
-        awaitShown("the first goal held") { it.title == ConversationTexts.CONTINUE_GOAL }
-        val olderContinue = checkNotNull(notification()).actions.single { it.title.toString() == GoalTexts.CONTINUE }.actionIntent
+        GoalNoticeProbe.await("the first goal held") { it.title == ConversationTexts.CONTINUE_GOAL }
+        val olderContinue = checkNotNull(GoalNoticeProbe.notification()).actions.single { it.title.toString() == GoalTexts.CONTINUE }.actionIntent
         ConversationTests.endWork()
 
         val second = HeldModel(ScriptedModel(listOf(onIt, fail)))
@@ -313,7 +313,7 @@ class GoalServiceTest {
         awaitCalls(second, 1)
         conversations.touched()
         check(VoiceTests.waitUntil(15_000) { conversations.view.value.goal == GoalPhase.INTERRUPTED }) { "The touch did not hold the second goal" }
-        awaitShown("the second goal held") { it.title == ConversationTexts.CONTINUE_GOAL }
+        GoalNoticeProbe.await("the second goal held") { it.title == ConversationTexts.CONTINUE_GOAL }
 
         olderContinue.send()
         Thread.sleep(SETTLE_MILLIS)
@@ -335,34 +335,8 @@ class GoalServiceTest {
         assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission("android.permission.FOREGROUND_SERVICE_SPECIAL_USE"))
     }
 
-    // The goal notification as the owner sees it: its title, its text and its buttons' labels.
-    private class Shown(val title: String?, val text: String?, val actions: List<String>)
-
-    private fun notification(): Notification? =
-        context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == NoticePlace.SERVICE.id }?.notification
-
     // The held goal's notification that Kestrel posted without the service, as Android shows it.
-    private fun posted(): Notification? =
-        context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == NoticePlace.POSTED.id }?.notification
-
-    private fun shown(): Shown? = notification()?.let { notification ->
-        Shown(
-            notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
-            notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-            notification.actions.orEmpty().map { it.title.toString() },
-        )
-    }
-
-    private fun awaitShown(what: String, condition: (Shown) -> Boolean): Shown {
-        var last: Shown? = null
-        check(VoiceTests.waitUntil(15_000) { shown()?.also { last = it }?.let(condition) == true }) { "The goal notification did not show $what" }
-        return checkNotNull(last)
-    }
-
-    // Sends the button's PendingIntent, as SystemUI does when the owner taps it on an unlocked phone.
-    private fun press(label: String) {
-        checkNotNull(notification()).actions.single { it.title.toString() == label }.actionIntent.send()
-    }
+    private fun posted(): Notification? = GoalNoticeProbe.notification(NoticePlace.POSTED)
 
     private fun awaitTypes(types: Set<ForegroundType>) {
         check(VoiceTests.waitUntil(15_000) { GoalService.runningTypes() == types }) { "The goal service does not run with $types" }

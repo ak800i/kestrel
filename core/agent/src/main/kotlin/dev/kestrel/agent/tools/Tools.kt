@@ -5,6 +5,7 @@ import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.loop.LoopStart
 import dev.kestrel.agent.loop.RowEffect
+import dev.kestrel.agent.loop.WaitTime
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.FileSort
@@ -71,6 +72,7 @@ object Tools {
     const val MOVE_FILE = "move_file"
     const val DELETE_FILE = "delete_file"
     const val INSTALL_APK = "install_apk"
+    const val WAIT_FOR_TIME = "wait_for_time"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
@@ -87,6 +89,12 @@ object Tools {
      * (design 7.2 of sub-project 7). `wait` and `look_closer` only look, and the dialogue tools only talk.
      */
     val ACTING: Set<String> = WITH_CATEGORY + setOf(BACK, HOME, OPEN_APP, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS)
+
+    /** The tools that act on the screen or read it, as `finish` does to check its evidence: they need the task's own screen (section 11.7). */
+    val NEEDS_SCREEN: Set<String> = ACTING + setOf(WAIT, LOOK_CLOSER, FINISH)
+
+    /** The tools that only let time pass: [WAIT] until the screen changes, [WAIT_FOR_TIME] for a time of the owner's. */
+    val WAITS: Set<String> = setOf(WAIT, WAIT_FOR_TIME)
 
     /** The argument of a checklist's update that rides along with another call of the same reply. */
     const val RIDE = "checklist"
@@ -147,8 +155,8 @@ object Tools {
     private val target = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE}")
     private val optionalTarget = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE} Leave it out for the whole screen.")
     private val reason = "reason" to string(
-        "What you are doing, as the owner would hear it: a short phrase that starts with a verb ending in -ing and names the thing and the " +
-            "app, such as 'Pasting the copied text into Keep'; at most $REASON_LIMIT characters.",
+        "What you do, as the owner would hear it: a short phrase with a verb in -ing, the thing and the app, such as " +
+            "'Pasting the copied text into Keep'; at most $REASON_LIMIT characters.",
     )
 
     // The system prompt says what each category covers, once for every tool that declares one.
@@ -277,7 +285,7 @@ object Tools {
         ),
         tool(
             WAIT,
-            "Wait until the screen changes or the time runs out, whichever comes first.",
+            "Let the screen load: ends once it changes or the time runs out. Never for a wait that the owner asked for: use $WAIT_FOR_TIME.",
             listOf("seconds" to integer("How long to wait at most: 1 to $WAIT_MAX seconds."), reason),
             listOf("seconds", "reason"),
         ),
@@ -571,6 +579,16 @@ object Tools {
                 category,
             ),
             listOf("list", "effect", "reason", "category"),
+        ),
+        // Spec 11.4: a time of the owner's, which Kestrel's code keeps, apart from `wait`, which a change of the screen ends. It
+        // stands before the tools that only some rounds have, and has no reason, because Kestrel words a wait itself.
+        tool(
+            WAIT_FOR_TIME,
+            "Keep every wait and time of day that the owner asked for, even seconds, whatever the screen does. Call it before you do what comes after it. " +
+                "If it has passed today, call this too and do not act. If it is over ${WaitTime.MAX_MINUTES} minutes away, do not wait, nor in parts: " +
+                "ask him if an alarm or a reminder will do.",
+            listOf("seconds" to integer("How long."), "clock" to string("Or until this time: HH:MM, 24-hour.")),
+            emptyList(),
         ),
         // D55: the web without the screen. A result's number stands for its address, which the model never copies.
         tool(

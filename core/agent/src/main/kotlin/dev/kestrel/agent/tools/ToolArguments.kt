@@ -32,6 +32,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeParseException
 
 /**
@@ -221,6 +222,7 @@ object ToolArguments {
         Tools.OPEN_DEEP_LINK -> AgentCall.OpenDeepLink(r.string("uri"), reason(r), r.optionalString("app"))
         Tools.OPEN_SETTINGS -> AgentCall.OpenSettings(r.choice("page", PAGES), reason(r))
         Tools.WAIT -> AgentCall.Wait(r.int("seconds", 1..Tools.WAIT_MAX), reason(r))
+        Tools.WAIT_FOR_TIME -> waitForTime(r)
         Tools.LOOK_CLOSER -> AgentCall.LookCloser(r.optionalTarget(), reason(r))
         Tools.FIND_CONTACT -> AgentCall.FindContact(r.string("name"))
         Tools.FIND_MEDIA -> AgentCall.FindMedia(day(r, "day")!!, day(r, "until"), r.optionalChoice("kinds", KINDS) ?: MediaKinds.BOTH)
@@ -348,6 +350,22 @@ object ToolArguments {
         val text = (day as? JsonPrimitive)?.takeIf { it.isString }?.content
         DAYS[text] ?: r.bad("The argument days must hold: ${Tools.DAYS.joinToString(", ")}.", CallRule.NOT_IN_LIST, "days")
     }
+
+    // A length of 0 beside a clock time is how some models leave an optional number out. How long is too long is the wait's own
+    // answer, which says what to do instead.
+    private fun waitForTime(r: Reader): AgentCall.WaitForTime {
+        val seconds = r.optionalInt("seconds", 0..Int.MAX_VALUE)?.takeIf { it > 0 }
+        val clock = r.optionalString("clock")?.trim()
+        if (seconds != null && clock != null) r.bad("Give wait_for_time seconds or clock, not both.", CallRule.BAD_FORMAT, "clock")
+        if (seconds == null && clock == null) r.missing("seconds")
+        val time = clock?.let { text ->
+            val (hour, minute) = CLOCK.matchEntire(text)?.destructured ?: r.bad("The argument clock must be HH:MM in the 24-hour form.", CallRule.BAD_FORMAT, "clock")
+            LocalTime.of(hour.toInt(), minute.toInt())
+        }
+        return AgentCall.WaitForTime(seconds, time)
+    }
+
+    private val CLOCK = Regex("([01]?[0-9]|2[0-3]):([0-5][0-9])")
 
     // set_alarm (plan 9A, the alarm's date): an alarm repeats on its days or rings once on its date, never both.
     private fun alarm(r: Reader): AgentCall.SetAlarm {

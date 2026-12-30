@@ -108,6 +108,14 @@ class ConversationControlsTest {
         assertEquals(listOf("toggle"), taps)
     }
 
+    // Spec 8.3: the line names what Kestrel listens for, and only the owner's own name is sensitive.
+    @Test
+    fun theStatusLineShowsTheNameThatTheOwnerGaveKestrel() {
+        show(TalkStatus(ListeningLine.LISTENING, name = "Tovari"))
+
+        compose.onNodeWithText(text(R.string.conversation_status_listening, "Tovari")).assert(SemanticsMatcher.expectValue(SemanticsProperties.IsSensitiveData, true))
+    }
+
     @Test
     fun speakSaysThatItStartsAndThenThatItListens() {
         show(TalkStatus(ListeningLine.LISTENING, SpeakState.LISTENING))

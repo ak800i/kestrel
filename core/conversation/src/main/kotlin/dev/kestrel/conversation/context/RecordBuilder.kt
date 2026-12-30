@@ -40,6 +40,7 @@ object RecordBuilder {
     fun traced(record: CommandRecord, entry: TraceEntry, channel: InputChannel, routine: Boolean = false, stepsBefore: Int = 0): CommandRecord = when (entry) {
         is TraceEntry.Requested -> record.copy(request = cut(entry.text))
         is TraceEntry.Said -> line(record, LineKind.KESTREL_SAID, entry.text, null)
+        is TraceEntry.Waited -> line(record, LineKind.NOTE, entry.text, null)
         is TraceEntry.Asked -> line(record, LineKind.KESTREL_ASKED, entry.text, null)
         is TraceEntry.Answered -> line(record, LineKind.OWNER_ANSWERED, entry.text, channel)
         is TraceEntry.Data ->

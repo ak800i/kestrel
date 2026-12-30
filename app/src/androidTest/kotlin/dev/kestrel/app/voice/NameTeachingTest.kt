@@ -10,6 +10,7 @@ import dev.kestrel.app.listen.LearnedName
 import dev.kestrel.app.listen.NameLessonState
 import dev.kestrel.app.listen.NamePhase
 import dev.kestrel.app.listen.NamePrompts
+import dev.kestrel.app.listen.OwnName
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
@@ -18,10 +19,12 @@ import dev.kestrel.voice.models.Engine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A lesson of the page "Teach Kestrel your voice" with the real engines (design spec, section 8.3). Kestrel's own voice says
@@ -33,27 +36,36 @@ class NameTeachingTest {
     private val teacher = graph.nameTeacher
     private val clip = ClipMicrophone()
     private lateinit var learned: LearnedName
+    private lateinit var own: OwnName
 
     @Before
     fun setUp() {
         VoiceTests.assumeModels(Engine.VAD, Engine.KWS, Engine.ASR, Engine.TTS)
         VoiceTests.grantListeningPermissions()
         learned = runBlocking { graph.settings.get(SettingKeys.LEARNED_NAME) }
-        runBlocking { graph.settings.set(SettingKeys.LEARNED_NAME, LearnedName()) }
+        own = runBlocking { graph.settings.get(SettingKeys.OWN_NAME) }
+        runBlocking {
+            graph.settings.set(SettingKeys.LEARNED_NAME, LearnedName())
+            graph.settings.set(SettingKeys.OWN_NAME, OwnName())
+        }
         VoiceTests.useMicrophone(clip)
     }
 
     @After
     fun tearDown() {
+        graph.listening.transcripts = null
         teacher.end()
         VoiceTests.stopListening()
-        runBlocking { graph.settings.set(SettingKeys.LEARNED_NAME, learned) }
+        runBlocking {
+            graph.settings.set(SettingKeys.LEARNED_NAME, learned)
+            graph.settings.set(SettingKeys.OWN_NAME, own)
+        }
     }
 
     @Test
     fun aLessonTeachesKestrelAPronunciationThatItMissed() {
         // Synthesised first, so that the voice's model does not load beside the lesson's.
-        val clips = NamePrompts.ALL.map { VoiceTests.speech(it.text.replace("Kestrel", MISSED)) }
+        val clips = NamePrompts.of(MISSED).map { VoiceTests.speech(it.text) }
         teacher.start(teach = true)
         await("the engines", 60_000) { it.phase == NamePhase.TEACHING }
         for ((index, audio) in clips.withIndex()) {
@@ -83,10 +95,51 @@ class NameTeachingTest {
         // The spotter has loaded with the learned spellings, which stand in no file of Kestrel's but the encrypted database.
         val spellings = runBlocking { graph.settings.get(SettingKeys.LEARNED_NAME) }.spellings
         assertTrue(spellings.isNotEmpty())
+        assertEquals("Files that hold the learned spellings", emptyList<String>(), filesThatHold(spellings))
+    }
+
+    // Section 8.3: the name that the owner gave Kestrel wakes it from the pause and turns it off, "Kestrel" still counts, and
+    // the name stands in no file of Kestrel's but the encrypted database.
+    @Test
+    fun kestrelAnswersToTheNameThatItsOwnerGaveIt() {
+        val listening = graph.listening
+        val said = listOf("$OWN.", "Stop listening, $OWN.", "$OWN, wake up.", "Kestrel.", "Never mind.", "Stop $OWN.").map(VoiceTests::speech)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            VoiceTests.startListening(clip)
+            assertEquals(null, runBlocking { teacher.call(OWN) })
+            // The session opens again by itself, and then knows the name.
+            assertTrue(
+                "Kestrel did not listen for its new name",
+                VoiceTests.waitUntil(60_000) { graph.listeningNames.value.shown == OWN && listening.sessionPhase.value == SessionPhase.READY && clip.recording },
+            )
+            assertFalse(teacher.pending.value)
+
+            fun say(index: Int, what: String, reached: () -> Boolean) {
+                // While Kestrel answers, it hears no words.
+                assertTrue("Kestrel speaks on", VoiceTests.waitUntil(20_000) { listening.state.value.speeches == 0 })
+                clip.play(said[index])
+                assertTrue(what, VoiceTests.waitUntil(20_000) { reached() })
+            }
+            val heard = CopyOnWriteArrayList<Event.Heard>()
+            listening.transcripts = { event -> heard.add(event) }
+            say(0, "The name alone was not answered") { listening.state.value.work == Work.AWAITING_TASK }
+            // The rules get Kestrel's name, and beside it what he said.
+            assertEquals(true, heard.single().let { it.text.startsWith("Kestrel") && it.said.startsWith(OWN) })
+            say(1, "Kestrel did not pause") { listening.state.value.mode == Mode.PAUSED }
+            say(2, "The name did not wake Kestrel") { listening.state.value.mode == Mode.LISTENING }
+            assertTrue(VoiceTests.waitUntil(20_000) { listening.state.value.work == Work.IDLE })
+            say(3, "\"Kestrel\" no longer counts") { listening.state.value.work == Work.AWAITING_TASK }
+            say(4, "The wait did not end") { listening.state.value.work == Work.IDLE }
+            assertEquals("Files that hold the name", emptyList<String>(), filesThatHold(listOf(OWN, OWN.lowercase(), OWN.uppercase())))
+            say(5, "\"Stop $OWN\" did not turn Kestrel off") { listening.state.value.mode == Mode.OFF }
+        }
+    }
+
+    private fun filesThatHold(texts: List<String>): List<String> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val holding = listOf(context.noBackupFilesDir, context.filesDir, context.cacheDir).flatMap { it.walk().filter(File::isFile) }
-            .filter { file -> file.length() < SMALL && file.readText().let { text -> spellings.any { it in text } } }
-        assertEquals("Files that hold the learned spellings", emptyList<String>(), holding.map { it.name })
+        return listOf(context.noBackupFilesDir, context.filesDir, context.cacheDir, File(context.dataDir, "shared_prefs"))
+            .flatMap { it.walk().filter(File::isFile) }
+            .filter { file -> file.length() < SMALL && file.readText().let { text -> texts.any { it in text } } }.map { it.name }
     }
 
     // Section 8.3: the lesson borrows the microphone and the engines, and Kestrel's own session waits for its cleanup.
@@ -122,6 +175,9 @@ class NameTeachingTest {
 
     private companion object {
         const val MISSED = "Kess till"
+
+        // The first suggestion, which the recogniser writes as it is for Kestrel's own voice.
+        const val OWN = "Montana"
 
         // The database and the models are larger; the models hold every word piece.
         const val SMALL = 200_000L

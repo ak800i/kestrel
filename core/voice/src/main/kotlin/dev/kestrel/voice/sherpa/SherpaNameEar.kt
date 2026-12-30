@@ -47,7 +47,7 @@ internal class SherpaNameEar(
 
     override fun hearsName(speech: Utterance, name: SpokenName): Boolean = synchronized(this) {
         check(!closed) { "The name's ear is closed" }
-        val stream = spotter.createStream(KeywordLines.name(tuning, KeywordLines.spellable(name, known)))
+        val stream = spotter.createStream(KeywordLines.names(listOf(name), known, tuning))
         try {
             var seen = 0
             for (frame in frames(speech)) {

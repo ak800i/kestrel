@@ -156,7 +156,7 @@ internal class ConversationScreenViewModel(private val graph: AppGraph, saved: S
         .onStart { emit(null) }
 
     /** Whether Kestrel listens, what Speak does now, and the safety mode, for the status line and the Speak button. */
-    val talk: StateFlow<TalkStatus> = combine(graph.listening.state, graph.listening.sessionPhase, safety, TalkStatus::of)
+    val talk: StateFlow<TalkStatus> = combine(graph.listening.state, graph.listening.sessionPhase, safety, graph.listeningNames, TalkStatus::of)
         .stateIn(viewModelScope, SharingStarted.Eagerly, TalkStatus())
 
     /** The status line's tap: starts, pauses or resumes listening, as the Quick Settings tile does (spec 8.6). */

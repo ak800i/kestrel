@@ -96,6 +96,79 @@ class RulesTest {
         assertEquals(Recognition.ALL, Rules.next(step.state, Event.ConversationChanged(acting.conversation)).state.recognition)
     }
 
+    /** The owner calls Kestrel "Montana" and says [said]. */
+    private fun his(said: String, named: Boolean = false) = Event.Heard(Requests.withName(said, emptySet(), named, own = "montana"), named, said = said)
+
+    private fun intents(step: Step): List<InputIntent> = step.effects.filterIsInstance<Effect.Converse>().map { it.intent }
+
+    // Section 8.3: "Montana" to "Which state?" is the answer, and no call of Kestrel's.
+    @Test
+    fun hisNameForKestrelIsAnAnswerToAFreeQuestion() {
+        for (state in listOf(asked(QuestionKind.FREE, acting), asked(QuestionKind.FREE, listening))) {
+            for (said in listOf("Montana.", "Montana, Wyoming and Idaho.", "No, Montana.", "Montana, what's near it")) {
+                assertEquals(said, listOf(InputIntent.Answer(ChannelAnswer.Text(said), 4)), intents(Rules.next(state, his(said, named = true))))
+            }
+            // An address with a command counts as with "Kestrel".
+            assertEquals(listOf(InputIntent.Answer(ChannelAnswer.Text("open Viber"), 4)), intents(Rules.next(state, his("Montana, open Viber", named = true))))
+            assertEquals(Mode.PAUSED, Rules.next(state, his("Montana, stop listening", named = true)).state.mode)
+        }
+        assertEquals(listOf(InputIntent.Stop), intents(Rules.next(asked(QuestionKind.FREE, acting), his("Stop it, Montana"))))
+        // A question with fixed answers takes the name beside them.
+        assertEquals(listOf(InputIntent.Answer(ChannelAnswer.Yes, 4)), intents(Rules.next(asked(QuestionKind.YES_NO, acting), his("Yes, Montana."))))
+    }
+
+    @Test
+    fun hisNameForKestrelIsAnAnswerToACommandsQuestion() {
+        val asking = Rules.next(Rules.next(listening, Event.Heard("Drag 3 to", named = false)).state, Event.CommandAsks(1, "Drag it where?")).state
+
+        assertEquals(Effect.AnswerCommand(1, "Montana."), Rules.next(asking, his("Montana.")).effects.last())
+        assertEquals(Effect.AnswerCommand(1, "Yes, call, Kestrel."), Rules.next(asking, his("Yes, call, Montana.")).effects.last())
+        assertEquals(listOf(InputIntent.Command("find a hotel")), intents(Rules.next(asking, his("Montana, find a hotel", named = true))))
+    }
+
+    @Test
+    fun dictationKeepsHisWordsUnlessHeCallsKestrel() {
+        val dictating = EventReading(dictates = { true })
+        fun typed(said: String) = Rules.next(listening, his(said, named = true), dictating).effects.filterIsInstance<Effect.RunCommand>().map { it.heard }
+
+        for (said in listOf("Montana is beautiful in spring.", "Montana.", "Montana, Idaho and Utah.", "Yes, Montana.")) assertEquals(listOf(said), typed(said))
+        for (said in listOf("Montana, what's the weather tomorrow?", "Montana, I need a taxi.", "Hey Montana what's the weather", "Montana open Viber")) {
+            assertEquals(said, emptyList<String>(), typed(said))
+            assertEquals(said, 1, intents(Rules.next(listening, his(said, named = true), dictating)).size)
+        }
+        assertEquals(Mode.OFF, Rules.next(listening, his("Stop Montana."), dictating).state.mode)
+    }
+
+    // After "Yes?" and in the follow-up window he needs no name, so the word is a part of his request, unless he only calls again.
+    @Test
+    fun whereNoNameIsNeededHisWordStaysInTheRequest() {
+        for (work in listOf(Work.AWAITING_TASK, Work.FOLLOWING_UP)) {
+            val waiting = listening.copy(work = work)
+            assertEquals(listOf(InputIntent.Command("Montana weather tomorrow")), intents(Rules.next(waiting, his("Montana weather tomorrow", named = true))))
+            assertEquals(listOf(InputIntent.Command("open Viber")), intents(Rules.next(waiting, his("Montana, open Viber", named = true))))
+            assertEquals(Work.AWAITING_TASK, Rules.next(waiting, his("Montana.", named = true)).state.work)
+        }
+        assertEquals(emptyList<InputIntent>(), intents(Rules.next(listening.copy(work = Work.AWAITING_TASK), his("Never mind, Montana."))))
+    }
+
+    // Section 8.3: the session opens again by itself only where that takes no word, answer or reply from him.
+    @Test
+    fun theSessionIsSettledOnlyWhenNothingNeedsIt() {
+        assertTrue(listening.settled && paused.settled)
+        val busy = listOf(
+            acting, asked(QuestionKind.FREE, listening), listening.copy(speeches = 1), listening.copy(work = Work.AWAITING_TASK), listening.copy(work = Work.FOLLOWING_UP),
+            listening.copy(work = Work.OFFERING), listening.copy(work = Work.RUNNING_COMMAND), listening.copy(mode = Mode.IN_CALL),
+        )
+        for (state in busy) assertFalse("$state", state.settled)
+    }
+
+    // The stated limit of a name that is also a place.
+    @Test
+    fun hisNameAloneBeforeAWordStaysAnAddressOtherwise() {
+        assertEquals(listOf(InputIntent.Command("weather")), intents(Rules.next(listening, his("Montana weather", named = true))))
+        assertEquals(listOf(InputIntent.Command("what's the weather in Montana?")), intents(Rules.next(listening, his("Montana, what's the weather in Montana?", named = true))))
+    }
+
     // Spec 8.4: a sound says at once that Kestrel heard a request whose answer may take a minute.
     @Test
     fun aSoundSaysThatKestrelHeardARequestAndRecognitionIsOffWhileItPlays() {
@@ -1403,6 +1476,22 @@ class RulesTest {
         Rules.next(Rules.next(from, Event.ChannelHandsOver(handOverText)).state, Event.SpeechEnded(Reply.Text(handOverText, kept = true), spoken = true)).state
 
     private fun heard(state: State, text: String, named: Boolean = false) = Rules.next(state, Event.Heard(text, named))
+
+    // Main spec 11.10: while the goal waits for a time the owner uses his phone, also by voice; "stop" needs no name, and what he
+    // says after the name reaches the task.
+    @Test
+    fun whileTheGoalWaitsForATimeInstantCommandsWorkAndStopAndHisWordsReachIt() {
+        val waiting = goal(GoalPhase.WAITING)
+        assertFalse(waiting.goalWorks)
+
+        assertTrue(heard(waiting, "go home").effects.any { it is Effect.RunCommand })
+        assertTrue(Effect.Converse(InputIntent.Stop, Event.Heard("Stop.", named = false)) in heard(waiting, "Stop.").effects)
+        assertTrue(heard(waiting, "Kestrel, go on now", named = true).effects.any { (it as? Effect.Converse)?.intent == InputIntent.Continue })
+        // "Got it." answers his addition, as while the task works, so no sound comes with it.
+        val adds = heard(waiting.copy(sounds = true), "Kestrel, make it ten minutes", named = true)
+        assertTrue(adds.effects.any { (it as? Effect.Converse)?.intent == InputIntent.Command("make it ten minutes") })
+        assertTrue(adds.effects.none { it is Effect.Say })
+    }
 
     @Test
     fun theGoalComesFromTheConversationsView() {

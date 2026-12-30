@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation
 
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.app.listen.OwnedBar
 import dev.kestrel.conversation.channel.CardAnswer
 import dev.kestrel.conversation.channel.ChannelOutput
@@ -77,6 +78,7 @@ internal class TextChannel(
     private val permissions: PermissionDialog,
     private val replies: ReplyScreen,
     private val conversation: TypedConversation,
+    private val names: () -> CalledNames = { CalledNames() },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : OwnerChannel {
     override val kind: InputChannel = InputChannel.TEXT
@@ -122,7 +124,7 @@ internal class TextChannel(
         input(InputIntent.Answer(checkNotNull(choice.answer), question = card.question, source = AnswerSource.CARD))
 
     /** The owner's typed [text] as an input, read against the open question (design 12.2); null for a text without words. */
-    fun read(text: String): OwnerInput? = TypedInputs.read(text, conversation.view())?.let(::input)
+    fun read(text: String): OwnerInput? = TypedInputs.read(text, conversation.view(), names())?.let(::input)
 
     /** An input of the conversation screen's own, such as its Stop or its Continue. */
     fun input(intent: InputIntent): OwnerInput = OwnerInput(InputIds.next(), InputChannel.TEXT, intent, clock())
