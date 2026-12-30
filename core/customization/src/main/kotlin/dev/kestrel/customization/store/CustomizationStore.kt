@@ -20,6 +20,7 @@ import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
 import dev.kestrel.customization.memory.MemoryFiles
+import dev.kestrel.customization.memory.OwnChanges
 import dev.kestrel.customization.review.LineDiff
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.review.Notices
@@ -255,8 +256,15 @@ class CustomizationStore(
     // The memory as approved in one transaction's rows, in the store's order.
     private fun memoryOf(read: Decoded): List<MemoryFile> = MemoryFiles.active(read).map { it.memory.file() }
 
-    /** The memory that [pin] holds (spec 22.5.2), in the store's order ([pinned]'s), each revision at the path that it was made at. */
-    suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = MemoryFiles.of(pinned(pin))
+    /**
+     * The memory that the command of [pin] reads (spec 22.5.2), in the store's order ([pinned]'s), each revision at the path
+     * that it was made at: what it pinned, with its own changes on top ([OwnChanges]).
+     */
+    suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = rows.read { tables ->
+        val read = Decoded(tables, clock())
+        val own = read.openPins().getOrNull(read.openPin(pin))?.own.orEmpty()
+        OwnChanges.on(pinnedIn(read, pin), own.mapNotNull { write -> read.revision(write.revision)?.let { OwnChanges.Made(write.base?.let(read::revision), it) } })
+    }
 
     /** One write transaction of this store for its own module's writers (plan 8E): the memory's writer, the suggestions, the conversion. */
     internal suspend fun <T> writing(block: (StoreWrite) -> T): T = rows.write { tables -> block(transaction(tables)) }
@@ -303,7 +311,7 @@ class CustomizationStore(
     suspend fun pin(): GuidancePin = rows.write { tables ->
         val read = Decoded(tables, clock())
         val pin = GuidancePin(context, read.active().mapNotNull { it.approved }.sorted())
-        read.keepPins((read.openPins() + listOf(pin.revisions)).takeLast(MAX_OPEN_PINS))
+        read.keepPins(read.openPins() + OpenPin(pin.revisions))
         pin
     }
 
@@ -338,9 +346,10 @@ class CustomizationStore(
     suspend fun commandEnded(pin: GuidancePin): Int = rows.write { tables ->
         require(pin.context == context) { "A pin is released in its own context" }
         val read = Decoded(tables, clock())
-        val open = read.openPins().toMutableList().apply { remove(pin.revisions) }
+        val ended = read.openPin(pin)
+        val open = read.openPins().filterIndexed { index, _ -> index != ended }
         read.keepPins(open)
-        val held = open.flatten().toSet()
+        val held = open.flatMap { it.held }.toSet()
         val revisions = tables.revisionHeads().groupBy({ it.item }, { it.id })
         val deleted = tables.itemHeads()
             .filter { it.state == ItemState.DELETED.wire && revisions[it.id].orEmpty().none(held::contains) }
@@ -647,11 +656,25 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
         tables.putUsage(UsageRow(UsageIds.IMPORTS, RowCodec.importsPayload(RowCodec.ImportCount(number))))
     }
 
-    /** The open commands' pins, each as its revisions' ids, oldest first. */
-    fun openPins(): List<List<String>> = tables.usage(UsageIds.PINS)?.payload?.let(RowCodec::pins)?.pins.orEmpty()
+    /** The open commands' pins, oldest first. */
+    fun openPins(): List<OpenPin> = tables.usage(UsageIds.PINS)?.payload?.let(RowCodec::pins)
+        ?.let { row -> row.pins.mapIndexed { index, revisions -> OpenPin(revisions, row.own.getOrNull(index).orEmpty()) } }.orEmpty()
 
-    fun keepPins(pins: List<List<String>>) {
-        tables.putUsage(UsageRow(UsageIds.PINS, RowCodec.pinsPayload(RowCodec.OpenPins(pins))))
+    /** Where [pin] is among [openPins], or -1: the newest of its revisions, because an equal older one is a lost command's. */
+    fun openPin(pin: GuidancePin): Int = openPins().indexOfLast { it.revisions == pin.revisions }
+
+    /** Keeps [pins], at most [CustomizationStore.MAX_OPEN_PINS], the oldest going first. */
+    fun keepPins(pins: List<OpenPin>) {
+        val kept = pins.takeLast(CustomizationStore.MAX_OPEN_PINS)
+        tables.putUsage(UsageRow(UsageIds.PINS, RowCodec.pinsPayload(RowCodec.OpenPins(kept.map { it.revisions }, kept.map { it.own }))))
+    }
+
+    /** The command of [pin] made [write], which it reads from now on and the store keeps until it ends (spec 22.5.2). */
+    fun wrote(pin: GuidancePin, write: OwnWrite) {
+        val pins = openPins()
+        val at = openPin(pin)
+        val open = pins.getOrNull(at) ?: OpenPin(pin.revisions)
+        keepPins(pins.filterIndexed { index, _ -> index != at } + OpenPin(open.revisions, open.own + write))
     }
 
     private fun ignoredOf(item: String): Set<String> = tables.usage(item)?.payload?.let(RowCodec::ignored)?.fingerprints.orEmpty().toSet()

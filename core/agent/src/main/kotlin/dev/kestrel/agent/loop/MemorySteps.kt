@@ -15,8 +15,8 @@ import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
 
 /**
- * The `memory` tool (spec 22.5.5; D44; plan 8E). `recall` reads the command's pinned memory ([TaskRun.memory]), private
- * entries included, and gives only its matches, as the owner's text under Kestrel's header, within the search's budget,
+ * The `memory` tool (spec 22.5.5; D44; plan 8E). `recall` reads the command's pinned memory with its own changes on top
+ * ([TaskRun.memory]; spec 22.5.2), private entries included, and gives only its matches, as the owner's text under Kestrel's header, within the search's budget,
  * redacted once as they enter. `add`, `change` and `remove` go through the context's [dev.kestrel.agent.guidance.MemoryWrites]:
  * Kestrel's code checks the change first, and a change that it refuses asks the owner nothing; otherwise the owner is asked
  * ([AnswerKind.MEMORY]: yes or no by voice; Yes, No and "Edit…" on the text channel, whose typed entry is checked and asked
@@ -70,12 +70,21 @@ internal class MemorySteps(private val run: TaskRun) {
             apply = { run.recalled(null) { writes.apply(it, MemoryAuthor.KESTREL) } },
         ) { question, editable -> run.talk.ask(run.spokenWhole(question), AnswerKind.memory(editable)) }
         return when (outcome) {
-            is MemoryOutcome.Written -> done(call, MemoryTexts.written(outcome.write), progress = true)
+            is MemoryOutcome.Written -> written(call, outcome)
             MemoryOutcome.Declined -> done(call, MemoryTexts.DECLINED, progress = false)
             MemoryOutcome.Changed -> done(call, MemoryTexts.CHANGED, progress = false)
             is MemoryOutcome.Refused -> done(call, MemoryTexts.refused(outcome.reason), progress = false)
             MemoryOutcome.Failed -> done(call, MemoryTexts.FAILED, progress = false)
         }
+    }
+
+    // The command reads its own change from here on (spec 22.5.2).
+    private suspend fun written(call: AgentCall.Memory, outcome: MemoryOutcome.Written): Done {
+        run.advisory("guidance", null) { run.ports.guidance.memory() }?.let(run::memoryChanged)
+        val entries = Redacted.of(run.redactor, MemoryTexts.entries(outcome.ready))
+        val words = MemoryTexts.written(outcome.write)
+        val last = "memory → ${words.removeSuffix(".")}"
+        return Done(call.tool, result = words, summary = "Step ${run.replies}: $last.", last = last, progress = true, extra = entries)
     }
 
     private fun done(call: AgentCall.Memory, words: String, progress: Boolean, last: String = "memory → ${words.removeSuffix(".")}"): Done =

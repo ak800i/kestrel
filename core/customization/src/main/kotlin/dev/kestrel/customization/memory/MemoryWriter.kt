@@ -1,5 +1,6 @@
 package dev.kestrel.customization.memory
 
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
@@ -23,6 +24,7 @@ import dev.kestrel.customization.store.ItemState
 import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.LineSeed
 import dev.kestrel.customization.store.Origin
+import dev.kestrel.customization.store.OwnWrite
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
 import dev.kestrel.customization.store.StoreWrite
@@ -41,7 +43,12 @@ import dev.kestrel.customization.store.StoreWrite
  * facts; the owner's own edit ([MemoryChange.Edited]) and the Memory tab's deletion ([MemoryChange.Deleted]) act at their
  * spot, while its item's revision holds.
  */
-class MemoryWriter(private val store: CustomizationStore, private val gate: WriteGate = WriteGate()) : MemoryWrites {
+class MemoryWriter(
+    private val store: CustomizationStore,
+    private val gate: WriteGate = WriteGate(),
+    /** The command that writes, which reads its own changes from then on (spec 22.5.2); null for a write of no command. */
+    private val pin: GuidancePin? = null,
+) : MemoryWrites {
     override suspend fun check(change: MemoryChange): MemoryCheck = store.reading { read -> checked(read, change) }
 
     override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite = store.writing { write -> applied(write, ready, author) }
@@ -58,7 +65,9 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         // store's one rule, so that the owner's memory never becomes a plain file without his explicit publication.
         val privacy = if (item == null && author == MemoryAuthor.KESTREL) Privacy.PRIVATE else Privacy.INHERIT
         val origin = if (author == MemoryAuthor.KESTREL) Origin.Kestrel else Origin.OwnerEditor
-        write.commit(item, ready.path, ready.bytes, origin, privacy, lines(ready))
+        val revision = write.commit(item, ready.path, ready.bytes, origin, privacy, lines(ready)).revision
+        // In the write's own transaction, so that the end of Kestrel's process never leaves the one without the other.
+        pin?.let { write.read.wrote(it, OwnWrite(ready.base, revision)) }
         return MemoryWrite.Done(ready.path)
     }
 

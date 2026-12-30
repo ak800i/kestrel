@@ -21,6 +21,7 @@ import dev.kestrel.agent.guidance.EntryUse
 import dev.kestrel.agent.guidance.GuidanceBudgets
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemoryGuidance
 import dev.kestrel.agent.guidance.ReplayOutcome
 import dev.kestrel.agent.guidance.RoutineUse
@@ -312,7 +313,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val hisContacts = mutableListOf<String>()
 
     // The names that the allowance reads: the request's known contact names and memory's aliases (D13).
-    private var names: Set<String> = emptySet()
+    private val names: Set<String> get() = task.knownNames + memory.aliasKeys
     lateinit var conversation: Conversation
 
     /**
@@ -463,7 +464,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (task.resume == null) trace.requested(request)
         val first = frontCheck.checked(fresh())
         val facts = memory.context(task.text)
-        names = task.knownNames + memory.aliasKeys
         safety = OwnerWords.seeded(task, names, memory.usedValues)
         // Plan 9B, Task 10: a first screen that the tree cannot show gets the vision parse's lines.
         observation = observe(first, last = null, targetKey = null, ocr = vision(first))
@@ -1318,6 +1318,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val outcome = act()
         if (outcome.done) trace.changed() else acted = false
         return outcome
+    }
+
+    /** The command reads its [memory] so from now on, after its own change of it (spec 22.5.2), also what of it enters later. */
+    fun memoryChanged(memory: List<MemoryFile>) {
+        this.memory.changed(memory)
+        guidance.changed(MemoryGuidance.files(memory))
     }
 
     // The clock apps: every registered one and the one that the alarm intent resolves to.

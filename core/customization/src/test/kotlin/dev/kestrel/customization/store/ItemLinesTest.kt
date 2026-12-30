@@ -15,7 +15,7 @@ import org.junit.Test
 class ItemLinesTest {
     // The entries of [bytes] at [path] as a run's MemoryFile holds them.
     private fun memoryEntries(path: String, bytes: ByteArray): List<MemoryEntry> =
-        MemoryFiles.of(listOf(path to Revision("r1", "i1", 0, bytes, "f", Origin.OwnerEditor, false, null, path))).single().entries
+        MemoryFiles.revision(path, Revision("r1", "i1", 0, bytes, "f", Origin.OwnerEditor, false, null, path))!!.file().entries
 
     // Decision 24: a memory file's entries in MemoryFile.entries' order, each as its canonical line.
     @Test
