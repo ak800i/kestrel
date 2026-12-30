@@ -1492,6 +1492,20 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
         @($calls) | Should -BeExactly @('shell sync', 'emu kill', 'devices')
     }
 
+    It 'guards model provisioning by the disposable name, reserved port and Android identity' {
+        { Assert-DisposableEmulator -Serial 'emulator-5580' } | Should -Throw '*disposable*'
+        Mock Invoke-TimedProcess -ParameterFilter { "$ArgumentList" -like '* emu avd name' } {
+            [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "kestrel-release-test`r`nOK" }
+        }
+        { Assert-DisposableEmulator -Serial 'emulator-5554' } | Should -Throw '*disposable*'
+        { Assert-DisposableEmulator -Serial 'emulator-5580' } | Should -Throw '*Android*'
+        Mock Invoke-TimedProcess -ParameterFilter { "$ArgumentList" -like '* shell getprop ro.boot.qemu.avd_name' } {
+            [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = 'kestrel-release-test' }
+        }
+        Assert-DisposableEmulator -Serial 'emulator-5580'
+        Format-TestDeviceCommand -Serial 'emulator-5580' -Command 'echo yes' | Should -Match 'ro.boot.qemu.avd_name.*kestrel-release-test'
+    }
+
     It 'reports <kind> instead of treating completion of the adb client as a delivered close' -ForEach @(
         @{ kind = 'a transport error'; code = 1; reply = ''; reason = 'adb exited 1' }
         @{ kind = 'a console refusal'; code = 0; reply = 'KO: arbitrary console text'; reason = 'the console refused the close' }

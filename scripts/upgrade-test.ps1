@@ -55,6 +55,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+. "$PSScriptRoot\lib\Models.ps1"
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-UpgradeTestSerial) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
@@ -231,7 +232,14 @@ function Open-Page([string]$Page) {
 
 function Assert-ListeningChoices([switch]$Choose) {
     Open-Page 'NAME'
-    if ($Choose) { Invoke-Tap 'Montana' }
+    if ($Choose) {
+        $ready = Read-ScreenUntil {
+            param($screen)
+            @(Get-UiDumpNodes $screen | Where-Object { $_.GetAttribute('text') -eq 'Montana' -and $_.ParentNode.GetAttribute('enabled') -eq 'true' }).Count -gt 0
+        } 30
+        if (-not (Test-UiTextHeld $ready 'Montana')) { throw 'The name choices are missing.' }
+        Invoke-Tap 'Montana'
+    }
     if (-not (Test-UiTextHeld (Read-ScrolledPage) 'Kestrel now answers to "Montana"')) { throw 'The chosen name was not saved.' }
     Open-Page 'LISTENING'
     $option = 'Use the earbud microphone'
@@ -253,11 +261,10 @@ function Assert-MusicAndLogs {
     Invoke-Tap 'Compare'
     $response = Read-ScreenUntil {
         param($screen)
-        (Test-UiTextHeld $screen 'The comparison ended early') -or (Test-UiTextHeld $screen "The phone's speaker plays nothing")
+        Test-UiTextHeld $screen "The phone's speaker plays nothing"
     } 30
-    if (Test-UiTextHeld $response 'The comparison ended early') { 'Compare opened and ended early on the emulator without speech models.' }
-    elseif (Test-UiTextHeld $response "The phone's speaker plays nothing") { 'Compare opened and detected no music.' }
-    else { throw 'Compare did not respond.' }
+    if (-not (Test-UiTextHeld $response "The phone's speaker plays nothing")) { throw 'Compare did not detect the silent speaker.' }
+    'Compare opened and detected no music.'
     'hearing over music: both off'
     Open-Page 'ACTIVITY_LOG'
     Wait-Shown 'Activity log'
@@ -838,7 +845,15 @@ try {
         if ($problems.Count) { throw "The old release's customizations are not complete: $($problems -join '; ')" }
     }
     $hasName = [version]$versions[0].VersionName -ge [version]'1.8.0'
-    if ($hasName) { Assert-ListeningChoices -Choose }
+    if ($hasName) {
+        Assert-DisposableEmulator -Serial $serial
+        $manifest = Select-ModelManifest -Manifest (Read-ModelManifest)
+        $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Kestrel\models'
+        Save-ModelFiles -Manifest $manifest -Cache $cache
+        Push-ModelFiles -Serial $serial -Manifest $manifest -Cache $cache
+        Invoke-Device @('shell', 'pm', 'grant', 'dev.kestrel', 'android.permission.RECORD_AUDIO') | Out-Null
+        Assert-ListeningChoices -Choose
+    }
     $recordBefore = Get-StubRecord $stub
     "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized), of the chat model: $($recordBefore.Chats)"
 
