@@ -62,8 +62,9 @@ internal object RowCodec {
     @Serializable
     class ImportCount(val count: Int)
 
+    /** The open commands' pins, each as its revisions' ids, and beside each the command's [own] writes; a row of 1.8.1 has none. */
     @Serializable
-    class OpenPins(val pins: List<List<String>>)
+    class OpenPins(val pins: List<List<String>>, val own: List<List<OwnWrite>> = emptyList())
 
     /**
      * A route's first proposal (spec 22.5.7): its app, the path in its one written form, its version and language, its time,

@@ -1,12 +1,12 @@
 # Known gaps
 
-For [Kestrel 1.9.0](release-notes/1.9.0.md), 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
 | [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
-| [Tasks and apps](#tasks-and-apps) | 13 | Use Standard (G13). Check important results yourself (G17). |
+| [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
@@ -14,7 +14,7 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), 30 December 2026. Each number stays
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 15 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **77** | Includes seven marked **To check**. |
+| **Total** | **78** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -48,6 +48,7 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), 30 December 2026. Each number stays
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
 - **G74** (1.8.0) A task can wait for a time or, since 1.9.0, for one notification, at most an hour each. It can't watch an app's screen, a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+- **G82** (1.9.0) Kestrel can ask the clock to set a timer but can't check whether it started or still runs. Look in the clock app.
 - **G85** (1.9.0) A wait for a notification sees only what the app shows. Android 15 and later hide codes and other sensitive texts. Some apps put “Ana: hello” in the text without naming the sender separately. Kestrel then says only that something came. A silenced chat may post nothing. Check what Kestrel says it is waiting for: if it mistakes an app for a person, stop and say “the next notification from the app …”. Check the app if Kestrel says that none came.
 - **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
 

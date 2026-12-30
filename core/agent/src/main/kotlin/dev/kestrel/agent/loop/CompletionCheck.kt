@@ -36,7 +36,7 @@ sealed interface Verdict {
  * text, such as a snackbar that went away on its own, counts as seen there; a cited checkable element must show the state that
  * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), or else, for a
  * `finish` that gives an exact answer, whose evidence is what the screen shows and no state that the task made, the state
- * that the cited observation showed; one of the three must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok`, its list reads (plan 9B's
+ * that the cited observation showed; one of the three must exist; a cited step must be one of [steps] ([Done.evidence]): the task's data steps whose result was `ok`, what Kestrel's own code did and confirmed, such as a change of the memory, its list reads (plan 9B's
  * fix round 4: the pages that `repeat` read are what Kestrel read, as a data tool's result is) and the steps that the
  * owner did by hand after a hand-over, or of an earlier command whose data note the records block shows in full
  * ([recorded]), by that command's number (plan 9A, continue-past): a follow-up that answers from the records proves it
@@ -44,7 +44,8 @@ sealed interface Verdict {
  * own step. Only a task that answered from the records, with no step that acted on the screen and no send of its own, may
  * cite an earlier command's note, and only then does the refusal of a step that is none of this task's say how to cite one.
  * A step of [actedSteps], which acted on the screen, is no evidence, because a fresh
- * screen cannot show what a past action did, and its refusal tells the model to cite the element that shows the result.
+ * screen cannot show what a past action did, and its refusal tells the model to cite the element that shows the result; the
+ * refusal of any other step names the steps that it can cite.
  * OCR lines cannot be checked; evidence made only of them is [Verdict.Unverifiable]. Every confirmed send needs its own
  * evidence, also after a hand-over: a cited element that holds the sent text outside an input field, or after a share, a
  * screen whose title is the confirmed recipient with a cited element of the shared items (review B M14).
@@ -88,7 +89,7 @@ internal object CompletionCheck {
                 if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; $SHOWN_RESULT", CallRule.FINISH_STEP, step)
                 if (step !in steps) {
                     val again = if (fromRecords && recorded.isNotEmpty()) "; ${RuleStatements.CITE_EARLIER}" else ""
-                    return Verdict.Missing("step $step is not a data step of this task with a result, a list that repeat read or a step that the owner did$again", CallRule.FINISH_STEP, step)
+                    return Verdict.Missing("step $step has no result that you can cite; cite ${citable(steps)}$again", CallRule.FINISH_STEP, step)
                 }
                 checkable = true
             }
@@ -160,6 +161,18 @@ internal object CompletionCheck {
         return Normalizer.normalize(hide(own)).contains(content)
     }
 
+    // What a finish can cite in place of a step that is no evidence: the newest of [steps], and always the screen.
+    private fun citable(steps: Set<Int>): String {
+        val newest = steps.sorted().takeLast(STEPS_NAMED)
+        return when (newest.size) {
+            0 -> SHOWS
+            1 -> "step ${newest.single()} or $SHOWS"
+            else -> "one of steps ${newest.joinToString()} or $SHOWS"
+        }
+    }
+
+    private const val STEPS_NAMED = 5
+    private const val SHOWS = "an element of the newest observation that shows the result"
     private const val SHOWN_RESULT = "cite the element of the newest observation that shows its result"
 
     private val MEDIA_CLASSES = listOf("ImageView", "VideoView")

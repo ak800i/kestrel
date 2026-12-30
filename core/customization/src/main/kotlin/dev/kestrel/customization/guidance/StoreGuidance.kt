@@ -31,7 +31,8 @@ import dev.kestrel.customization.store.UseRows
  * routines that [pin] names, read from [store] in the store's order, each file that Kestrel can use with its decoded
  * text; a file that is "Not used" is left out. Every read reads the pinned revisions, never the approved ones, so an
  * approval during the command changes nothing of what the command reads, and a skill's links resolve against the pin
- * (plan 8F). [writes] is the memory's writer (spec 22.5.5), which checks a change against the approved memory and commits
+ * (plan 8F); only the memory's changes that the command itself made through [writes] join what [memory] gives, at once and
+ * in its later rounds. [writes] is the memory's writer (spec 22.5.5), which checks a change against the approved memory and commits
  * it only by a compare and set on what its question showed; [routineWrites] are the store's routines (spec 22.6.4).
  * [uses] records the run's use in the store ([UseLedger]) unless the learning loop is [LearningScope.OFF], and
  * [routines] leaves out a routine that its own replays turned off (spec 22.8.2; plan 8H). [instructions] and [skills] give
@@ -59,7 +60,7 @@ class StoreGuidance(
 
     override suspend fun memory(): List<MemoryFile> = store.pinnedMemory(pin)
 
-    override val writes: MemoryWrites = MemoryWriter(store)
+    override val writes: MemoryWrites = MemoryWriter(store, pin = pin)
 
     // Spec 22.8.3: the learning loop is off in the Evaluation context, unless a debug build's switch turned it on (plan 8E);
     // only the full scope suggests, and every scope but OFF counts the runs' uses (plan 8H).

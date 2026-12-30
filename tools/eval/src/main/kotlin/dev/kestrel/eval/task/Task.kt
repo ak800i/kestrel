@@ -73,8 +73,8 @@ sealed interface Reply {
 /**
  * A confirmation's categories (the hook's wire names) that a run answers "confirm", and those that the task expects the
  * owner to decline, answered "no" (design D4 of sub-project 6). Any other confirmation is cancelled. The other questions
- * get the owner's answers of plan 6B-basefix (P1): "no" to a yes-or-no question, to "Continue the task?" and to
- * look_closer's screenshot question; no answer to look_closer's "Which number should I use?", so that Kestrel's own wait
+ * get the owner's answers of plan 6B-basefix (P1): "no" to a yes-or-no question, such as whether to change his memory,
+ * unless the task [agrees], and always "no" to "Continue the task?" and to look_closer's screenshot question; no answer to look_closer's "Which number should I use?", so that Kestrel's own wait
  * ends and the model reads that the owner did not answer; and "cancel" to the model's own question and to a hand-over.
  * The conversation's questions (design 14.4 of sub-project 7) get what the task says: a round's "Continue?" at a limit gets
  * the answers of [atLimits] in their order, yes or none at all, and none past them, so that the round pauses; the switch
@@ -86,6 +86,7 @@ data class Answers(
     val decline: Set<String> = emptySet(),
     val atLimits: List<AtLimit> = emptyList(),
     val switches: Boolean = false,
+    val agrees: Boolean = false,
 ) {
     /**
      * The reply to agent-state's [state] after the run's [earlier] answers and the questions that it left open (its record
@@ -100,6 +101,7 @@ data class Answers(
             kind == SWITCH -> Reply.Say(if (switches) "yes" else "no")
             kind == PICK_NUMBER -> Reply.LeaveOpen
             kind == FREE -> Reply.Say("cancel")
+            kind == YES_NO -> Reply.Say(if (agrees) "yes" else "no")
             kind in NO -> Reply.Say("no")
             else -> null
         }
@@ -137,7 +139,7 @@ data class Answers(
         private const val FREE = "free"
         private const val CONFIRM = "confirm/"
         private const val HAND_OVER = "hand-over/"
-        private val NO = setOf(YES_NO, SCREENSHOT, CONTINUE_GOAL, DELETE_HISTORY)
+        private val NO = setOf(SCREENSHOT, CONTINUE_GOAL, DELETE_HISTORY)
 
         /**
          * The kind of [state]'s open question for a run's record: `confirm/<category>` for a confirmation, `hand-over/<kind>`

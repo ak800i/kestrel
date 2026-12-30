@@ -395,13 +395,17 @@ class FakeData : DataPort {
     /** Runs on every call, before its answer: a test may change the screen here, as an intent would. */
     var onCall: (String) -> Unit = {}
 
+    /** Runs before each answer that a tool waits for: a test may hold the phone here. */
+    var onAnswer: suspend (String) -> Unit = {}
+
     fun answer(tool: String, vararg results: DataResult) {
         this.results.getOrPut(tool) { ArrayDeque() } += results
     }
 
-    private fun next(tool: String): DataResult {
+    private suspend fun next(tool: String): DataResult {
         calls += tool
         onCall(tool)
+        onAnswer(tool)
         val queue = results[tool] ?: return DataResult.Failed("the test gave no answer")
         return if (queue.size > 1) queue.removeFirst() else queue.firstOrNull() ?: DataResult.Failed("the test gave no answer")
     }
@@ -507,14 +511,23 @@ class FakeFiles : FilePort {
     /** What `move_file` and `delete_file` answer. */
     var changed: DataResult = DataResult.Ok(listOf(DataLine("done", emptyList())))
 
+    /** Runs before each move and delete: a test may hold the store of files here. */
+    var onChange: suspend () -> Unit = {}
+
     override suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup =
         refusal?.let { FileLookup.Failed(it) } ?: FileLookup.Found(item.copy(path = "${folder ?: item.folder}/${name ?: item.name}"))
 
-    override suspend fun move(item: FileItem, target: FileItem): DataResult = changed.also { calls += "move ${item.path} ${target.path}" }
+    override suspend fun move(item: FileItem, target: FileItem): DataResult {
+        onChange()
+        return changed.also { calls += "move ${item.path} ${target.path}" }
+    }
 
     override suspend fun undeletable(item: FileItem): String? = refusal
 
-    override suspend fun delete(item: FileItem): DataResult = changed.also { calls += "delete ${item.path}" }
+    override suspend fun delete(item: FileItem): DataResult {
+        onChange()
+        return changed.also { calls += "delete ${item.path}" }
+    }
 
     /** What `open_file` answers: a PDF's intent unless a test sets another answer. */
     var opens: DataResult = DataResult.Opens(
@@ -908,9 +921,15 @@ class FakeMemoryWrites : MemoryWrites {
     }
     var write: (MemoryCheck.Ready) -> MemoryWrite = { MemoryWrite.Done(it.path) }
 
+    /** Runs before each write: a test may hold the store here. */
+    var onApply: suspend () -> Unit = {}
+
     override suspend fun check(change: MemoryChange): MemoryCheck = decide(change).also { checks += change }
 
-    override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite = write(ready).also { applied += ready to author }
+    override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite {
+        onApply()
+        return write(ready).also { applied += ready to author }
+    }
 
     override fun toString(): String = "FakeMemoryWrites(checks=${checks.size}, applied=${applied.size})"
 }

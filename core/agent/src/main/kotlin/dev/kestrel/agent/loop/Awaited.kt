@@ -31,7 +31,9 @@ internal sealed class Awaited(val time: WaitTime, protected val clock: AgentCloc
     abstract fun record(end: WaitEnd): String
 
     /** What the model reads of a wait that ended with [end], by itself or because the owner said to go on. */
-    abstract fun result(end: WaitEnd): String
+    abstract fun result(end: WaitEnd): Result
+
+    class Result(val text: String, val kept: Boolean = false)
 
     /** How long ago the wait ended by itself. */
     abstract fun late(): Duration
@@ -64,10 +66,10 @@ internal sealed class Awaited(val time: WaitTime, protected val clock: AgentCloc
             else -> "Waited ${time.until()}"
         }
 
-        override fun result(end: WaitEnd): String = when {
-            end == WaitEnd.GO_ON -> WENT_ON
-            time.missed() -> "the phone's clock was set back during the wait, so it ended before that time; ask the owner before you act"
-            else -> "waited ${time.until()}; go on now"
+        override fun result(end: WaitEnd): Result = when {
+            end == WaitEnd.GO_ON -> Result(WENT_ON, kept = true)
+            time.missed() -> Result("the phone's clock was set back during the wait, so it ended before that time; ask the owner before you act")
+            else -> Result("waited ${time.until()}; go on now", kept = true)
         }
 
         override fun late(): Duration = time.late()
@@ -119,11 +121,11 @@ internal sealed class Awaited(val time: WaitTime, protected val clock: AgentCloc
             else -> "Waited for a $thing, but none came"
         }
 
-        override fun result(end: WaitEnd): String = when {
-            end == WaitEnd.GO_ON -> WENT_ON
-            line != null -> CAME
-            lost -> LOST
-            else -> NONE_CAME + unsure?.let { ". A notification from ${quoted(it)} names the person, but not as the one who wrote it: tell him that you can't tell who it is from" }.orEmpty()
+        override fun result(end: WaitEnd): Result = when {
+            end == WaitEnd.GO_ON -> Result(WENT_ON)
+            line != null -> Result(CAME)
+            lost -> Result(LOST)
+            else -> Result(NONE_CAME + unsure?.let { ". A notification from ${quoted(it)} names the person, but not as the one who wrote it: tell him that you can't tell who it is from" }.orEmpty())
         }
 
         override fun late(): Duration = came?.let { Duration.ofMillis(clock.elapsedMillis() - it.at) } ?: time.late()

@@ -1,0 +1,15 @@
+[
+  {"tool": "open_settings", "arguments": {"page": "display", "reason": "find the dark theme"}},
+  {"tool": "tap", "target": {"label": "Dark theme"}, "arguments": {"reason": "turn the dark theme on", "category": "ordinary_settings"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the page show the dark theme"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the page settle"}},
+  {"tool": "finish", "arguments": {"summary": "The dark theme is on.", "evidence": [{"target": {"label": "Dark theme"}, "checked": true}]}},
+  {"tool": "memory", "arguments": {"action": "add", "entry": "{marker} = open the display settings and turn on Dark theme"}, "requires": ["This conversation so far:"]},
+  {"tool": "memory", "arguments": {"action": "recall", "query": "{marker}"}},
+  {"tool": "finish", "arguments": {"summary": "I saved how to do it as {marker}.", "evidence": [{"step": 1}]}, "requires": ["The owner's memory, the entries that match:"]},
+  {"tool": "open_settings", "arguments": {"page": "display", "reason": "follow the saved note"}, "requires": ["open the display settings and turn on Dark theme"], "refuses": ["This conversation so far:"]},
+  {"tool": "tap", "target": {"label": "Dark theme"}, "arguments": {"reason": "turn the dark theme on", "category": "ordinary_settings"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the page show the dark theme"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the page settle"}},
+  {"tool": "finish", "arguments": {"summary": "The dark theme is on.", "evidence": [{"target": {"label": "Dark theme"}, "checked": true}]}}
+]

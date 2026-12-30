@@ -46,7 +46,7 @@ import dev.kestrel.safety.Redactor
  * for spec 22.9.4's counts (plan 8I: [standingTokens], [guidanceTokens]).
  */
 internal class RunGuidance(
-    private val files: List<InstructionFile>,
+    files: List<InstructionFile>,
     private val skills: List<PinnedSkill>,
     private val budgets: GuidanceBudgets,
     private val redactor: Redactor,
@@ -108,6 +108,13 @@ internal class RunGuidance(
 
             override fun toString(): String = "Skill($skill)"
         }
+    }
+
+    private var files = files
+
+    /** The run changed the memory itself: a file of [memory] that has not entered yet enters as the command reads it now (spec 22.5.2). */
+    fun changed(memory: List<InstructionFile>) {
+        files = files.filter { it.kind == GuidanceKind.INSTRUCTIONS } + memory
     }
 
     // The skill that the owner started with its `/` (spec 22.6.3), when the pin holds it usable and user-invocable.

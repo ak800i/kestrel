@@ -104,7 +104,7 @@ internal class DataSteps(private val run: TaskRun) {
             val address = (call as? AgentCall.WebFetch)?.let { (resultAddress ?: it.address).substringBefore('#') }
             texts[address]?.let { return page(call, it) }
             val front = ScreenTree.frontWindow(before)?.packageName
-            val result = runAllowed(call, front) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } ?: return Done(call.tool, Outcome.PermissionRefused)
+            val result = runAllowed(call, front) { made(call) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } } ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
             if (result is DataResult.Text) {
                 val text = withContext(Dispatchers.Default) { LongText(result, run.redactor, run.quoting) }
@@ -138,7 +138,7 @@ internal class DataSteps(private val run: TaskRun) {
                     }
                     null -> {
                         // A refusal, such as the evaluation's clock policy's, names itself (plan 9C, Task 22).
-                        val opened = run.launches.open(launch)
+                        val opened = run.acting(changes = true) { run.launches.open(launch) }
                         if (!opened.done) return Done(call.tool, Outcome.Failed(opened.reason ?: NOT_OPENED), detail = detail(call))
                     }
                 }
@@ -157,11 +157,20 @@ internal class DataSteps(private val run: TaskRun) {
                 null
             }
             val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size, stop)
-            // add_contact adds nothing when the contact already has that number, and the report must not say it did.
-            val unchanged = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
-            return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, unchanged = unchanged)
+            return Done(
+                call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after,
+                unchanged = unchanged(call, ok), unconfirmed = stop == AlarmSchedule.UNVERIFIED,
+            )
         }
     }
+
+    // Runs [tool], which for a tool that changes something itself ([Tools.LASTING]) acts from its start; one that opens a screen
+    // acts only once that screen opens.
+    private suspend fun made(call: AgentCall, tool: suspend () -> DataResult?): DataResult? =
+        if (call.tool in Tools.LASTING) run.changing(line = null, { it is DataResult.Ok && !unchanged(call, it) }, tool) else tool()
+
+    // add_contact adds nothing when the contact already has that number, and the report must not say it did.
+    private fun unchanged(call: AgentCall, ok: DataResult.Ok): Boolean = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
 
     // The page of a long text that [call] asks for. Each page is a step of its own, so that `finish` can name it. The
     // redaction of a long text takes up to seconds, so it never runs on the round's own thread.
@@ -325,8 +334,9 @@ internal class DataSteps(private val run: TaskRun) {
             Tools.NAVIGATE -> "opened the route in ${if (done.detail == "waze") "Waze" else "Google Maps"}"
             Tools.CREATE_EVENT -> "opened a new calendar event"
             Tools.ADD_CONTACT -> "added the contact ${done.detail}"
-            Tools.SET_ALARM -> done.detail?.let { "set an alarm for ${run.ports.clock.form.time(LocalTime.parse(it))}" }
-            Tools.SET_TIMER -> "set a timer"
+            Tools.SET_ALARM -> done.detail?.let { run.ports.clock.form.time(LocalTime.parse(it)) }
+                ?.let { if (done.unconfirmed) "tried to set an alarm for $it, but I couldn't check it" else "set an alarm for $it" }
+            Tools.SET_TIMER -> "asked the clock to set a timer"
             Tools.MEDIA_CONTROL -> "pressed ${done.detail}"
             else -> null
         }

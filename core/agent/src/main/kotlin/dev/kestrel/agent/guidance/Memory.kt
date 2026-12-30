@@ -46,7 +46,9 @@ sealed interface MemoryEntry {
  * [revision], with its [name] as the Memory tab shows it, where its notes and its whole text apply ([applies]: always
  * when the file has no `applyTo`, else its scopes), whether it is [private], and its [entries] in the file's order. The
  * store gives a command's memory in the store's order (spec 22.3.5: the `facts` items first, then the files by path),
- * which decides a key that two items define. toString prints only kinds and counts.
+ * which decides a key that two items define. [places] holds each entry's position in [revision], null for an entry that the
+ * command itself wrote (spec 22.5.2), and is null itself while the entries are [revision]'s own. toString prints only kinds
+ * and counts.
  */
 class MemoryFile(
     val path: String,
@@ -56,8 +58,12 @@ class MemoryFile(
     val private: Boolean,
     val structured: Boolean,
     val entries: List<MemoryEntry>,
+    private val places: List<Int?>? = null,
 ) {
     val reference: GuidanceReference get() = GuidanceReference(path, revision)
+
+    /** The position in [revision] of the entry at [index] of [entries]; null for one that the command itself wrote. */
+    fun pinnedIndex(index: Int): Int? = if (places == null) index else places[index]
 
     override fun toString(): String = "MemoryFile(structured=$structured, applies=$applies, private=$private, entries=${entries.size})"
 }

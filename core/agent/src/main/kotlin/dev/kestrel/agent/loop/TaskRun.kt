@@ -21,6 +21,7 @@ import dev.kestrel.agent.guidance.EntryUse
 import dev.kestrel.agent.guidance.GuidanceBudgets
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemoryGuidance
 import dev.kestrel.agent.guidance.ReplayOutcome
 import dev.kestrel.agent.guidance.RoutineUse
@@ -138,7 +139,9 @@ internal class Ended(
  * nothing; whether the step counts for progress ([counted]); a checklist [repair] counts against progress, not as an
  * invalid action (spec 11.7); the gate that [held] the call before its kind's first
  * run (spec 22.5.3; plan 8C), when the call did not run for that; and whether its result is pages of a list that it read
- * without changing anything ([read], plan 9B's fix round 4), which is evidence as a data tool's result is.
+ * without changing anything ([read], plan 9B's fix round 4), which is evidence as a data tool's result is. A result of
+ * Kestrel's own code that is no data tool's, such as a change of the memory that it made and confirmed, [proves] itself in the
+ * same way, and a data tool's change that it could not confirm is [unconfirmed] and proves nothing ([evidence]; spec 11.8).
  */
 internal class Done(
     val tool: String,
@@ -163,6 +166,8 @@ internal class Done(
     val counted: Boolean = true,
     val held: Held? = null,
     val read: Boolean = false,
+    val proves: Boolean = false,
+    val unconfirmed: Boolean = false,
     /**
      * Whether a step that acted may complete a checklist item: a loop that stopped before it finished its work acted on the
      * screen, which the completion check counts, but proves no item done (spec 11.4).
@@ -182,6 +187,9 @@ internal class Done(
 
     /** Whether its call was not valid after all, which counts as an invalid tool call. */
     val invalid: Boolean get() = fault != null
+
+    /** Whether a `finish` may cite the step as Kestrel's own evidence (spec 11.8). */
+    val evidence: Boolean get() = read || proves || (outcome is Outcome.DataOk && !unconfirmed)
 
     /** How many items the [data] held, as its outcome counted them; the data's note is none. */
     val items: Int get() = (outcome as? Outcome.DataOk)?.count ?: 0
@@ -312,7 +320,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val hisContacts = mutableListOf<String>()
 
     // The names that the allowance reads: the request's known contact names and memory's aliases (D13).
-    private var names: Set<String> = emptySet()
+    private val names: Set<String> get() = task.knownNames + memory.aliasKeys
     lateinit var conversation: Conversation
 
     /**
@@ -339,8 +347,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** What is in front when the run looks at the screen (D16, D24; design 10.2 of sub-project 7). */
     val frontCheck = FrontCheck(this)
 
-    // The steps whose result is what Kestrel read, which a finish may cite: data steps that gave a result, and list reads
-    // (plan 9B's fix round 4), which moved the list but changed nothing in it.
+    // The steps whose result is evidence, which a finish may cite ([Done.evidence]): data steps that gave a result, list reads
+    // (plan 9B's fix round 4), which moved the list but changed nothing in it, and what Kestrel's own code did and confirmed.
     private val resultSteps = mutableSetOf<Int>()
     private val ownerSteps = mutableSetOf<Int>()
 
@@ -463,7 +471,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (task.resume == null) trace.requested(request)
         val first = frontCheck.checked(fresh())
         val facts = memory.context(task.text)
-        names = task.knownNames + memory.aliasKeys
         safety = OwnerWords.seeded(task, names, memory.usedValues)
         // Plan 9B, Task 10: a first screen that the tree cannot show gets the vision parse's lines.
         observation = observe(first, last = null, targetKey = null, ocr = vision(first))
@@ -509,6 +516,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
+        audits.began(task.resume?.done.orEmpty() + ledger.lines, shared?.parts?.firstOrNull { it.kind == InputPartKind.FACTS }?.text)
         val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.wait?.let { WaitSteps.resumed(it, ports.clock.now()) })
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
@@ -664,7 +672,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return
         }
         val failed = done.failed
-        if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
+        if (done.evidence) resultSteps += replies
         if (done.result == StepResult.OWNER_DID_IT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) {
             actedSteps += replies
@@ -1322,12 +1330,30 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * goal's record. A stop can cancel the wait for the app's reaction to an action that Android already has, so the action
      * counts from its start until its outcome says that Android did not take it.
      */
-    suspend fun acting(changes: Boolean, act: suspend () -> ActionOutcome): ActionOutcome {
-        if (!changes || acted) return act()
+    suspend fun acting(changes: Boolean, act: suspend () -> ActionOutcome): ActionOutcome =
+        if (changes) changing(null, ActionOutcome::done, act) else act()
+
+    /**
+     * Runs [change] (spec 14.5): the run [acted] from its start,
+     * because a stop can cut the wait for its answer, and once [made] says that it was made, the ledger has its [line].
+     */
+    suspend fun <T> changing(line: String?, made: (T) -> Boolean, change: suspend () -> T): T {
+        val alreadyActed = acted
         acted = true
-        val outcome = act()
-        if (outcome.done) trace.changed() else acted = false
-        return outcome
+        val result = change()
+        if (made(result)) {
+            line?.let(ledger::add)
+            if (!alreadyActed) trace.changed()
+        } else {
+            acted = alreadyActed
+        }
+        return result
+    }
+
+    /** The command reads its [memory] so from now on, after its own change of it (spec 22.5.2), also what of it enters later. */
+    fun memoryChanged(memory: List<MemoryFile>) {
+        this.memory.changed(memory)
+        guidance.changed(MemoryGuidance.files(memory))
     }
 
     // The clock apps: every registered one and the one that the alarm intent resolves to.

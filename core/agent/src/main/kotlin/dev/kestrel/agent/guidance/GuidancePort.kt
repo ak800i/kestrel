@@ -19,7 +19,8 @@ interface GuidancePort {
 
     /**
      * Every pinned memory item that Kestrel can use (spec 22.5.5; plan 8E), in the store's order: the `facts` items first,
-     * then the memory files by path; a file that is "Not used" is left out.
+     * then the memory files by path; a file that is "Not used" is left out. The changes that the command itself made through
+     * [writes] are in it from then on, also in its later rounds (spec 22.5.2).
      */
     suspend fun memory(): List<MemoryFile>
 

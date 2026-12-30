@@ -1,6 +1,8 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.goal.ResumeCause
+import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.loop.CompletionAudits
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -121,6 +123,18 @@ class CompletionAuditTest {
 
         assertEquals("I found when she comes. The answer is tomorrow.", report.summary)
         assertTrue("Spoken summary to check:\nI found when she comes. The answer is tomorrow.\n" in text(audits(harness).single()))
+    }
+
+    // A goal's later round proves what an earlier one did, such as a timer, which no screen and no tool shows again.
+    @Test
+    fun theAuditReadsWhatTheGoalDidBeforeThisRound() = runTest {
+        val harness = harness(finish("Your timer runs.", "See you tomorrow!"), accepted)
+        val resume = ResumeNote(ResumeCause.RESTART, listOf("set a timer", "saved a note to your memory"))
+
+        harness.run(TaskRequest(Harness.ID, "Set a timer and open Ana's chat", resume = resume))
+
+        val audit = text(audits(harness).single())
+        assertTrue(audit, "What Kestrel did for this task before these steps: \"set a timer\" · \"saved a note to your memory\"" in audit)
     }
 
     private fun harness(vararg replies: JsonObject): Harness = Harness(Screens.chats(), listOf(tap) + replies).apply {

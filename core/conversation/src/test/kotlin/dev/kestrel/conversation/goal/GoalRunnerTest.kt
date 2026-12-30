@@ -596,6 +596,30 @@ class GoalRunnerTest {
         assertEquals(FakeGoalEnvironment.sentenceOf(end.report) + ConversationTexts.tooLate(listOf(SteeringMessage.of("Make it 7:30", InputChannel.VOICE))), end.answer)
     }
 
+    // Spec 14.5: the end of a goal's later round says what the whole goal did, not only what this round did.
+    @Test
+    fun theEndOfALaterRoundNamesWhatTheEarlierRoundsDid() = runTest {
+        suspend fun ended(record: CommandRecord, sentence: String?): RoundEnd {
+            val ends = Listener()
+            val goal = RunningGoal(1, 1, emptyMap(), emptyList(), ends)
+            val environment = environment(listSms)
+            environment.beforeCall = {
+                goal.cancel(EndReason.CANCELLED, sentence)
+                yield()
+            }
+            runner(environment).run(this@runTest, goal, plan(record), FakeOwner())
+            advanceUntilIdle()
+            return ends.ends.single()
+        }
+        val did = record().copy(ledger = listOf("saved a note to your memory"), acted = true)
+
+        assertEquals("Ended cancelled: I saved a note to your memory.", ended(did, null).answer)
+        assertEquals("${ConversationTexts.CALL_STARTED} I saved a note to your memory.", ended(did, ConversationTexts.CALL_STARTED).answer)
+        assertEquals("${ConversationTexts.CALL_STARTED} ${Ledger.UNNAMED}", ended(record().copy(acted = true), ConversationTexts.CALL_STARTED).answer)
+        // The round's own report stays the round's, which the record adds to the earlier rounds'.
+        assertEquals(emptyList<String>(), ended(did, null).report.ledger)
+    }
+
     // The call backstop's sentence replaces the report's reason for a held goal too, as it does for a running round (n1).
     @Test
     fun aHeldGoalThatTheCallBackstopEndsSaysItsSentence() = runTest {

@@ -60,7 +60,7 @@ Each top-level list item of a memory file is one entry, of at most 1,000 charact
 
 A key or value that holds `=`, an arrow, a quote or a line break is written as a JSON string, such as `- "a = b" = "first line\nsecond line"`. The notes of a memory file without `applyTo` are in every task; an alias or a fact enters a task when your command names its key.
 
-Kestrel changes your memory only after your yes to the whole entry: when the agent proposes one with its `memory` tool, when you say "Kestrel, remember that the gate colour is blue" or "Kestrel, forget the gate colour", and when a suggestion of the learning loop is accepted. On the conversation screen, the question's card has **Yes**, **Edit…** and **No**.
+Kestrel changes your memory only after your yes to the whole entry: when the agent proposes one with its `memory` tool, when you say "Kestrel, remember that the gate colour is blue" or "Kestrel, forget the gate colour", and when a suggestion of the learning loop is accepted. On the conversation screen, the question's card has **Yes**, **Edit…** and **No**. A task can use what it saved at once; a change that you make elsewhere counts from the next task on.
 
 ### Skills and routines
 

@@ -1,5 +1,7 @@
 package dev.kestrel.agent.guidance
 
+import dev.kestrel.agent.observe.ScreenText
+
 /**
  * The words of the memory's questions and results (spec 22.5.5 and 22.8.1; plan 8E), the one place that builds them for
  * the `memory` tool, Kestrel's own "remember" and "forget", and the suggestions' card and spoken question. The voice
@@ -44,6 +46,23 @@ object MemoryTexts {
 
     /** The `memory` tool's result after the owner's yes. */
     fun written(write: MemoryWrite.Done): String = "Changed with the owner's yes: ${write.path}."
+
+    /**
+     * What the change [ready] did to the memory, entry by entry, which the model and the completion audit read below
+     * [written]: the owner may have edited the entry in his answer.
+     */
+    fun entries(ready: MemoryCheck.Ready): String = when (val effect = ready.effect) {
+        MemoryEffect.Add -> "Added: ${ScreenText.quoteWhole(ready.shown)}"
+        is MemoryEffect.Replace -> "Changed: ${ScreenText.quoteWhole(effect.previous)} to ${ScreenText.quoteWhole(ready.shown)}"
+        is MemoryEffect.Remove -> "Removed: ${ScreenText.quoteWhole(ready.shown)}"
+    }
+
+    /** The report's line for the change [ready] (spec 14.5), without a word of the entry. */
+    fun did(ready: MemoryCheck.Ready): String = when (ready.effect) {
+        MemoryEffect.Add -> "saved a note to your memory"
+        is MemoryEffect.Replace -> "changed an entry of your memory"
+        is MemoryEffect.Remove -> "removed an entry from your memory"
+    }
 
     /** The `memory` tool's result for a refusal of Kestrel's code. */
     fun refused(reason: MemoryRefusal): String = "Not changed: ${reason.reason}."

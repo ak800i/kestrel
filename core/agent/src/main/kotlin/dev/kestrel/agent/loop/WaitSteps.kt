@@ -108,7 +108,7 @@ internal class WaitSteps(private val run: TaskRun) {
             holds()
             if (late) ask(awaited.lateQuestion())
             leftHim = awaited
-            return done(call, awaited.result(end), line = awaited.line)
+            return done(call, awaited.result(end).text, line = awaited.line)
         }
         val back = if (held) {
             holds()
@@ -117,7 +117,8 @@ internal class WaitSteps(private val run: TaskRun) {
         } else {
             takeBack(front, awaited.takeUnless { end == WaitEnd.GO_ON }, late)
         }
-        return done(call, listOfNotNull(awaited.result(end), back).joinToString(". "), screen = true)
+        val result = awaited.result(end)
+        return done(call, listOfNotNull(result.text, back).joinToString(". "), screen = true, kept = result.kept)
     }
 
     /**
@@ -162,14 +163,14 @@ internal class WaitSteps(private val run: TaskRun) {
     private fun needsScreen(call: AgentCall): Boolean =
         call.tool in Tools.NEEDS_SCREEN && !(call is AgentCall.Finish && run.sends.confirmed.isEmpty() && call.evidence.isNotEmpty() && call.evidence.all { it.target == null })
 
-    private suspend fun done(call: AgentCall, how: String, screen: Boolean = false, line: DataLine? = null): Done {
+    private suspend fun done(call: AgentCall, how: String, screen: Boolean = false, line: DataLine? = null, kept: Boolean = false): Done {
         val words = "$how. It is ${shown(run.ports.clock.now())} now."
         return Done(
             call.tool, outcome = line?.let { Outcome.DataOk(1) }, result = words, summary = "Step ${run.replies}: $words", last = how,
             data = line?.let { DataResultText.of(DataResult.Ok(listOf(it)), run.redactor, run.quoting) },
             after = if (screen) run.fresh() else null, counted = false,
             // That nothing came is what the step read of the notifications, and evidence as they are.
-            read = leftHim != null,
+            read = leftHim != null, proves = kept,
         )
     }
 

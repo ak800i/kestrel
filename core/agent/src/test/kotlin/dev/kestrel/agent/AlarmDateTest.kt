@@ -212,8 +212,8 @@ class AlarmDateTest {
         data.answer("set_alarm", DataResult.Opens(intent, "Kestrel asked the clock app to set an alarm.", front = false))
     }
 
-    private fun alone(vararg arguments: Pair<String, Any>, at: LocalTime = LocalTime.of(17, 40)): Harness =
-        Harness(Screens.app("com.android.launcher3", "Home"), listOf(call("set_alarm", null, null, null, *arguments), stop)).apply {
+    private fun alone(vararg arguments: Pair<String, Any>, at: LocalTime = LocalTime.of(17, 40), then: List<JsonObject> = listOf(stop)): Harness =
+        Harness(Screens.app("com.android.launcher3", "Home"), listOf(call("set_alarm", null, null, null, *arguments)) + then).apply {
             clock.time = ZonedDateTime.of(2026, 12, 16, at.hour, at.minute, at.second, 0, ZoneId.of("Europe/Belgrade"))
         }
 
@@ -624,16 +624,20 @@ class AlarmDateTest {
         val before = samsung("bootstrap-off")
         val after = samsung("same-time")
         for (unchanged in listOf(true, false)) {
-            val h = alone("hour" to 8, "minute" to 0, "label" to "Probe").intentAlone(SAMSUNG)
+            val finish = call("finish", null, null, null, "summary" to "Set.", "evidence" to listOf(mapOf("step" to 1)))
+            val h = alone("hour" to 8, "minute" to 0, "label" to "Probe", then = listOf(finish, stop)).intentAlone(SAMSUNG)
             var first = true
             val added = after.change("alarm_list_alarm_name") {
                 it.copy(text = if (first) "Other".also { first = false } else "Probe")
             }
             val existing = samsung("bootstrap-on").change("alarm_list_alarm_name") { it.copy(text = "Other") }
             h.samsungList(if (unchanged) before else existing, if (unchanged) before else added)
-            h.run("set an alarm")
+            val report = h.run("set an alarm")
             assertEquals(listOf(SHOW_ALARMS, intent.action, SHOW_ALARMS), h.screen.sent.map { it.action })
             assertEquals(unchanged, h.lastRequestText().contains("could not verify"))
+            // Only an alarm that the clock's list shows is evidence and stands in the report as set (spec 11.8 and 14.5).
+            assertEquals(if (unchanged) EndReason.FAILED_BY_MODEL else EndReason.FINISHED, report.end)
+            assertEquals(listOf(if (unchanged) "tried to set an alarm for 08:00, but I couldn't check it" else "set an alarm for 08:00"), report.ledger)
             assertEquals(HOME, h.screen.current)
         }
     }

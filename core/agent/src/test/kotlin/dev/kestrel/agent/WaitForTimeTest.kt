@@ -57,6 +57,22 @@ class WaitForTimeTest {
     private fun Harness.waited() = goal.traces.filterIsInstance<TraceEntry.Waited>().map { it.text }
 
     @Test
+    fun aFinishCanCiteTheClockOnlyWhenTheWaitWasKept() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "The time is up.", "evidence" to listOf(mapOf("step" to 1)))
+        val kept = Harness(chats, listOf(clock("10:25"), finish, stop))
+        kept.waitsOut()
+        assertEquals(EndReason.FINISHED, kept.run("Wait until 10:25").end)
+
+        val missed = Harness(chats, listOf(clock("10:25"), finish, stop))
+        missed.owner.onWait = { wait ->
+            missed.clock.time = missed.clock.time.minusHours(1)
+            missed.pass(wait.left())
+            WaitEnd.TIME
+        }
+        assertEquals(EndReason.FAILED_BY_MODEL, missed.run("Wait until 10:25").end)
+    }
+
+    @Test
     fun aTimedWaitTakesOneReplyKeepsItsTimeAndCostsNoWorkingTime() = runTest {
         val harness = Harness(chats, listOf(seconds(300), stop))
         harness.waitsOut()
