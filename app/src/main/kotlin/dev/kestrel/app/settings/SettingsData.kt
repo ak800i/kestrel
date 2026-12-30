@@ -18,6 +18,7 @@ import dev.kestrel.app.listen.HearingNow
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.NameKnowledge
 import dev.kestrel.app.listen.NameTeaching
+import dev.kestrel.app.listen.SoundComparing
 import dev.kestrel.app.listen.VoiceOptionsSetting
 import dev.kestrel.app.listen.storeVoice
 import dev.kestrel.app.update.UpdatesView
@@ -97,6 +98,9 @@ interface SettingsData {
 
     /** Whether the owner lets Kestrel take the phone's own sound now. */
     val soundAllowed: Flow<Boolean> get() = flowOf(false)
+
+    /** The comparison of the ways to hear the owner over the phone's sound, or null for a fake without it. */
+    val soundComparison: SoundComparing? get() = null
 
     /** The options of the instant commands (design spec, sections 9.5, 9.8 and 15). */
     val commandOptions: Flow<CommandOptions>
@@ -396,11 +400,13 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
         graph.settings.set(SettingKeys.LISTENING_OPTIONS, options)
     }
 
-    override val hearingNow: Flow<HearingNow> get() = graph.overMedia.now
+    override val hearingNow: Flow<HearingNow> get() = graph.overSound.overMedia.now
 
     override val kestrelOn: Flow<Boolean> get() = graph.listening.kestrelOn
 
-    override val soundAllowed: Flow<Boolean> get() = graph.soundAllowed
+    override val soundAllowed: Flow<Boolean> get() = graph.overSound.allowed
+
+    override val soundComparison: SoundComparing get() = graph.soundComparison
 
     override val commandOptions: Flow<CommandOptions> = graph.settings.observe(SettingKeys.COMMANDS)
 

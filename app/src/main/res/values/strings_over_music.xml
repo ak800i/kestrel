@@ -28,6 +28,21 @@
     <string name="over_music_filter_failed">The filter failed. Kestrel tries it again with the next music.</string>
     <string name="over_music_offer_title">Kestrel can\'t filter out the phone\'s sound</string>
     <string name="over_music_offer_text">Tap to allow it. Android asks about recording or sharing your screen, but Kestrel takes only the sound. Until then it listens as without the filter.</string>
-    <string name="over_music_try">To see whether it helps, play music and check how Kestrel hears its name, once with the switches off and once with each one on.</string>
-    <string name="over_music_check">Open the check</string>
+    <string name="over_music_both_off">Both are off, so Kestrel hears you as usual.</string>
+
+    <string name="over_music_compare">Compare the four settings</string>
+    <string name="over_music_compare_detail">Play music or a video on the phone\'s speaker, at your usual volume. Kestrel tries each setting and asks you to say its name %1$d times, about two minutes in all. Your switches stay as they are, and nothing that you say is kept.</string>
+    <string name="over_music_compare_allow">Without your yes to Android\'s question, the filter can\'t take part.</string>
+    <string name="over_music_compare_start">Compare</string>
+    <string name="over_music_compare_silent">The phone\'s speaker plays nothing. Start your music, then try again.</string>
+    <string name="over_music_compare_ended">The comparison ended early. Try again.</string>
+    <string name="over_music_case_off">Both off</string>
+    <string name="over_music_case_call">Call microphone mode</string>
+    <string name="over_music_case_filter">Filter</string>
+    <string name="over_music_case_both">Both on</string>
+    <string name="over_music_heard">heard %1$d of %2$d</string>
+    <string name="over_music_no_help">could not start</string>
+    <string name="over_music_counting">now</string>
+    <string name="over_music_wait">Wait a moment…</string>
+    <string name="over_music_say">Say Kestrel\'s name now (%1$d of %2$d)</string>
 </resources>

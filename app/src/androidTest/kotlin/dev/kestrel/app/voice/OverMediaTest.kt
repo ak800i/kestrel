@@ -17,13 +17,16 @@ import dev.kestrel.app.listen.HearingNow
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.MediaSoundActivity
+import dev.kestrel.app.listen.OverSoundChoice
 import dev.kestrel.app.listen.PhoneOverMedia
 import dev.kestrel.app.listen.SessionPhase
+import dev.kestrel.app.listen.SoundConsent
 import dev.kestrel.app.listen.SpeakerMedia
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.voice.listen.MicCapture
 import dev.kestrel.voice.listen.MicrophoneWay
+import dev.kestrel.voice.listen.PlayedSound
 import dev.kestrel.voice.models.Engine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +40,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
@@ -50,9 +54,14 @@ class OverMediaTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val audio = context.getSystemService(AudioManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val options = MutableStateFlow(ListeningOptions())
+    private val choice = MutableStateFlow(OverSoundChoice())
     private val errors = CopyOnWriteArrayList<Throwable>()
-    private val overMedia = PhoneOverMedia(scope, options, SpeakerMedia.follow(context), VoiceTests.graph.soundConsent, { _, error -> errors += error })
+    private val noConsent = object : SoundConsent {
+        override val given = MutableStateFlow(false)
+
+        override fun open(): PlayedSound = error("No consent")
+    }
+    private val overMedia = PhoneOverMedia(scope, choice, SpeakerMedia.follow(context), noConsent, { _, error -> errors += error })
 
     @Before
     fun onAnEmulatorWithTheMicrophone() {
@@ -95,7 +104,7 @@ class OverMediaTest {
 
     @Test
     fun theCallMicrophoneTakesOverWhileMediaPlaysWithoutAGapAndLeavesTheMediaAlone() {
-        options.value = ListeningOptions(callMicrophone = true)
+        choice.value = OverSoundChoice(callMicrophone = true)
         val frames = AtomicInteger()
         ActivityScenario.launch(MainActivity::class.java).use {
             val capture = MicCapture(context, overMedia = overMedia)
@@ -136,7 +145,7 @@ class OverMediaTest {
         val listening = graph.listening
         val stored = runBlocking { graph.settings.get(SettingKeys.LISTENING_OPTIONS) }
         fun hearing(what: String, condition: (HearingNow) -> Boolean) =
-            assertTrue("$what: ${graph.overMedia.now.value}", VoiceTests.waitUntil(10_000) { condition(graph.overMedia.now.value) })
+            assertTrue("$what: ${graph.overSound.overMedia.now.value}", VoiceTests.waitUntil(10_000) { condition(graph.overSound.overMedia.now.value) })
         try {
             DeviceAutomation.shell("appops set dev.kestrel PROJECT_MEDIA allow")
             runBlocking { graph.settings.set(SettingKeys.LISTENING_OPTIONS, ListeningOptions(filterMedia = true)) }
@@ -149,15 +158,15 @@ class OverMediaTest {
                     context.startActivity(MediaSoundActivity.intent(context))
                     hearing("the filter works") { it.filter == FilterNow.WORKS }
                     assertEquals("the media's volume, place and mode", before, media())
-                    assertEquals("the usual recording", MicrophoneWay.USUAL, graph.overMedia.now.value.way)
+                    assertEquals("the usual recording", MicrophoneWay.USUAL, graph.overSound.overMedia.now.value.way)
                     val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                     assertTrue("the service's type", checkNotNull(serviceTypes()) and type == type)
                     // It has had the time to notice zeros, which the emulator would give without the sound.
                     Thread.sleep(7_000)
-                    assertEquals(FilterNow.WORKS, graph.overMedia.now.value.filter)
+                    assertEquals(FilterNow.WORKS, graph.overSound.overMedia.now.value.filter)
                 }
                 hearing("nothing plays") { it.filter == FilterNow.OFF }
-                assertTrue("the consent lasts for the next song", graph.soundAllowed.value)
+                assertTrue("the consent lasts for the next song", graph.overSound.allowed.value)
                 withMedia { hearing("the next song") { it.filter == FilterNow.WORKS } }
             }
         } finally {
@@ -168,7 +177,7 @@ class OverMediaTest {
                 runBlocking { graph.settings.set(SettingKeys.LISTENING_OPTIONS, stored) }
             }
         }
-        assertTrue("the consent is given back", VoiceTests.waitUntil(5_000) { !graph.soundAllowed.value })
+        assertTrue("the consent is given back", VoiceTests.waitUntil(5_000) { !graph.overSound.allowed.value })
         assertFalse(DeviceAutomation.shell("dumpsys media_projection").contains("dev.kestrel"))
     }
 
@@ -178,22 +187,33 @@ class OverMediaTest {
         return types
     }
 
+    /** With both switches off nothing differs from the recording without this part (design spec, section 8.1). */
     @Test
-    fun withTheSwitchesOffTheUsualRecordingGoesOnWhileMediaPlays() {
+    fun withTheSwitchesOffTheRecordingIsTheUsualOneAndNothingElseRuns() {
+        // The library of an earlier test's filter would still be mapped, so this counts only when the class runs this first.
+        val library = "libkestrel_echo.so"
+        val mapped = File("/proc/self/maps").readText().contains(library)
         ActivityScenario.launch(MainActivity::class.java).use {
-            val capture = MicCapture(context, overMedia = overMedia)
-            capture.start(onFrame = {}, onError = { errors += it })
-            try {
-                withMedia {
-                    waitFor("the media is seen") { overMedia.now.value.plays }
-                    Thread.sleep(1_000)
-                    assertEquals(MicrophoneWay.USUAL, overMedia.now.value.way)
-                    assertEquals(emptyList<Any>(), recordings(MediaRecorder.AudioSource.VOICE_COMMUNICATION))
+            fun recorded(capture: MicCapture): List<Any> {
+                val frames = AtomicInteger()
+                capture.start(onFrame = { frames.incrementAndGet() }, onError = { errors += it })
+                try {
+                    return withMedia {
+                        assertTrue(VoiceTests.waitUntil(5_000) { frames.get() > 50 })
+                        val mine = recordings(MediaRecorder.AudioSource.VOICE_RECOGNITION).single()
+                        val threads = Thread.getAllStackTraces().keys.map { it.name }.filter { "Kestrel microphone" in it }
+                        assertFalse(capture.privacySensitive)
+                        listOf(mine.clientAudioSource, mine.clientFormat.toString(), mine.clientEffects.map { it.type }, capture.echoCancelling, threads)
+                    }
+                } finally {
+                    capture.stop()
                 }
-            } finally {
-                capture.stop()
             }
+            val before = recorded(MicCapture(context))
+            assertEquals("the same recording, effects and threads", before, recorded(MicCapture(context, overMedia = overMedia)))
+            assertEquals("the phone's sound is not followed", HearingNow(), overMedia.now.value)
         }
+        assertEquals("the filter's library is loaded", mapped, File("/proc/self/maps").readText().contains(library))
         assertEquals(emptyList<Throwable>(), errors)
     }
 }

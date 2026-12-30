@@ -17,7 +17,7 @@ import org.junit.Test
 /** Which way the microphone hears the owner while the phone plays (design spec, section 8.11). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhoneOverMediaTest {
-    private val options = MutableStateFlow(ListeningOptions())
+    private val choice = MutableStateFlow(OverSoundChoice())
     private val playing = MutableStateFlow(false)
     private val reported = mutableListOf<Throwable>()
 
@@ -47,10 +47,10 @@ class PhoneOverMediaTest {
     private val consent = FakeConsent()
 
     private fun TestScope.overMedia() =
-        PhoneOverMedia(backgroundScope, options, playing, consent, { _, error -> reported += error }, StandardTestDispatcher(testScheduler))
+        PhoneOverMedia(backgroundScope, choice, playing, consent, { _, error -> reported += error }, StandardTestDispatcher(testScheduler))
 
     private fun TestScope.whilePlaying(callMicrophone: Boolean = false, filterMedia: Boolean = false): PhoneOverMedia {
-        options.value = ListeningOptions(callMicrophone = callMicrophone, filterMedia = filterMedia)
+        choice.value = OverSoundChoice(callMicrophone = callMicrophone, filter = filterMedia)
         return overMedia().also {
             it.started()
             playing.value = true
@@ -75,12 +75,25 @@ class PhoneOverMediaTest {
         assertEquals(MicrophoneWay.USUAL, overMedia.wanted)
         assertNull(overMedia.played)
         assertEquals("no sound is taken", 0, consent.open)
+        assertEquals("the phone's sound is not even followed", 0, playing.subscriptionCount.value)
+        assertEquals(HearingNow(recording = true), overMedia.now.value)
+    }
+
+    @Test
+    fun theComparisonFollowsThePhonesSoundAlsoWithBothOff() = runTest {
+        choice.value = OverSoundChoice(compares = true)
+        val overMedia = overMedia()
+        overMedia.started()
+        playing.value = true
+        runCurrent()
+
         assertEquals(HearingNow(recording = true, plays = true), overMedia.now.value)
+        assertEquals(MicrophoneWay.USUAL, overMedia.wanted)
     }
 
     @Test
     fun theCallMicrophoneIsWantedOnlyWhileThePhonePlaysAndAChangeOfTheSwitchCountsAtOnce() = runTest {
-        options.value = ListeningOptions(callMicrophone = true)
+        choice.value = OverSoundChoice(callMicrophone = true)
         val overMedia = overMedia()
         overMedia.started()
         runCurrent()
@@ -90,7 +103,7 @@ class PhoneOverMediaTest {
         runCurrent()
         assertEquals(MicrophoneWay.CALL, overMedia.wanted)
 
-        options.value = ListeningOptions()
+        choice.value = OverSoundChoice()
         assertEquals("the switch went off", MicrophoneWay.USUAL, overMedia.wanted)
     }
 

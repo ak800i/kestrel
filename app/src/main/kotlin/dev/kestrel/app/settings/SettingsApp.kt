@@ -148,7 +148,7 @@ fun SettingsApp(
                 val teaching = data.nameTeaching
                 if (teaching != null) NamePage(teaching, data, status, onAction, home) else PageHeader(stringResource(R.string.settings_name), home)
             }
-            SettingsPage.OVER_MUSIC -> ScrollingPage { OverMusicPage(data, onAction, { page = SettingsPage.NAME }, home) }
+            SettingsPage.OVER_MUSIC -> ScrollingPage { OverMusicPage(data, onAction, home) }
             SettingsPage.COMMANDS -> ScrollingPage { CommandsPage(data, home) }
             SettingsPage.SAFETY -> ScrollingPage { SafetyPage(data, home) }
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }

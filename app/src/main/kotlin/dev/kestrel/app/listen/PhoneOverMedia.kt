@@ -6,6 +6,7 @@ import dev.kestrel.voice.listen.PlayedSound
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -16,11 +17,22 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
+
+/**
+ * The ways to hear the owner over the phone's sound that count now (design spec, section 8.11). [compares]: the comparison on the
+ * page tries them out, also with none on, so that it needs to know whether the phone plays.
+ */
+internal data class OverSoundChoice(val callMicrophone: Boolean = false, val filter: Boolean = false, val compares: Boolean = false) {
+    /** Whether Kestrel has any reason to follow the phone's sound. With both switches off it has none. */
+    val follows: Boolean get() = callMicrophone || filter || compares
+}
 
 /** How the filter of the phone's own sound stands (design spec, section 8.11). */
 enum class FilterNow {
@@ -56,9 +68,9 @@ data class HearingNow(
 
 /**
  * Decides for every microphone of Kestrel's how it hears the owner while the phone's loudspeaker plays media (design spec,
- * section 8.11), by the owner's [options]. Both ways run only while [playing] says so: without media the phone has nothing to
- * take out. [playing] is collected only while a recording runs, so that Kestrel follows the phone's sound only while it
- * listens.
+ * section 8.11), by the owner's [choice]. Both ways run only while [playing] says so: without media the phone has nothing to
+ * take out. [playing] is collected only while a recording runs and a way is on, so that Kestrel follows the phone's sound only
+ * then.
  *
  * With both on, one of them works at a time: the filter while it gets the sound, with the usual recording, because the phone's
  * own canceller would change the echo that the filter has learned; and the call microphone's mode while the filter gets none.
@@ -66,7 +78,7 @@ data class HearingNow(
  */
 internal class PhoneOverMedia(
     private val scope: CoroutineScope,
-    private val options: StateFlow<ListeningOptions>,
+    private val choice: StateFlow<OverSoundChoice>,
     private val playing: Flow<Boolean>,
     private val consent: SoundConsent,
     private val report: (String, Throwable) -> Unit,
@@ -91,16 +103,18 @@ internal class PhoneOverMedia(
         get() {
             val now = state.value
             val filtered = now.filter == FilterNow.STARTS || now.filter == FilterNow.WORKS
-            return if (options.value.callMicrophone && now.plays && !filtered) MicrophoneWay.CALL else MicrophoneWay.USUAL
+            return if (choice.value.callMicrophone && now.plays && !filtered) MicrophoneWay.CALL else MicrophoneWay.USUAL
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun started(): Unit = synchronized(this) {
         following?.cancel()
         state.value = HearingNow(recording = true)
         following = scope.launch {
             combine(
-                playing.catch { report("Following the phone's sound", it) },
-                options.map { it.filterMedia }.distinctUntilChanged(),
+                choice.map { it.follows }.distinctUntilChanged()
+                    .flatMapLatest { follows -> if (follows) playing.catch { report("Following the phone's sound", it) } else flowOf(false) },
+                choice.map { it.filter }.distinctUntilChanged(),
                 consent.given,
             ) { plays, filter, given ->
                 val stands = when {

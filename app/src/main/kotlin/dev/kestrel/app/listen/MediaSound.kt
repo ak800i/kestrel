@@ -6,7 +6,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** The quiet notification that offers Android's question for the phone's sound with one tap. */
@@ -16,6 +15,12 @@ internal interface SoundOffer {
 
     fun clear()
 }
+
+/**
+ * What Kestrel needs of the phone's own sound now: whether it is [wanted] at all, and whether the notification [offers] the
+ * question for it. One value, so that no moment between two changes offers it by mistake.
+ */
+internal data class SoundNeed(val wanted: Boolean, val offers: Boolean)
 
 /**
  * When Kestrel asks the owner for the phone's own sound (design spec, section 8.11). Android's question never comes by
@@ -34,35 +39,35 @@ internal class MediaSound(
     private var offered = false
     private var on = false
     private var wanted = false
+    private var had = false
 
-    /**
-     * Follows what the offer depends on, in [scope] on the main thread: the switch [filter], [kestrelOn], whose service the
-     * consent needs, and what the microphone does [now].
-     */
-    fun follow(scope: CoroutineScope, filter: Flow<Boolean>, kestrelOn: Flow<Boolean>, now: Flow<HearingNow>) {
+    /** Follows [need] and [kestrelOn], whose service the consent needs, in [scope] on the main thread. */
+    fun follow(scope: CoroutineScope, need: Flow<SoundNeed>, kestrelOn: Flow<Boolean>) {
         scope.launch {
-            combine(filter, kestrelOn, now.map { it.plays }.distinctUntilChanged(), consent.given) { filter, on, plays, given ->
-                Need(filter && on, on, plays && !given)
-            }
+            combine(need, kestrelOn, consent.given) { need, on, given -> Need(need.wanted && on, on, need.offers, given) }
                 .distinctUntilChanged()
                 .collect(::update)
         }
     }
-
     private fun update(need: Need) {
         val ended = wanted && !need.wanted
         on = need.on
         wanted = need.wanted
-        if (ended) consent.end()
-        if (!need.wanted) {
+        if (ended) {
+            consent.end()
             offered = false
             offer.clear()
-        } else if (consent.given.value) {
+        } else if (!need.wanted) {
+            // With the filter off nothing is touched.
+            return
+        } else if (need.given) {
             offered = false
             offer.clear()
-        } else if (need.missing && !offered) {
+        } else if (had || (need.offers && !offered)) {
+            // The capture ended, from the status bar for example, or the phone plays and Kestrel may not take the sound.
             show()
         }
+        had = need.wanted && need.given
     }
 
     private fun show() {
@@ -76,11 +81,10 @@ internal class MediaSound(
     /** The owner answered Android's question. */
     fun answered(result: Int, data: Intent?) {
         val given = result == Activity.RESULT_OK && data != null && on && consent.accept(result, data)
-        if (!given && on) show()
+        if (given || !on) return
+        had = false
+        show()
     }
 
-    /** Android or the owner ended the capture: from the status bar, for example. */
-    fun lost() = show()
-
-    private data class Need(val wanted: Boolean, val on: Boolean, val missing: Boolean)
+    private data class Need(val wanted: Boolean, val on: Boolean, val offers: Boolean, val given: Boolean)
 }

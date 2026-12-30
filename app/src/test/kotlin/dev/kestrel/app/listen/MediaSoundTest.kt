@@ -5,6 +5,7 @@ import android.content.Intent
 import dev.kestrel.voice.listen.PlayedSound
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -55,11 +56,10 @@ class MediaSoundTest {
     private val sound = MediaSound(consent, offer)
     private val filter = MutableStateFlow(true)
     private val on = MutableStateFlow(true)
-    private val now = MutableStateFlow(HearingNow(recording = true))
-    private val plays = HearingNow(recording = true, plays = true)
+    private val plays = MutableStateFlow(false)
 
     private fun TestScope.follow() {
-        sound.follow(backgroundScope, filter, on, now)
+        sound.follow(backgroundScope, combine(filter, plays) { filter, plays -> SoundNeed(filter, filter && plays) }, on)
         runCurrent()
     }
 
@@ -69,7 +69,7 @@ class MediaSoundTest {
     fun withTheFilterOffNothingIsEverAsked() = runTest {
         filter.value = false
         follow()
-        now.value = plays
+        plays.value = true
         runCurrent()
 
         assertEquals(0, offer.shown)
@@ -82,9 +82,9 @@ class MediaSoundTest {
         assertEquals("nothing plays", 0, offer.shown)
 
         repeat(3) {
-            now.value = plays
+            plays.value = true
             runCurrent()
-            now.value = HearingNow(recording = true)
+            plays.value = false
             runCurrent()
         }
 
@@ -94,16 +94,16 @@ class MediaSoundTest {
     @Test
     fun aYesTakesTheOfferAwayAndLastsOverManySongs() = runTest {
         follow()
-        now.value = plays
+        plays.value = true
         runCurrent()
         assertNotNull(sound.question())
 
         yes()
         runCurrent()
         assertEquals(false, offer.up)
-        now.value = HearingNow(recording = true)
+        plays.value = false
         runCurrent()
-        now.value = plays
+        plays.value = true
         runCurrent()
 
         assertEquals(1, offer.shown)
@@ -113,7 +113,7 @@ class MediaSoundTest {
     @Test
     fun aNoAndAnEndOfTheCaptureAreSaidQuietlyWithOneTapToAllowItAgain() = runTest {
         follow()
-        now.value = plays
+        plays.value = true
         runCurrent()
 
         sound.answered(Activity.RESULT_CANCELED, null)
@@ -121,8 +121,9 @@ class MediaSoundTest {
 
         yes()
         runCurrent()
+        plays.value = false
+        runCurrent()
         consent.given.value = false
-        sound.lost()
         runCurrent()
         assertEquals("after Android ended it, once", 3, offer.shown)
         assertEquals(true, offer.up)
@@ -133,7 +134,7 @@ class MediaSoundTest {
         for (switch in listOf(filter, on)) {
             consent.ends = 0
             follow()
-            now.value = plays
+            plays.value = true
             yes()
             runCurrent()
 

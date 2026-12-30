@@ -43,13 +43,12 @@ internal interface OwnersConsent : SoundConsent {
  * Android's question opens only through [MediaSoundActivity], at the owner's tap. One yes lasts until he stops it, turns the
  * filter or Kestrel off, or Android ends it, and Android wants a new yes after that. While it lasts, ListeningService runs as a
  * service of the type mediaProjection too ([share]), without which Android gives no sound; so without that service there is no
- * consent. [lost] is called when Android or the owner ended it. The main thread alone calls the functions, except [open].
+ * consent. The main thread alone calls the functions, except [open].
  */
 internal class PlaybackConsent(
     private val context: Context,
     private val share: (Boolean) -> Boolean,
     private val report: (String, Throwable) -> Unit,
-    private val lost: () -> Unit,
 ) : OwnersConsent {
     private val manager by lazy { context.getSystemService(MediaProjectionManager::class.java) }
     private val current = MutableStateFlow(false)
@@ -83,9 +82,7 @@ internal class PlaybackConsent(
             object : MediaProjection.Callback() {
                 override fun onStop() {
                     // The end of an earlier one, or Kestrel's own.
-                    if (projection !== granted) return
-                    end()
-                    lost()
+                    if (projection === granted) end()
                 }
             },
             Handler(Looper.getMainLooper()),

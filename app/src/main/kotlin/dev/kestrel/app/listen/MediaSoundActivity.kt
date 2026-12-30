@@ -15,7 +15,7 @@ import dev.kestrel.app.KestrelApplication
  * notification that offers it.
  */
 class MediaSoundActivity : ComponentActivity() {
-    private val sound: MediaSound get() = (application as KestrelApplication).graph.mediaSound
+    private val sound: MediaSound get() = (application as KestrelApplication).graph.overSound.mediaSound
 
     private val question = registerForActivityResult(StartActivityForResult()) { answer ->
         sound.answered(answer.resultCode, answer.data)

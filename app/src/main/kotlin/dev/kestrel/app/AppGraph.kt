@@ -101,6 +101,7 @@ import dev.kestrel.app.listen.CallActions
 import dev.kestrel.app.listen.CalledNames
 import dev.kestrel.app.listen.EngineMemory
 import dev.kestrel.app.listen.FeedbackBar
+import dev.kestrel.app.listen.HearingOverSound
 import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.LauncherAppLabels
 import dev.kestrel.app.listen.LearnedName
@@ -109,7 +110,6 @@ import dev.kestrel.app.listen.ListeningAfterUpdate
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningSetting
-import dev.kestrel.app.listen.MediaSound
 import dev.kestrel.app.listen.ModeMemory
 import dev.kestrel.app.listen.NameCheck
 import dev.kestrel.app.listen.NameEngines
@@ -120,8 +120,6 @@ import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.OtherAudioWatch
 import dev.kestrel.app.listen.OwnName
 import dev.kestrel.app.listen.OwnedBar
-import dev.kestrel.app.listen.OwnersConsent
-import dev.kestrel.app.listen.PhoneOverMedia
 import dev.kestrel.app.listen.PhoneStateGrant
 import dev.kestrel.app.listen.PlaybackConsent
 import dev.kestrel.app.listen.PreviousExit
@@ -133,6 +131,8 @@ import dev.kestrel.app.listen.SessionListener
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SessionRenewal
 import dev.kestrel.app.listen.SettingsOpener
+import dev.kestrel.app.listen.SoundComparing
+import dev.kestrel.app.listen.SoundComparison
 import dev.kestrel.app.listen.SoundOfferNotification
 import dev.kestrel.app.listen.SpeakerMedia
 import dev.kestrel.app.listen.StopReason
@@ -1326,7 +1326,7 @@ class AppGraph(context: Context) {
             conditions = AndroidListeningConditions(appContext),
             // The owner's choice as Listening read it last, on the controller's thread, where the microphone starts.
             microphones = {
-                MicCapture(appContext, earbud = { listening.currentOptions.value.earbudMicrophone }, overMedia = overMedia).also { latestMicrophone = it }
+                MicCapture(appContext, earbud = { listening.currentOptions.value.earbudMicrophone }, overMedia = overSound.overMedia).also { latestMicrophone = it }
             },
             timeline = timeline,
             // Section 8.5: after Off, the closed engines' memory goes back to the system.
@@ -1335,22 +1335,20 @@ class AppGraph(context: Context) {
             offers = CardOffers(cardDesk, scope) { event -> listening.send(event) },
             // Section 22.7.4: the offers' counts in the activity log, without words.
             noteOffer = { note -> logs.post(ActivityEvent(ActivityKind.NOTE, note.text), scope) },
-        ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers).also(::followSound)
+        ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers).also { overSound.follow(it.currentOptions, it.kestrelOn) }
     }
 
-    /** How Kestrel hears its owner while the phone plays, for the voice session's microphone and a lesson's (section 8.11). */
-    internal val overMedia: PhoneOverMedia by lazy {
-        PhoneOverMedia(scope, listening.currentOptions, SpeakerMedia.follow(appContext), soundConsent, reportFailure)
+    /** How Kestrel hears its owner while the phone plays (section 8.11). It is made without Listening, which it follows. */
+    internal val overSound: HearingOverSound by lazy {
+        HearingOverSound(
+            scope,
+            main = CoroutineScope(scope.coroutineContext + Dispatchers.Main),
+            playing = SpeakerMedia.follow(appContext),
+            consent = PlaybackConsent(appContext, ListeningService::shareSound, reportFailure),
+            offer = SoundOfferNotification(appContext),
+            report = reportFailure,
+        )
     }
-
-    internal val soundConsent: OwnersConsent by lazy { PlaybackConsent(appContext, ListeningService::shareSound, reportFailure) { mediaSound.lost() } }
-
-    /** When Kestrel asks the owner for the phone's own sound (section 8.11). */
-    internal val mediaSound: MediaSound by lazy { MediaSound(soundConsent, SoundOfferNotification(appContext)) }
-
-    /** Whether the owner lets Kestrel take the phone's own sound now. */
-    internal val soundAllowed: StateFlow<Boolean> get() = soundConsent.given
-
     private fun boostWordSource(names: CalledNames) = BoostWordSource(LauncherAppLabels(appContext), ownerNames, names.own, reportFailure)
 
     /**
@@ -1409,6 +1407,9 @@ class AppGraph(context: Context) {
         )
     }
 
+    /** The comparison of the ways to hear the owner over the phone's sound (section 8.11), with the check of the name. */
+    internal val soundComparison: SoundComparing by lazy { SoundComparison(scope, nameTeacher, overSound::tryOut, overSound.overMedia.now) }
+
     /** Lets a new choice of the voice count by itself (sections 8.2 and 8.3). */
     internal val voiceRenewal: SessionRenewal by lazy { SessionRenewal(scope, listening::reopen) }
 
@@ -1445,11 +1446,6 @@ class AppGraph(context: Context) {
             listening.send(Event.OtherAudio(playing))
         }
         scope.launch { listening.kestrelOn.collect(otherAudio::watch) }
-    }
-
-    private fun followSound(listening: Listening) {
-        val main = CoroutineScope(scope.coroutineContext + Dispatchers.Main)
-        mediaSound.follow(main, listening.currentOptions.map { it.filterMedia }, listening.kestrelOn, overMedia.now)
     }
 
     /**
