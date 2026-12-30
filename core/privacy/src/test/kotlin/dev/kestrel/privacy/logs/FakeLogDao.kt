@@ -35,6 +35,11 @@ internal class FakeLogDao : LogDao {
             .sortedWith(compareByDescending<LogEntryRow> { it.timestampMillis }.thenByDescending { it.id })
             .take(limit)
 
+    override suspend fun newestBefore(log: String, beforeMillis: Long, beforeId: Long, limit: Int): List<LogEntryRow> =
+        rows.filter { it.log == log && (it.timestampMillis < beforeMillis || (it.timestampMillis == beforeMillis && it.id < beforeId)) }
+            .sortedWith(compareByDescending<LogEntryRow> { it.timestampMillis }.thenByDescending { it.id })
+            .take(limit)
+
     // The largest number of rows that one paged query asked for, and that one returned.
     var largestPageAsked = 0
     var largestPageReturned = 0
