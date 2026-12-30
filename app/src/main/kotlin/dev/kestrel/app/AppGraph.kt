@@ -357,6 +357,9 @@ object SettingKeys {
     /** The choice of the page "Network access" (spec 15, D55), restricted until the owner changes it. */
     val NETWORK_ACCESS = SettingKey("network-access", NetworkAccess.serializer(), NetworkAccess.RESTRICTED)
 
+    /** "Allow screenshots of Kestrel" on the Safety page (D35), off until the owner turns it on. */
+    val ALLOW_SCREENSHOTS = SettingKey("allow-screenshots", Boolean.serializer(), false)
+
     // sub-project 7: keys
 
     /**
@@ -411,6 +414,13 @@ class AppGraph(context: Context) {
     private val store = PrivacyStore(context)
     val logs = store.logs
     val settings = store.settings
+
+    /** Whether the owner allows screenshots of Kestrel's screens now (D35); not while his choice is not read or cannot be. */
+    internal val screenshotsAllowed: StateFlow<Boolean> by lazy {
+        settings.observe(SettingKeys.ALLOW_SCREENSHOTS)
+            .catch { error -> report("Reading whether screenshots are allowed", error) }
+            .stateIn(scope, SharingStarted.Eagerly, false)
+    }
     val networkPolicy = NetworkPolicy()
 
     // Built on first use: building the HTTP client on the main thread made Kestrel miss Android's start-up deadline

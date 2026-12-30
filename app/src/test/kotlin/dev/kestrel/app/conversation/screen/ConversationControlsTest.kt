@@ -191,17 +191,16 @@ class ConversationControlsTest {
         assertEquals(ModelChoice.Auto, chosen)
     }
 
-    // TalkBack reads the request, then how its task stands, as a heading by which the owner jumps from task to task, and then
-    // the answer; what opens and what a tap answers is at least 48 dp high.
+    // TalkBack reads the request, then how its task stands and what Kestrel did, as a heading by which the owner jumps from task
+    // to task, the open steps, and then the answer; what opens and what a tap answers is at least 48 dp high.
     @Test
-    fun aTaskReadsInTheOrderOfItsStoryAndItsRowsAreLargeEnoughToTouch() {
+    fun aTaskReadsInTheOrderInWhichItHappenedAndItsRowsAreLargeEnoughToTouch() {
         val items = listOf(
             TranscriptItem.OwnerWords("1", OwnerLine.COMMAND, "Set the alarm", InputChannel.VOICE, atWall = 0),
-            TranscriptItem.Task("task/1", TaskState.NOT_CHECKED),
-            TranscriptItem.Answer("2", MarkdownText.of("I set it, but I couldn't check it."), newest = true),
-            TranscriptItem.Work("worked/1", "1 step, 2 s", expanded = true, "1 step, 2 s, collapse"),
+            TranscriptItem.Work("worked/1", TaskState.NOT_CHECKED, "1 step, 2 s", expanded = true, "Probably done, not checked, 1 step, 2 s, collapse"),
             TranscriptItem.Row("r1/0", "Set an alarm: 06:45", expanded = false, "Step 1, Set an alarm: 06:45, done, expand", 1, RowStatus.DONE, StepIcon.PHONE),
-            TranscriptItem.WorkEnd("worked/1/end", "worked/1", "task/1"),
+            TranscriptItem.WorkEnd("worked/1/end", "worked/1"),
+            TranscriptItem.Answer("2", MarkdownText.of("I set it, but I couldn't check it."), newest = true),
         )
         val toggled = mutableListOf<String>()
         val nothing = TranscriptActions({ toggled += it }, {}, {}, {}, {}, { _, _ -> null }, {}, { 0 }, {})
@@ -209,45 +208,73 @@ class ConversationControlsTest {
             MaterialTheme { TranscriptList(items, atConversationEnd = true, ZoneId.of("UTC"), nothing, {}) }
         }
 
-        val state = compose.onNodeWithTag(itemTag("task/1")).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assert(hasText("Probably done, not checked"))
-        val work = compose.onNode(hasContentDescription("1 step, 2 s, collapse")).assertHasClickAction()
+        val work = compose.onNode(hasContentDescription("Probably done, not checked, 1 step, 2 s, collapse")).assertHasClickAction()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assert(hasText("Probably done, not checked · 1 step, 2 s"))
         val step = compose.onNode(hasContentDescription("Step 1, Set an alarm: 06:45, done, expand")).assertHasClickAction()
         val answer = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
         val close = compose.onNodeWithText(text(R.string.transcript_close_work)).assertHasClickAction()
-        val tops = listOf(compose.onNodeWithText("Set the alarm"), state, answer, work, step, close).map { it.getUnclippedBoundsInRoot().top }
+        val tops = listOf(compose.onNodeWithText("Set the alarm"), work, step, close, answer).map { it.getUnclippedBoundsInRoot().top }
         assertEquals(tops.sorted(), tops)
         for (row in listOf(work, step)) row.assertHeightIsAtLeast(48.dp).performClick()
         close.performClick()
         compose.runOnIdle { assertEquals(listOf("worked/1", "r1/0", "worked/1"), toggled) }
     }
 
-    // Closing a long list of steps from its end takes the owner back to the task's state and its answer.
+    // Closing a long list of steps from its end leaves the owner where he is: their line comes where he tapped, and the answer
+    // that followed the steps still follows it. Opening them keeps the line where he tapped it.
     @Test
-    fun closingTheStepsFromTheirEndGoesBackToTheAnswer() {
-        fun task(open: Boolean) = listOf(TranscriptItem.Task("task/1", TaskState.DONE), TranscriptItem.Answer("a", MarkdownText.of("The answer.")), TranscriptItem.Work("worked/1", "40 steps", open, "40 steps")) +
-            if (open) (1..40).map { TranscriptItem.Row("s$it", "Step $it", expanded = false, "Step $it", it, RowStatus.DONE, StepIcon.TOUCH) } + TranscriptItem.WorkEnd("worked/1/end", "worked/1", "task/1") else emptyList()
-        val next = (1..20).map { TranscriptItem.Note("n$it", "Note $it") }
-        var open by mutableStateOf(true)
+    fun openingAndClosingTheStepsKeepsTheOwnersPlace() {
+        val before = (1..20).map { TranscriptItem.Note("b$it", "Before $it") }
+        fun task(open: Boolean) = listOf(TranscriptItem.Work("worked/1", TaskState.DONE, "40 steps", open, "40 steps")) +
+            (if (open) (1..40).map { TranscriptItem.Row("s$it", "Step $it", expanded = false, "Step $it", it, RowStatus.DONE, StepIcon.TOUCH) } + TranscriptItem.WorkEnd("worked/1/end", "worked/1") else emptyList()) +
+            TranscriptItem.Answer("a", MarkdownText.of("The answer.")) + (1..20).map { TranscriptItem.Note("n$it", "After $it") }
+        var open by mutableStateOf(false)
         val actions = TranscriptActions({ open = !open }, {}, {}, {}, {}, { _, _ -> null }, {}, { 0 }, {})
         compose.setContent {
-            MaterialTheme { Box(Modifier.requiredHeight(400.dp)) { TranscriptList(task(open) + next, atConversationEnd = true, ZoneId.of("UTC"), actions, {}) } }
+            MaterialTheme { Box(Modifier.requiredHeight(400.dp)) { TranscriptList(before + task(open), atConversationEnd = true, ZoneId.of("UTC"), actions, {}, newest = "1") } }
         }
-        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToKey("worked/1/end")
+        fun top(key: String) = compose.onNodeWithTag(itemTag(key)).assertIsDisplayed().getUnclippedBoundsInRoot().top
 
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToKey("b16")
+        val line = top("worked/1")
+        compose.onNodeWithTag(itemTag("worked/1")).performClick()
+        assertEquals(line, top("worked/1"))
+
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToKey("s37")
+        val end = top("worked/1/end")
         compose.onNodeWithText(text(R.string.transcript_close_work)).performClick()
-
         compose.onNodeWithTag(itemTag("s40")).assertDoesNotExist()
-        compose.onNodeWithTag(itemTag("task/1")).assertIsDisplayed()
-        compose.onNodeWithTag(itemTag("a")).assertIsDisplayed()
+        assertEquals(end, top("worked/1"))
+        top("a")
     }
 
-    // Spec 22.2.4: a long task's state and its answer stay at the top of the window while older steps come below them, so the
+    // The owner opens the steps of a working task, whose line is the last thing on the screen: the list stays, and it follows
+    // the next step that comes.
+    @Test
+    fun theListFollowsANewStepAndNotTheOwnersTap() {
+        var open by mutableStateOf(false)
+        var steps by mutableStateOf(40)
+        val actions = TranscriptActions({ open = !open }, {}, {}, {}, {}, { _, _ -> null }, {}, { 0 }, {})
+        compose.setContent {
+            val items = listOf(TranscriptItem.Work("worked/1", TaskState.WORKING, "steps", open, "steps")) +
+                if (open) (1..steps).map { TranscriptItem.Row("s$it", "Step $it", expanded = false, "Step $it", it, RowStatus.DONE, StepIcon.TOUCH) } else emptyList()
+            MaterialTheme { Box(Modifier.requiredHeight(400.dp)) { TranscriptList(items, atConversationEnd = true, ZoneId.of("UTC"), actions, {}, newest = "$steps") } }
+        }
+
+        compose.onNodeWithTag(itemTag("worked/1")).performClick()
+        compose.onNodeWithTag(itemTag("worked/1")).assertIsDisplayed()
+
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToKey("s40")
+        steps = 41
+        compose.onNodeWithTag(itemTag("s41")).assertIsDisplayed()
+    }
+
+    // Spec 22.2.4: the line of a long task's open steps stays at the top of the window while older steps come below it, so the
     // step that the owner was reading is what keeps its place, and the list asks for one page for each time he scrolls up.
     @Test
     fun olderStepsOfAnOpenTaskKeepTheStepThatTheOwnerWasReadingInPlace() {
         fun window(from: Int) = listOf(
-            TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE, from.toLong()), TranscriptItem.Task("task/1", TaskState.DONE), TranscriptItem.Answer("a", MarkdownText.of("The answer.")),
-            TranscriptItem.Work("worked/1", "90 steps", expanded = true, "90 steps"),
+            TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE, from.toLong()), TranscriptItem.Work("worked/1", TaskState.DONE, "90 steps", expanded = true, "90 steps"),
         ) +
             (from..90).map { TranscriptItem.Row("s$it", "Step $it", expanded = false, "Step $it", it, RowStatus.DONE, StepIcon.TOUCH) }
         var items by mutableStateOf(window(60))

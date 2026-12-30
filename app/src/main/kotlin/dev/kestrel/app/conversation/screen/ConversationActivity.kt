@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +51,7 @@ class ConversationActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // While this screen is in front, the owner's folder is scanned every minute (spec 22.4.3; plan 8D).
         graph.folderScheduler.watch(lifecycle)
-        ScreenGuard.secure(window)
+        ScreenGuard.secure(this, graph.screenshotsAllowed)
         ScreenGuard.guard(window.decorView)
         // After a rotation the view model keeps a "Reply…" that the screen has not acted on yet. Reopened from the recent
         // apps, Android gives the screen the task's first intent again, which may be an old "Reply…".
@@ -59,8 +60,10 @@ class ConversationActivity : ComponentActivity() {
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setKestrelContent {
             val reviewCount by graph.reviewCount.collectAsState()
-            ConversationApp(screen, nextStep?.let(::stepTitle), ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
-                moveTaskToBack(true)
+            CompositionLocalProvider(LocalScreenshotsAllowed provides graph.screenshotsAllowed) {
+                ConversationApp(screen, nextStep?.let(::stepTitle), ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
+                    moveTaskToBack(true)
+                }
             }
         }
     }

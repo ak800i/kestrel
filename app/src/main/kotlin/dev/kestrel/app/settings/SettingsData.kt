@@ -168,6 +168,11 @@ interface SettingsData {
     /** Takes back one approval: the screenshot question comes again for that app and provider. */
     suspend fun revokeScreenshots(row: dev.kestrel.app.agent.eyes.ScreenshotApprovalRow) {}
 
+    /** Whether screenshots, recordings and casting may show Kestrel's screens (D35). */
+    val allowScreenshots: Flow<Boolean> get() = flowOf(false)
+
+    suspend fun setAllowScreenshots(on: Boolean) {}
+
     // Sub-project 7: the Conversations page
 
     /** The Conversations page's settings (design 13 of sub-project 7). */
@@ -351,6 +356,10 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
 
     override suspend fun revokeScreenshots(row: dev.kestrel.app.agent.eyes.ScreenshotApprovalRow) =
         write { graph.screenshotApprovals.revoke(row.approval) }
+
+    override val allowScreenshots: Flow<Boolean> = graph.settings.observe(SettingKeys.ALLOW_SCREENSHOTS)
+
+    override suspend fun setAllowScreenshots(on: Boolean) = write { graph.settings.set(SettingKeys.ALLOW_SCREENSHOTS, on) }
 
     // The app's label and the provider's name from the catalog, each falling back to its ID.
     private fun approvalRow(approval: dev.kestrel.app.agent.eyes.ScreenshotApproval): dev.kestrel.app.agent.eyes.ScreenshotApprovalRow {

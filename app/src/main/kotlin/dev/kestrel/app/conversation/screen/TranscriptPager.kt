@@ -21,19 +21,21 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * The summaries that a transcript's list holds (spec 22.2.4; plan 8B): its [events] in their order, whether they begin
- * with the conversation's first ([atStart]) and end with its newest ([atEnd]), every start and end of its [runs], the
- * command of its first event ([firstEventCommand]), whether the first read has ended ([loaded]), and whether the first
+ * with the conversation's first ([atStart]) and end with its newest ([atEnd]), what stands between the steps of the whole
+ * conversation ([outline], [TranscriptStore.outline]) with every start and end of its [runs], the command of its first event ([firstEventCommand]), whether the first read has ended ([loaded]), and whether the first
  * read [failed], which the screen says instead of "Loading…". toString prints only counts.
  */
 internal data class TranscriptWindow(
     val events: List<EventSummary> = emptyList(),
     val atStart: Boolean = false,
     val atEnd: Boolean = false,
-    val runs: List<EventSummary> = emptyList(),
+    val outline: List<EventSummary> = emptyList(),
     val firstEventCommand: Int? = null,
     val loaded: Boolean = false,
     val failed: Boolean = false,
 ) {
+    val runs: List<EventSummary> = outline.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }
+
     /** Whether the page before it would let the conversation's newest events go. */
     val full: Boolean get() = atEnd && events.size + TranscriptPager.PAGE > TranscriptPager.MAX_EVENTS
 
@@ -47,7 +49,7 @@ internal interface TranscriptReads {
 
     suspend fun before(beforeSeq: Long, limit: Int): List<EventSummary>
 
-    suspend fun runs(): List<EventSummary>
+    suspend fun outline(): List<EventSummary>
 
     /** The conversation's newest events, from memory, as the store stores them. */
     val appended: Flow<List<EventSummary>>
@@ -59,7 +61,7 @@ internal fun transcriptReads(store: TranscriptStore, conversation: ConversationI
 
     override suspend fun before(beforeSeq: Long, limit: Int) = store.before(conversation, beforeSeq, limit)
 
-    override suspend fun runs() = store.runs(conversation)
+    override suspend fun outline() = store.outline(conversation)
 
     override val appended: Flow<List<EventSummary>> = store.appended.filter { it.conversation == conversation }.map { it.events }
 
@@ -71,7 +73,7 @@ internal fun transcriptReads(store: TranscriptStore, conversation: ConversationI
  * newest page, loads the page before or after it as the list nears an edge ([nearStart], [nearEnd]) and drops the page
  * at the other edge, and joins the newest events that [reads] gives from memory while it holds the conversation's end; a
  * gap between what it holds and what came is read from the store, newest first and never more than the window holds.
- * While the owner reads older pages, the newest events wait in the store, and only the runs follow them. Its work starts
+ * While the owner reads older pages, the newest events wait in the store, and only the outline follows them. Its work starts
  * when it is made, in [scope]: it follows the newest events and then opens the window. Every read runs on [background];
  * one lock orders every change. A read that fails is reported to [report] by its class and keeps the window as it was:
  * a failed first read says so ([TranscriptWindow.failed]) and is tried again when the next events come, an edge's page is
@@ -129,7 +131,7 @@ internal class TranscriptPager(
             atStart -> first.command
             else -> reads.after(0, 1).firstOrNull()?.command
         }
-        state.value = TranscriptWindow(newest, atStart, atEnd = true, runs = reads.runs(), firstEventCommand = command, loaded = true)
+        state.value = TranscriptWindow(newest, atStart, atEnd = true, outline = reads.outline(), firstEventCommand = command, loaded = true)
     }
 
     private suspend fun older() {
@@ -148,7 +150,7 @@ internal class TranscriptPager(
         val page = reads.after(now.events.lastOrNull()?.seq ?: 0, PAGE)
         val all = now.events + page
         val kept = all.takeLast(MAX_EVENTS)
-        state.value = now.copy(events = kept, atEnd = page.size < PAGE, atStart = now.atStart && kept.size == all.size, runs = withRuns(now.runs, page))
+        state.value = now.copy(events = kept, atEnd = page.size < PAGE, atStart = now.atStart && kept.size == all.size, outline = outlined(now.outline, page))
     }
 
     private suspend fun arrived(events: List<EventSummary>) = lock.withLock {
@@ -160,14 +162,14 @@ internal class TranscriptPager(
             return@withLock
         }
         if (!now.atEnd) {
-            state.value = now.copy(runs = withRuns(now.runs, events))
+            state.value = now.copy(outline = outlined(now.outline, events))
             return@withLock
         }
         reading { joined(now, events) }
     }
 
     // The events that came join the window's end; a gap between them is read from the store. A gap longer than the window
-    // leaves the window with the newest events alone, and its runs are read again.
+    // leaves the window with the newest events alone, and its outline is read again.
     private suspend fun joined(now: TranscriptWindow, events: List<EventSummary>) {
         val last = now.events.lastOrNull()?.seq ?: 0
         val fresh = events.filter { it.seq > last }
@@ -178,7 +180,7 @@ internal class TranscriptPager(
         state.value = now.copy(
             events = kept,
             atStart = follows && now.atStart && kept.size == all.size,
-            runs = if (follows) withRuns(now.runs, events + joined) else reads.runs(),
+            outline = if (follows) outlined(now.outline, events + joined) else reads.outline(),
             firstEventCommand = now.firstEventCommand ?: if (follows) all.firstOrNull()?.command else reads.after(0, 1).firstOrNull()?.command,
         )
     }
@@ -198,8 +200,8 @@ internal class TranscriptPager(
         return read.toList()
     }
 
-    private fun withRuns(runs: List<EventSummary>, events: List<EventSummary>): List<EventSummary> =
-        (runs + events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }).distinctBy { it.seq }.sortedBy { it.seq }
+    private fun outlined(outline: List<EventSummary>, events: List<EventSummary>): List<EventSummary> =
+        (outline + events.filter { it.kind in TranscriptStore.OUTLINE }).distinctBy { it.seq }.sortedBy { it.seq }
 
     override fun toString(): String = "TranscriptPager(${state.value})"
 
