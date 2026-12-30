@@ -1205,7 +1205,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /**
-     * The owner had his phone, in a pause, an instant command or a wait for a time, so nothing from before it counts any more
+     * The owner had his phone, in a pause, an instant command, a hand-over or a wait for a time, so nothing from before it counts any more
      * (spec 11.7): the newest observation is old, and the next turn observes the screen first; no yes of his covers a later
      * action; and an e-mail's Cc and Bcc are opened again before a question. An open share flow stays, because it only makes
      * the safety check ask.
@@ -1260,10 +1260,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         handOverOnly(handOver)
     }
 
-    /** A hand-over without a step of its own, such as a Play services screen in front (D15, D16). */
+    /** A hand-over without a step of its own, such as a Play services screen in front (D15, D16) or the page of an access (D12). */
     suspend fun handOverOnly(handOver: HandOver) {
         gate()
-        when (waitForOwner { ports.owner.handOver(handOver) }) {
+        val end = waitForOwner { ports.owner.handOver(handOver) }
+        hadPhone()
+        when (end) {
             HandOverEnd.CONTINUED -> Unit
             HandOverEnd.DONE_BY_ITSELF -> if (handOver.kind == HandOverKind.CALL) {
                 // D15 names the person, by the title of the screen that the owner called from.

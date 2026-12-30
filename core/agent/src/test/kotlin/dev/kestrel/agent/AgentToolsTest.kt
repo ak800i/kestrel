@@ -3,6 +3,7 @@ package dev.kestrel.agent
 import dev.kestrel.agent.loop.AppNames
 import dev.kestrel.agent.loop.Launches
 import dev.kestrel.agent.loop.ScreenSteps
+import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
@@ -12,6 +13,7 @@ import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
+import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.OcrLine
@@ -558,7 +560,7 @@ class AgentToolsTest {
         assertEquals(3, report.shareItems)
     }
 
-    // Spec 11.7: the owner had his phone since his yes, for a wait or a pause, so the same share to the same chat asks again.
+    // Spec 11.7: the owner had his phone since his yes, for a wait, a pause or a step that Kestrel handed to him, so the same share to the same chat asks again.
     @Test
     fun aYesForAShareEndsWhenTheOwnerHadHisPhone() = runTest {
         suspend fun asked(vararg between: JsonObject, onPick: (Harness) -> Unit = {}): Pair<Int, TaskReport> {
@@ -587,6 +589,17 @@ class AgentToolsTest {
         assertEquals("a yes that no longer counts adds no second share", 3, sent.shareItems)
         val (afterLock, _) = asked(onPick = { it.owner.gates += Gate.RESUMED })
         assertEquals(2, afterLock)
+        val hisStep = call("tap", "Saved Messages", null, null, "reason" to "call John", "category" to "calls")
+        val (afterHisStep, _) = asked(hisStep, onPick = { it.owner.handOverEnds += HandOverEnd.CONTINUED })
+        assertEquals("after a step that he did himself", 2, afterHisStep)
+        val (afterAccess, _) = asked(
+            call("list_notifications", null, null, null),
+            onPick = {
+                it.owner.handOverEnds += HandOverEnd.DONE_BY_ITSELF
+                it.data.answer("list_notifications", DataResult.NeedsAccess(AccessKind.NOTIFICATIONS), DataResult.Ok(emptyList()))
+            },
+        )
+        assertEquals("after he allowed the access", 2, afterAccess)
     }
 
     @Test
