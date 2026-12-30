@@ -12,9 +12,9 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
 | [Updates and setup](#updates-and-setup) | 6 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
-| [Not yet tried](#not-yet-tried) | 11 | Check where replies play before relying on a headset (G54). |
+| [Not yet tried](#not-yet-tried) | 12 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **71** | Includes seven marked **To check**. |
+| **Total** | **72** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -45,7 +45,7 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 - **G20** (1.3.0) A slow route in OsmAnd can look stuck before it can be saved. Wait for the route to appear and check the order of stops.
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
-- **G23** (1.7.0) A single wait lasts at most ten seconds. Kestrel can't reliably wait until a set time. Use an alarm or timer.
+- **G74** (1.8.0) A task can wait for a time, at most an hour, but not for something to appear on the screen. Say “wait 5 minutes and check again”, or use an alarm for a later time.
 - **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
 
 ## Web and files
@@ -93,7 +93,7 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 
 <a name="not-yet-tried"></a>
 <details>
-<summary>Not yet tried (11)</summary>
+<summary>Not yet tried (12)</summary>
 
 - **G53** (1.0.0) No phone test of a real ringing call on the A71 (no SIM), hotspot sharing or navigation to the Waze test location. The dial pad was inspected without placing a call.
 - **G54** (1.0.0) The earbud microphone still needs a real test. It can lower music quality. Headsets, cars and speakers need reply checks (1.3.2), including locking and disconnecting (1.6.0).
@@ -106,6 +106,7 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 - **G61** (1.5.1) The smaller signed build still needs a real arm64 phone test, including reading screens, web pages and speech.
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
 - **G63** (1.7.0) Kestrel updated itself from 1.7.0 to 1.7.1 on an emulator. A real phone, mobile data, Android 13, updates by voice and Samsung's installer haven't been tried.
+- **G75** (1.8.0) A task's wait for a time was tried only on an Android 17 emulator with scripted replies. A real AI model, a phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late.
 
 </details>
 
@@ -125,4 +126,4 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0)
