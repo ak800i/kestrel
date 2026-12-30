@@ -8,7 +8,7 @@ import dev.kestrel.privacy.logs.LogEntry
 import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.privacy.network.ModelDownloadTag
-import dev.kestrel.privacy.network.UpdateTag
+import dev.kestrel.privacy.network.UpdateHosts
 
 /** What Kestrel contacted a server for, as the network log's page names it. */
 internal enum class ContactPurpose(val words: String) {
@@ -25,8 +25,8 @@ internal enum class ContactPurpose(val words: String) {
     companion object {
         /** The gateway lets a request pass only for the web, an update, the speech models or a profile's provider (spec 13.1). */
         fun of(event: NetworkEvent): ContactPurpose = when {
-            event.path == UpdateTag.CHECK.logPath -> UPDATE_CHECK
-            event.path == UpdateTag.DOWNLOAD.logPath -> UPDATE_DOWNLOAD
+            event.path == UpdateHosts.CHECK_LOG_PATH -> UPDATE_CHECK
+            event.path == UpdateHosts.DOWNLOAD_LOG_PATH -> UPDATE_DOWNLOAD
             event.path == ModelDownloadTag.LOG_PATH -> SPEECH_MODELS
             event.web -> if (event.method == "GET") PAGE else SEARCH
             event.outcome == NetworkOutcome.BLOCKED -> NOT_ALLOWED
