@@ -483,6 +483,8 @@ Describe 'The notices' {
         [IO.File]::WriteAllText($log, 'x' * 100)
         $env:KESTREL_WATCH_LOG = $log
         $WatchdogShownSeconds = 2
+        # The first console text of a process compiles the Windows functions, over a second on a busy runner, which is no wait.
+        Initialize-WatchNative
 
         [IO.File]::WriteAllText((Join-Path "$log.watch" $WatchdogShownFile), '100')
         $watch = [Diagnostics.Stopwatch]::StartNew()
