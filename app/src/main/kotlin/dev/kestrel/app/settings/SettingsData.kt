@@ -14,6 +14,7 @@ import dev.kestrel.app.download.DownloadState
 import dev.kestrel.app.download.ModelDownloadSetting
 import dev.kestrel.app.download.VoiceSuggestion
 import dev.kestrel.app.download.readHardware
+import dev.kestrel.app.listen.HearingNow
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.NameKnowledge
 import dev.kestrel.app.listen.NameTeaching
@@ -87,6 +88,9 @@ interface SettingsData {
     val listening: Flow<ListeningOptions>
 
     suspend fun setListening(options: ListeningOptions)
+
+    /** How Kestrel hears the owner over the phone's own sound right now (design spec, section 8.11). */
+    val hearingNow: Flow<HearingNow> get() = flowOf(HearingNow())
 
     /** The options of the instant commands (design spec, sections 9.5, 9.8 and 15). */
     val commandOptions: Flow<CommandOptions>
@@ -385,6 +389,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     override suspend fun setListening(options: ListeningOptions) = write {
         graph.settings.set(SettingKeys.LISTENING_OPTIONS, options)
     }
+
+    override val hearingNow: Flow<HearingNow> get() = graph.overMedia.now
 
     override val commandOptions: Flow<CommandOptions> = graph.settings.observe(SettingKeys.COMMANDS)
 

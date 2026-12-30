@@ -119,6 +119,7 @@ import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.OtherAudioWatch
 import dev.kestrel.app.listen.OwnName
 import dev.kestrel.app.listen.OwnedBar
+import dev.kestrel.app.listen.PhoneOverMedia
 import dev.kestrel.app.listen.PhoneStateGrant
 import dev.kestrel.app.listen.PreviousExit
 import dev.kestrel.app.listen.ProblemNotifications
@@ -129,6 +130,7 @@ import dev.kestrel.app.listen.SessionListener
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SessionRenewal
 import dev.kestrel.app.listen.SettingsOpener
+import dev.kestrel.app.listen.SpeakerMedia
 import dev.kestrel.app.listen.StopReason
 import dev.kestrel.app.listen.StoredMode
 import dev.kestrel.app.listen.Timeline
@@ -1320,7 +1322,7 @@ class AppGraph(context: Context) {
             conditions = AndroidListeningConditions(appContext),
             // The owner's choice as Listening read it last, on the controller's thread, where the microphone starts.
             microphones = {
-                MicCapture(appContext, earbud = { listening.currentOptions.value.earbudMicrophone }).also { latestMicrophone = it }
+                MicCapture(appContext, earbud = { listening.currentOptions.value.earbudMicrophone }, overMedia = overMedia).also { latestMicrophone = it }
             },
             timeline = timeline,
             // Section 8.5: after Off, the closed engines' memory goes back to the system.
@@ -1330,6 +1332,11 @@ class AppGraph(context: Context) {
             // Section 22.7.4: the offers' counts in the activity log, without words.
             noteOffer = { note -> logs.post(ActivityEvent(ActivityKind.NOTE, note.text), scope) },
         ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers)
+    }
+
+    /** How Kestrel hears its owner while the phone plays, for the voice session's microphone and a lesson's (section 8.11). */
+    internal val overMedia: PhoneOverMedia by lazy {
+        PhoneOverMedia(scope, listening.currentOptions, SpeakerMedia.follow(appContext), reportFailure)
     }
 
     private fun boostWordSource(names: CalledNames) = BoostWordSource(LauncherAppLabels(appContext), ownerNames, names.own, reportFailure)

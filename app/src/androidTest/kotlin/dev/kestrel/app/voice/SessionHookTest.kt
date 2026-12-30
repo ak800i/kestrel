@@ -94,7 +94,7 @@ class SessionHookTest {
         VoiceTests.grantListeningPermissions()
         val answer = Regex(
             "earbud=off microphone=open holding=false headset=none linkedMillis=none " +
-                "communication=[a-z0-9-]+ routed=[a-z0-9-]+ loudest=\\d+ rms=(-?\\d+\\.\\d|none) frameRms=(-?\\d+\\.\\d|none)",
+                "communication=[a-z0-9-]+ routed=[a-z0-9-]+ loudest=\\d+ rms=(-?\\d+\\.\\d|none) frameRms=(-?\\d+\\.\\d|none) way=(usual|call|none)",
         )
         // The earbud option off, so that the recording asks for no earbuds, also on a phone where the owner turned it
         // on and earbuds are connected. The owner's value comes back after the voice session has closed.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The page "Hearing you over music" (design spec, sections 8.11 and 15). -->
+<resources>
+    <string name="settings_over_music">Hearing you over music</string>
+    <string name="over_music_off">Off</string>
+    <string name="over_music_on">On</string>
+    <string name="over_music_intro">While the phone\'s own speaker plays music or a video, Kestrel often misses what you say. This can help. It is off until you turn it on, and it does nothing while nothing plays or while you use earbuds.</string>
+    <string name="over_music_call">Use the phone\'s call microphone mode</string>
+    <string name="over_music_call_detail">While the phone plays, Kestrel records the way a call does, so the phone takes its own sound out. Your music sounds as before, but Kestrel may hear you less well from a distance. New, and not yet tried on a real phone.</string>
+    <string name="over_music_now">Right now</string>
+    <string name="over_music_not_recording">Kestrel isn\'t listening.</string>
+    <string name="over_music_nothing_plays">Nothing plays on the phone\'s speaker, so Kestrel hears you as usual.</string>
+    <string name="over_music_usual">The phone\'s speaker plays, and Kestrel hears you as usual, without help.</string>
+    <string name="over_music_call_now">The phone\'s speaker plays, and Kestrel uses the call microphone mode.</string>
+    <string name="over_music_call_refused">The phone\'s speaker plays. The call microphone mode doesn\'t work right now, so Kestrel hears you as usual.</string>
+    <string name="over_music_try">To see whether it helps, play music and check how Kestrel hears its name, once with this off and once with it on.</string>
+    <string name="over_music_check">Open the check</string>
+</resources>

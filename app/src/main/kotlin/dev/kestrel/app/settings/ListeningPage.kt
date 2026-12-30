@@ -37,22 +37,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun ListeningPage(data: SettingsData, status: SetupStatus, onAction: (SetupAction) -> Unit, onBack: () -> Unit) {
-    val stored by data.listening.collectAsState(initial = null)
-    val scope = rememberCoroutineScope()
-    // The options as this page wrote them last, so that a second change builds on the first before the store reports it.
-    var written by remember { mutableStateOf<ListeningOptions?>(null) }
-    val options = written ?: stored
-    // Stores the current options with one change, in the order of the changes, which the store keeps because each write
-    // is queued at once; a write is made also when the owner leaves the page right after it. Nothing changes until the
-    // stored options have been read. It reads the newest written options itself, so that two changes in one frame both
-    // count.
-    val change: ((ListeningOptions) -> ListeningOptions) -> Unit = { edit ->
-        (written ?: stored)?.let { current ->
-            val next = edit(current)
-            written = next
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { data.setListening(next) }
-        }
-    }
+    val (options, change) = listeningEdits(data)
     PageHeader(stringResource(R.string.settings_listening), onBack)
     SectionTitle(stringResource(R.string.listening_wake_up))
     for ((mode, label) in WAKE_UP_CHOICES) {
@@ -97,6 +82,28 @@ internal fun ListeningPage(data: SettingsData, status: SetupStatus, onAction: (S
     Button(onClick = { onAction(SetupAction.DEFAULT_APPS) }, modifier = Modifier.padding(top = 8.dp)) {
         Text(stringResource(R.string.setup_open_default_apps))
     }
+}
+
+/** The stored listening options, null until they are read, and what stores one change of them, for the pages that show them. */
+@Composable
+internal fun listeningEdits(data: SettingsData): Pair<ListeningOptions?, ((ListeningOptions) -> ListeningOptions) -> Unit> {
+    val stored by data.listening.collectAsState(initial = null)
+    val scope = rememberCoroutineScope()
+    // The options as the page wrote them last, so that a second change builds on the first before the store reports it.
+    var written by remember { mutableStateOf<ListeningOptions?>(null) }
+    val options = written ?: stored
+    // Stores the current options with one change, in the order of the changes, which the store keeps because each write
+    // is queued at once; a write is made also when the owner leaves the page right after it. Nothing changes until the
+    // stored options have been read. It reads the newest written options itself, so that two changes in one frame both
+    // count.
+    val change: ((ListeningOptions) -> ListeningOptions) -> Unit = { edit ->
+        (written ?: stored)?.let { current ->
+            val next = edit(current)
+            written = next
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { data.setListening(next) }
+        }
+    }
+    return options to change
 }
 
 /** A switch whose whole row toggles it, so that its title names it for Voice Access and TalkBack, with a detail below. */

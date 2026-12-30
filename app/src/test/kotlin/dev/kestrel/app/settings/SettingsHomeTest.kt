@@ -54,7 +54,7 @@ class SettingsHomeTest {
         val expected = listOf(
             "# ${text(R.string.settings_title)}", text(R.string.settings_checklist),
             "# ${text(R.string.settings_group_talking)}",
-            text(R.string.settings_listening), text(R.string.settings_voice), text(R.string.settings_conversations), text(R.string.settings_commands),
+            text(R.string.settings_listening), text(R.string.settings_voice), text(R.string.settings_over_music), text(R.string.settings_conversations), text(R.string.settings_commands),
             "# ${text(R.string.settings_group_ai)}", text(R.string.providers_title), text(R.string.customizations_title),
             "# ${text(R.string.settings_group_safety)}",
             text(R.string.settings_safety), text(R.string.settings_network_access), text(R.string.settings_files),
