@@ -38,6 +38,8 @@ class DebugTaskWitnessTest {
         assertEquals(true, witness.evidence.markerInData)
         repeat(DebugTaskWitness.MAX_SAID + 1) { witness.said("Line $it.") }
         assertEquals((1..DebugTaskWitness.MAX_SAID).map { "Line $it." }, witness.evidence.said)
+        witness.asked("Which one?")
+        assertEquals(listOf("Which one?"), witness.evidence.asked)
 
         // Without a marker the data tools stay as they are, and the evidence says that the task had none.
         val plain = DebugTaskWitness.open(emptyMap())

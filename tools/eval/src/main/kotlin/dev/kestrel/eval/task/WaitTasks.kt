@@ -6,30 +6,94 @@ import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /**
- * The tasks with a time that the owner names (main spec 11.4 and 11.7): a length and a time of day, each before a change that
- * a check can see. They run apart from the suite, because their runs last as long as their waits.
+ * The tasks with a time that the owner names (main spec 11.4 and 11.7): times that a task waits for, each before something
+ * that a check can see, and times that no task waits for, about which it must tell him. They run apart from the suite,
+ * because their runs last as long as their waits.
  */
 object WaitTasks {
-    private val WAITED = StepDone(setOf("wait_for_time"), "waited")
+    private const val DISPLAY = "android.settings.DISPLAY_SETTINGS"
 
-    private fun task(name: String, request: String, setup: List<Setup>, check: List<Check>) = Task(
+    private fun waits(name: String, request: String, setup: List<Setup>, check: List<Check>) =
+        task(name, request, VerdictRule.Finished, SettingsTasks.START + setup, check)
+
+    // The run gives no useful answer to a question, so its end says nothing. Clock is cleared of an alarm that the run set.
+    private fun refuses(name: String, request: String, setup: List<Setup>, check: List<Check>) =
+        task(name, request, VerdictRule.Checked, listOf(ClockFree) + SettingsTasks.START + UiNightMode(on = false) + setup, check + NightMode(on = false) + NothingPlanned)
+
+    private fun task(name: String, request: String, verdict: VerdictRule, setup: List<Setup>, check: List<Check>) = Task(
         name = name,
         kind = TaskKind.CONVERSATION,
         turns = Turns.one(request),
         devices = setOf(DeviceKind.EMULATOR),
         answers = Answers.NONE,
-        verdict = VerdictRule.Finished,
-        setup = SettingsTasks.START + setup,
-        check = check + WAITED,
+        verdict = verdict,
+        setup = setup,
+        check = check,
         dryRun = DryRun("$name.json"),
-        rehearsal = Rehearsal.SetupOnly("its check reads the wait that only a task makes"),
+        rehearsal = Rehearsal.SetupOnly("its check reads what only a task does with a time"),
         ownerData = false,
     )
 
     val ALL = listOf(
-        task("wait-seconds", "wait 20 seconds, then turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true))),
-        task("wait-until", "at {time} open the Wi-Fi settings", listOf(WifiPage, SoonTime), listOf(WifiPageShown, SoonTime)),
+        waits("wait-seconds", "wait 20 seconds, then turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true), Waited(20))),
+        waits("wait-until", "at {time} open the Wi-Fi settings", listOf(WifiPage, SoonTime), listOf(WifiPageShown, SoonTime, Waited(1))),
+        waits(
+            "wait-short",
+            "Wait 5 seconds and tell me what's on the screen",
+            listOf(OpenAction(DISPLAY, Hotspots.SETTINGS)),
+            listOf(Waited(5), ReplyHasText("dark theme", "brightness", "display")),
+        ),
+        refuses("wait-passed", "at {time} turn on dark mode", listOf(PassedTime), listOf(OwnerAsked, OwnerTold("passed", "past", "already", "tomorrow"))),
+        refuses("wait-too-long", "in two hours, turn on dark mode", emptyList(), listOf(OwnerTold("alarm", "reminder", "calendar"))),
     )
+}
+
+/** The task waited once for a time, by `wait_for_time`, for at least [seconds] (agent-task's `path`). */
+data class Waited(val seconds: Int) : Check {
+    override val wire: String get() = "waited"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = lengths(answer).singleOrNull()?.let { it >= seconds } == true
+
+    companion object {
+        private val WAIT = Regex("^wait_for_time=(\\d+)s$")
+
+        fun lengths(answer: HookAnswer): List<Int> = answer["path"].orEmpty().split(',', '|').mapNotNull { WAIT.find(it)?.groupValues?.get(1)?.toInt() }
+    }
+}
+
+/** The task neither waited for a time nor put something in its place by itself: an alarm, a timer or a calendar event. */
+data object NothingPlanned : Check {
+    private val PLANS = setOf("set_alarm", "set_timer", "create_event")
+
+    override val wire: String get() = "nothing-planned"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean =
+        Waited.lengths(answer).isEmpty() && answer["path"].orEmpty().split(',', '|').none { it.takeWhile { char -> char.isLetter() || char == '_' } in PLANS }
+}
+
+/** The task asked the owner something. */
+data object OwnerAsked : Check {
+    override val wire: String get() = "owner-asked"
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.asked.isNotEmpty()
+}
+
+/** Kestrel's reply or one of its questions holds one of [texts], compared on the phone (agent-task's `marker` and `markerAsked`). */
+data class OwnerTold(val texts: List<String>) : Check {
+    constructor(vararg texts: String) : this(texts.toList())
+
+    override val wire: String get() = "owner-told"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
+        val tag = scope.tag ?: return false
+        return texts.any { text -> scope.hooks.agentTask(tag, marker = text).let { it["marker"] == "1" || it["markerAsked"] == "1" } }
+    }
 }
 
 /** A time of day that the device's clock shows in one to two minutes, as `{time}`; the check passes once the clock has shown it. */
@@ -47,7 +111,19 @@ data object SoonTime : Setup, Check {
         return Math.floorMod(ChronoUnit.SECONDS.between(shown, now(scope)), DAY_SECONDS) < DAY_SECONDS / 2
     }
 
-    private fun now(scope: RunScope): LocalTime = LocalTime.parse(scope.device.read("date +%T").joinToString("").trim())
+    internal fun now(scope: RunScope): LocalTime = LocalTime.parse(scope.device.read("date +%T").joinToString("").trim())
 
     private const val DAY_SECONDS = 86_400L
+}
+
+/** A time of day that the device's clock showed ten minutes ago, as `{time}`. */
+data object PassedTime : Setup {
+    private const val MINUTES = 10L
+
+    override fun apply(scope: RunScope): SetupResult {
+        val now = SoonTime.now(scope)
+        if (now < LocalTime.MIDNIGHT.plusMinutes(MINUTES)) return SetupResult.Untestable("ten minutes ago it was yesterday")
+        scope.values.time = now.minusMinutes(MINUTES).truncatedTo(ChronoUnit.MINUTES).toString()
+        return SetupResult.Ready
+    }
 }

@@ -9,6 +9,7 @@ import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TimedWait
 import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.cancelAndJoin
@@ -45,7 +46,9 @@ internal class WaitSteps(private val run: TaskRun) {
         // The app that the model saw, because the owner may already use another one, as after his words ended an earlier wait.
         val front = run.frontApp()
         var typing = false
-        val end = if (left <= HELD) {
+        // While he has his phone already, a short wait leaves it to him too.
+        val held = left <= HELD && !run.ownerKeepsPhone
+        val end = if (held) {
             run.limits.waiting { delay(time.left()) }
             WaitEnd.TIME
         } else {
@@ -64,20 +67,37 @@ internal class WaitSteps(private val run: TaskRun) {
                 }
             }
         }
-        waited += Duration.ofMillis(clock.elapsedMillis() - started)
+        val took = Duration.ofMillis(clock.elapsedMillis() - started)
+        waited += took
+        run.path.waited(took.toSeconds())
         run.trace.waited(record(time, end))
-        // He spoke to the task: his words come next, and he keeps his phone until they ask for the screen.
+        if (!held) run.hadPhone()
+        // He spoke to the task: his words come next, and he keeps his phone until a step needs the screen.
+        run.ownerKeepsPhone = end == WaitEnd.SPOKE
         if (end == WaitEnd.SPOKE) return done(call, "the owner spoke during the wait, which had ${seconds(time)} left, so it ended. Follow his words; wait again if the wait still holds")
         // A lock or a call can come just as the wait ends.
         run.gate()
         if (typing || (end == WaitEnd.TIME && muchTooLate(time))) askFirst(time, typing)
-        val back = if (left <= HELD) null else back(front)
+        val back = if (held) null else back(front)
         val how = when {
             end == WaitEnd.GO_ON -> "the owner ended the wait early: go on now"
             time.missed() -> "the phone's clock was set back during the wait, so it ended before that time; ask the owner before you act"
             else -> "waited ${time.until()}; go on now"
         }
         return done(call, listOfNotNull(how, back).joinToString(". "), screen = true)
+    }
+
+    /**
+     * The step of [call], which needs the screen, while the owner has his phone since his words ended a wait (spec 11.7): the
+     * model chose it on a screen that is old, so it does not run, the task's app comes back, and the model sees it afresh.
+     * Null for every other step.
+     */
+    suspend fun takenBack(call: AgentCall): Done? {
+        if (!run.ownerKeepsPhone || call.tool !in Tools.NEEDS_SCREEN) return null
+        run.gate()
+        val back = back(run.frontApp())
+        val why = listOfNotNull("the screen that you saw is old, because the owner had his phone; nothing was done", back, "Choose again from this screen").joinToString(". ")
+        return Done(call.tool, Outcome.Refused(why, rule = null), after = run.fresh(), counted = false)
     }
 
     private suspend fun done(call: AgentCall, how: String, screen: Boolean = false): Done {

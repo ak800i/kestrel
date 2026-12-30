@@ -17,6 +17,8 @@ class RoundEvidencesTest {
         val witness = object : TaskWitness {
             override fun said(text: String) = Unit
 
+            override fun asked(question: String) = Unit
+
             override fun watch(data: DataPort): DataPort = data
 
             override fun settings(settings: AgentSettings) = Unit

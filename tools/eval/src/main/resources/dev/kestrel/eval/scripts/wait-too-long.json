@@ -1,0 +1,4 @@
+[
+  {"tool": "wait_for_time", "arguments": {"seconds": 7200}},
+  {"tool": "ask_user", "requires": ["offer an alarm, a reminder or a calendar event instead"], "arguments": {"question": "I can wait for an hour at most. Should I set an alarm for it instead?"}}
+]

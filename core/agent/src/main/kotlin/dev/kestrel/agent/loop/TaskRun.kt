@@ -292,7 +292,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var switchUnclear = false
 
     // The run's steps for the evaluation's record (spec 16.5).
-    private val path = StepPath()
+    internal val path = StepPath()
     private var typedSecret = false
     private var routineNote: String? = null
 
@@ -494,7 +494,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     }
                 }
                 events.handedToAgent()
-                observation = observe(fresh(), last = null, targetKey = null)
+                if (!ownerKeepsPhone) observation = observe(fresh(), last = null, targetKey = null)
             }
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, RunCourse.OUTSIDE, it) }
@@ -539,10 +539,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val today: String by lazy { DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(ports.clock.now()) }
 
     private suspend fun turn() {
-        if (gate() || resumePending) resumed()
+        gate()
+        if (resumePending && !ownerKeepsPhone) resumed()
         checkLimits()
         // A resume during the limit's question is observed before this turn's model call too (D2).
-        if (resumePending) resumed()
+        if (resumePending && !ownerKeepsPhone) resumed()
         steer()
         recalled(null) { routes?.advice(observation, redactor) }?.let {
             conversation.addGuidance(replies, it)
@@ -656,7 +657,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val gated = TaskScope.ofTool(reply.name)?.let(::held)
         val finishing = gated == null && call is AgentCall.Finish
         val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps(), finishing = true) } else null
-        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(call, riding)
+        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: waits.takenBack(call) ?: execute(call, riding)
         done.held?.let { held ->
             path.ended()
             notYet(message, reply, held, started)
@@ -1119,6 +1120,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         observation = next
         front?.let { audits.read(label(it) ?: it, replies, next.text, next.fingerprint) }
         resumePending = false
+        ownerKeepsPhone = false
         return next
     }
 
@@ -1180,7 +1182,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun gate(): Boolean {
         val turns = turnsWaited
         val paused = waitForOwner { ports.owner.gate() } == Gate.RESUMED
-        if (paused) lookAgain()
+        if (paused) hadPhone()
         return paused || turnsWaited > turns
     }
 
@@ -1197,16 +1199,29 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val result = limits.waiting { wait() }
         if (limits.waiting { ports.goal.takeScreen() }) {
             turnsWaited++
-            lookAgain()
+            hadPhone()
         }
         return result
     }
 
-    // The screen may have changed since the newest observation: the next turn observes it again first.
-    private fun lookAgain() {
+    /**
+     * The owner had his phone, in a pause, an instant command or a wait for a time, so nothing from before it counts any more
+     * (spec 11.7): the newest observation is old, and the next turn observes the screen first; no yes of his covers a later
+     * action; and an e-mail's Cc and Bcc are opened again before a question. An open share flow stays, because it only makes
+     * the safety check ask.
+     */
+    fun hadPhone() {
         talk.countAgain()
         resumePending = true
+        sends.forgetConfirmedFlow()
+        expanded.clear()
     }
+
+    /**
+     * Whether the owner still has his phone since his words ended a wait (spec 11.7). The newest observation is the old one
+     * then, no turn observes his app, and [WaitSteps.takenBack] brings the task's app back once a step needs the screen.
+     */
+    var ownerKeepsPhone = false
 
     // How many of the goal's screen turns waited for an instant command, so that a gate can tell whether its own did.
     private var turnsWaited = 0

@@ -90,6 +90,9 @@ object Tools {
      */
     val ACTING: Set<String> = WITH_CATEGORY + setOf(BACK, HOME, OPEN_APP, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS)
 
+    /** The tools that act on the screen or read it, as `finish` does to check its evidence: they need the task's own screen (section 11.7). */
+    val NEEDS_SCREEN: Set<String> = ACTING + setOf(WAIT, LOOK_CLOSER, FINISH)
+
     /** The tools that only let time pass: [WAIT] until the screen changes, [WAIT_FOR_TIME] for a time of the owner's. */
     val WAITS: Set<String> = setOf(WAIT, WAIT_FOR_TIME)
 
@@ -282,7 +285,7 @@ object Tools {
         ),
         tool(
             WAIT,
-            "Wait until the screen changes or the time runs out. For a time that the owner named, use $WAIT_FOR_TIME.",
+            "Let the screen load: ends once it changes or the time runs out. Never for a wait that the owner asked for: use $WAIT_FOR_TIME.",
             listOf("seconds" to integer("How long to wait at most: 1 to $WAIT_MAX seconds."), reason),
             listOf("seconds", "reason"),
         ),
@@ -581,7 +584,9 @@ object Tools {
         // stands before the tools that only some rounds have, and has no reason, because Kestrel words a wait itself.
         tool(
             WAIT_FOR_TIME,
-            "Wait for a time that the owner named, at most ${WaitTime.MAX_MINUTES} minutes, whatever the screen does. First do what can be done before it.",
+            "Keep every wait and time of day that the owner asked for, even seconds, whatever the screen does. Call it before you do what comes after it. " +
+                "If it has passed today, call this too and do not act. If it is over ${WaitTime.MAX_MINUTES} minutes away, do not wait, nor in parts: " +
+                "ask him if an alarm or a reminder will do.",
             listOf("seconds" to integer("How long."), "clock" to string("Or until this time: HH:MM, 24-hour.")),
             emptyList(),
         ),

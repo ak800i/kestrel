@@ -21,9 +21,14 @@ class GoalOwnerTest {
     private val owner = FakeOwner()
     private val watcher = CountingWatch()
     private val said = mutableListOf<String>()
+    private val asked = mutableListOf<String>()
     private val witness = object : TaskWitness {
         override fun said(text: String) {
             said += text
+        }
+
+        override fun asked(question: String) {
+            asked += question
         }
 
         override fun watch(data: DataPort): DataPort = data
@@ -37,11 +42,12 @@ class GoalOwnerTest {
     private val goalOwner = GoalOwner(owner, watcher, witness)
 
     @Test
-    fun kestrelsWordsGoToTheWitnessAndAQuestionLeavesTheWatcherAsItIs() = runTest {
+    fun kestrelsWordsAndQuestionsGoToTheWitnessAndLeaveTheWatcherAsItIs() = runTest {
         goalOwner.say("Android gave Kestrel only the photos that you selected.")
         goalOwner.ask("Which one?", AnswerKind.FREE)
 
         assertEquals(listOf("Android gave Kestrel only the photos that you selected."), said)
+        assertEquals(listOf("Which one?"), asked)
         assertEquals(0, watcher.watches)
     }
 

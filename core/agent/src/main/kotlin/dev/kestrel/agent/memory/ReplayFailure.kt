@@ -10,7 +10,7 @@ import dev.kestrel.agent.loop.Outcome
  * or that the call's own form refused, a step that failed or failed its check, no app in front for a title slot, and a
  * screen's title that is not the one asked for. A tool that the owner's settings turn off, a request that the steps
  * do not carry out word for word ([RoutineRequest]), an element that is not unique on its screen, a switch whose state
- * the routine or the screen does not tell, a pause, a safety rule's
+ * the routine or the screen does not tell, a pause, words of the owner's that ended a wait, a safety rule's
  * refusal and a permission that Android refused are not the routine's. An end of the run (`Ended`) or a cancellation while a replay runs has no fault: it counts nothing.
  */
 enum class ReplayFault(val wire: String, val ownStep: Boolean) {
@@ -26,6 +26,7 @@ enum class ReplayFault(val wire: String, val ownStep: Boolean) {
     NOT_UNIQUE("not-unique", false),
     SWITCH_STATE("switch-state", false),
     PAUSED("paused", false),
+    OWNER_SPOKE("owner-spoke", false),
     REFUSED("refused", false),
     PERMISSION("permission", false),
     ;

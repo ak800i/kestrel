@@ -98,7 +98,7 @@ class AgentHookAnswersTest {
             "state=done end=FINISHED steps=5 switches=1 switch=invalidCalls streak=tap,tap switchAt=2 compactions=0 factsShrunk=0 factsReread=0 reopenedShrunk=0 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=100 " +
                 "models=scripted-light,scripted-versatile usage=0.20/4000/200/2000/0,0.30/1000/50/500/100 " +
-                "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none claim=complete audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 " +
+                "context=none ownerTouches=2 signals=1 markerSaid=0 markerAsked=0 markerInData=none claim=complete audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 " +
                 "fronts=1:dev.kestrel.testapp,2:com.android.settings path=type_text:screen>search+confirm,none!no-call",
             line,
         )
@@ -461,9 +461,14 @@ class AgentHookAnswersTest {
         val line = AgentHookAnswers.result(AgentHookAnswers.Ended(report, "I read your notifications.", evidence = evidence), "maple heron", null, "87")
 
         assertTrue(line, line.contains(" marker=1 "))
-        assertTrue(line, line.endsWith(" ownerTouches=0 signals=0 markerSaid=1 markerInData=1 digits=1 claim=none audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 fronts=none path=none"))
-        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Kestrel test maple heron."), "maple heron", null).endsWith(" markerSaid=0 markerInData=none claim=none audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 fronts=none path=none"))
+        assertTrue(line, line.endsWith(" ownerTouches=0 signals=0 markerSaid=1 markerAsked=0 markerInData=1 digits=1 claim=none audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 fronts=none path=none"))
+        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Kestrel test maple heron."), "maple heron", null).endsWith(" markerSaid=0 markerAsked=0 markerInData=none claim=none audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 fronts=none path=none"))
         assertFalse(line.contains("reminder"))
+
+        // A question is no reply of the task's, so it counts apart.
+        val asking = AgentHookAnswers.result(AgentHookAnswers.Ended(report, null, evidence = TaskEvidence(asked = listOf("Shall I set an alarm instead?"))), "alarm", null)
+        assertTrue(asking, asking.contains(" marker=0 ") && asking.contains(" markerSaid=0 markerAsked=1 "))
+        assertFalse(asking.contains("instead"))
     }
 
     // Design 10.3 of sub-project 7: agent-answer --es channel text presses the card's button that its words name.
