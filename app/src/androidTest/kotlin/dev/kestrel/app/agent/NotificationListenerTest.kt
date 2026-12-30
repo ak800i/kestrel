@@ -44,6 +44,9 @@ class NotificationListenerTest {
         hadAccess = KestrelNotificationListener.hasAccess(context)
         AgentTests.clearPresses(screen)
         screen.shell("pm grant $FIXTURES android.permission.POST_NOTIFICATIONS")
+        // Back on Android's page must lead out of Settings, not to a page that an earlier test left open there.
+        screen.shell("input keyevent KEYCODE_HOME")
+        screen.shell("am force-stop $SETTINGS")
     }
 
     @After
