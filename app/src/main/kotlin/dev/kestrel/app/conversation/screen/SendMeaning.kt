@@ -36,7 +36,7 @@ internal enum class SendMeaning(@StringRes val words: Int, @StringRes val hint: 
                 view.goalEnding != null -> NEW_TASK
                 else -> when (view.goal) {
                     null -> if (ended) NEW_CONVERSATION else NEW_TASK
-                    GoalPhase.ACTING, GoalPhase.ASKING -> ADDS
+                    GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.WAITING -> ADDS
                     GoalPhase.HANDED_OVER -> STEP_FIRST
                     GoalPhase.PAUSED -> GOES_ON_FIRST
                     GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> CONTINUES

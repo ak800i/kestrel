@@ -43,6 +43,7 @@ internal object StepWords {
         Tools.COMPOSE_SMS to Kind(StepIcon.OPEN, "Opened a new SMS"),
         Tools.CREATE_EVENT to Kind(StepIcon.OPEN, "Opened a new calendar event"),
         Tools.WAIT to Kind(StepIcon.WAIT, "Waited for the screen"),
+        Tools.WAIT_FOR_TIME to Kind(StepIcon.WAIT, "Waited for the time"),
         Tools.LOOK_CLOSER to Kind(StepIcon.LOOK, "Looked closer at the screen"),
         Tools.WEB_SEARCH to Kind(StepIcon.WEB, "Searched the web"),
         Tools.WEB_FETCH to Kind(StepIcon.WEB, "Read a web page"),

@@ -2,6 +2,7 @@ package dev.kestrel.agent.port
 
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
+import kotlinx.coroutines.Deferred
 
 /**
  * The owner, as the agent talks to him (design D1, D2 of sub-project 5). `:core:conversation`'s `ConversationOwner`
@@ -22,6 +23,13 @@ interface OwnerPort {
     suspend fun confirm(confirmation: Confirmation): ConfirmEnd
 
     suspend fun handOver(handOver: HandOver): HandOverEnd
+
+    /**
+     * Runs [block] while the task waits for a time that the owner named (spec 11.7): he has his phone then, and his touches
+     * interrupt nothing until [block] returns. [block] gets how the wait ended once it has: never while the phone is locked
+     * or in a call, because the task could not go on.
+     */
+    suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (ended: Deferred<WaitEnd>) -> T): T
 
     /** Says [why], shows Android's dialog for [permissions] and waits for its answer (design D12). */
     suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd
@@ -95,6 +103,14 @@ sealed interface Answer {
 enum class ConfirmEnd { YES, NO, TIMEOUT, INTERRUPTED }
 
 enum class HandOverEnd { CONTINUED, CANCELLED, EXPIRED, DONE_BY_ITSELF }
+
+/** A wait for a time as the owner sees it: [words], "Waiting until 14:33", and how many milliseconds are [left] of it now. */
+class TimedWait(val words: String, val left: () -> Long) {
+    override fun toString(): String = "TimedWait(left=${left()})"
+}
+
+/** How a wait for a time ended: its [TIME] came, the owner said or tapped to [GO_ON] now, or he [SPOKE] to the task. */
+enum class WaitEnd { TIME, GO_ON, SPOKE }
 
 enum class PermissionEnd { GRANTED, PARTLY, REFUSED }
 

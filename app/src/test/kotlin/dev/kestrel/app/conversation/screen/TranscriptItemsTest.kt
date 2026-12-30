@@ -206,6 +206,26 @@ class TranscriptItemsTest {
         assertEquals(listOf("OwnerWords", "Work", "Row", "WorkEnd", "KestrelQuestion", "OwnerWords", "Work"), items(source(asked)).kinds())
     }
 
+    // Main spec 11.7: a wait for a time is a thing of its own in the task's story, between the work before it and after it. Its
+    // step, which is that wait, stands before the line, as a step that asks stands before its question.
+    @Test
+    fun aWaitForATimeStandsAtItsPlaceBetweenTwoStretchesOfWork() {
+        val events = listOf(request(), started()) + step(1) +
+            listOf(
+                sent(2, 2), response(2, listOf("wait_for_time")), kestrel(KestrelLineKind.NOTE, "Waited until 14:33"),
+                result(2, 2, "wait_for_time", words = "waited until 14:33; go on now. It is 14:33 now."),
+            ) + step(3) + ended(0.9, 3, 4_000) + kestrel(KestrelLineKind.ANSWER, "Pressed it.")
+        val over = listOf(record(1).copy(end = EndReason.FINISHED))
+
+        val folded = items(source(events, records = over, opened = false))
+
+        assertEquals(listOf("OwnerWords", "Work", "Note", "Work", "Answer"), folded.kinds())
+        assertEquals("Waited until 14:33", folded.filterIsInstance<TranscriptItem.Note>().single().text)
+        assertEquals(listOf(null to "2 steps", TaskState.DONE to "1 more step, 4 s in all"), folded.works().map { it.state to it.text })
+        val before = items(source(events, records = over)).takeWhile { it !is TranscriptItem.Note }.rows()
+        assertEquals("Waited for the time", before.last().text)
+    }
+
     // What really happens after the answer stands after it and says so.
     @Test
     fun workAfterTheAnswerStandsAfterItAndSaysSo() {

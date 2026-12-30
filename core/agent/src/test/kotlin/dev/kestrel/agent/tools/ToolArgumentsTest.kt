@@ -33,6 +33,7 @@ import org.junit.Test
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 /** Design D4 and D10 of sub-project 5: a call's arguments against its schema, its limits and the newest observation. */
 class ToolArgumentsTest {
@@ -60,6 +61,17 @@ class ToolArgumentsTest {
 
     private fun valid(name: String, json: String): AgentCall = (parse(name, json) as ParsedCall.Valid).call
 
+    // Models leave an optional field out as null, "" or 0, and write an hour with one digit.
+    @Test
+    fun aWaitForATimeHasALengthOrAnEndInTheFormsThatModelsWrite() {
+        assertEquals(AgentCall.WaitForTime(20, null), valid("wait_for_time", """{"seconds": 20, "clock": ""}"""))
+        assertEquals(AgentCall.WaitForTime(null, LocalTime.of(14, 33)), valid("wait_for_time", """{"seconds": 0, "clock": "14:33"}"""))
+        assertEquals(AgentCall.WaitForTime(null, LocalTime.of(9, 5)), valid("wait_for_time", """{"clock": "9:05"}"""))
+        assertEquals(CallFault(CallRule.MISSING_ARGUMENT, "seconds"), fault("wait_for_time", "{}"))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "clock"), fault("wait_for_time", """{"seconds": 20, "clock": "14:33"}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "clock"), fault("wait_for_time", """{"clock": "24:10"}"""))
+    }
+
     private fun checklistError(json: String) = (valid("update_checklist", json) as AgentCall.UpdateChecklist).errors.single()
 
     private fun invalid(name: String, json: String): String = (parse(name, json) as ParsedCall.Invalid).reason
@@ -79,6 +91,7 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "at"), fault("type_text", """{"target": 2, "text": "x", "at": "middle", "reason": "r", "category": "typing_request"}"""))
         assertEquals(CallFault(CallRule.EMPTY, "question"), fault("ask_user", """{"question": " "}"""))
         assertEquals(CallFault(CallRule.TOO_LONG, "reason"), fault("back", """{"reason": "${"x".repeat(121)}"}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "clock"), fault("wait_for_time", """{"clock": "half past two"}"""))
         assertEquals(CallFault(CallRule.OUT_OF_RANGE, "seconds"), fault("wait", """{"seconds": 11, "reason": "r"}"""))
         assertEquals(CallFault(CallRule.NOT_BOOLEAN, "evidence.checked"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1, "checked": "yes"}]}"""))
         assertEquals(CallFault(CallRule.NOT_ARRAY, "evidence"), fault("finish", """{"summary": "Done.", "evidence": "all"}"""))

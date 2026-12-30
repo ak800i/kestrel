@@ -5,6 +5,7 @@ import dev.kestrel.app.listen.CallApi
 import dev.kestrel.app.listen.CallMonitor
 import dev.kestrel.app.orchestrator.CallState
 import dev.kestrel.app.phone.PhoneSignals
+import dev.kestrel.app.phone.PhoneWatch
 import dev.kestrel.app.phone.ScreenReading
 import dev.kestrel.app.phone.ScreenReadings
 import dev.kestrel.app.phone.ScreenSource
@@ -193,8 +194,28 @@ class ConversationSignalsTest {
         assertEquals(0, callApi.ended)
     }
 
+    // The phone's clock was set, while something watches it.
+    private var clockSet: (() -> Unit)? = null
+
+    // Main spec 11.7: a goal that waits for a time of day follows the phone's clock, and nothing listens without a conversation.
+    @Test
+    fun aChangeOfThePhonesClockReachesAnOpenConversation() = runTest {
+        follow()
+        assertEquals(null, clockSet)
+
+        views.value = ConversationView(goal = GoalPhase.WAITING)
+        runCurrent()
+        signals.clear()
+        clockSet!!()
+        assertEquals(listOf(PhoneSignal.CLOCK_CHANGED), signals)
+
+        views.value = ConversationView()
+        runCurrent()
+        assertEquals(null, clockSet)
+    }
+
     private fun kotlinx.coroutines.test.TestScope.follow(screens: ScreenSource = this@ConversationSignalsTest.screens) {
-        val conversationSignals = ConversationSignals(PhoneSignals(screens, calls), backstop, backgroundScope, { signals += it }) { what, _ -> reports += what }
+        val conversationSignals = ConversationSignals(PhoneSignals(screens, calls), { changed -> PhoneWatch { clockSet = null }.also { clockSet = changed } }, backstop, backgroundScope, { signals += it }) { what, _ -> reports += what }
         backgroundScope.launch { conversationSignals.follow(views) }
         runCurrent()
     }

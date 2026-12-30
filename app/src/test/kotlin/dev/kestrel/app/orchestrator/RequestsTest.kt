@@ -336,6 +336,10 @@ class RequestsTest {
         assertEquals(Request.Continue, Requests.read("Kestrel, continue.", spotted = false))
         assertEquals(Request.Continue, Requests.read("Kestrel, continue, please", spotted = true))
         assertEquals(Request.Continue, Requests.read("Continue.", spotted = false, afterName = true))
+        // "Go on now" ends a wait for a time early; "go on" alone may ask for more of an answer.
+        assertEquals(Request.Continue, Requests.read("Kestrel, go on now, please.", spotted = false))
+        assertEquals(InputIntent.Continue, Requests.typed("Go on now"))
+        assertEquals(Request.Task("go on"), Requests.read("Kestrel, go on", spotted = false))
         assertEquals(Request.Task("continue the video"), Requests.read("Kestrel, continue the video", spotted = false))
         assertEquals(Request.Other("Continue"), Requests.read("Continue", spotted = false))
     }

@@ -1,0 +1,261 @@
+package dev.kestrel.agent
+
+import dev.kestrel.agent.goal.ResumeCause
+import dev.kestrel.agent.goal.ResumeNote
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
+import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.loop.WaitSteps
+import dev.kestrel.agent.port.Answer
+import dev.kestrel.agent.port.CheckedLaunch
+import dev.kestrel.agent.port.GlobalKind
+import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.WaitEnd
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.WindowKind
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** `wait_for_time` in a run (spec 11.4 and 11.7): Kestrel keeps the owner's time and he keeps his phone until it comes. */
+class WaitForTimeTest {
+    private val stop = call("fail", null, null, null, "reason" to "Stop.")
+    private val chats = Screens.chats()
+    private val game = Screens.app("com.example.game", "Level 3")
+
+    private fun seconds(seconds: Int) = call("wait_for_time", null, null, null, "seconds" to seconds)
+
+    private fun clock(time: String) = call("wait_for_time", null, null, null, "clock" to time)
+
+    // Both of the phone's clocks go on by [millis].
+    private fun Harness.pass(millis: Long) {
+        clock.elapsed += millis
+        clock.time = clock.time.plusNanos(millis * 1_000_000)
+    }
+
+    // The wait goes on for its whole time and [late] more, and then [then] happens.
+    private fun Harness.waitsOut(late: Long = 0, then: () -> Unit = {}) {
+        owner.onWait = { wait: TimedWait ->
+            pass(wait.left() + late)
+            then()
+            WaitEnd.TIME
+        }
+    }
+
+    private fun typing(screen: ScreenSnapshot): ScreenSnapshot =
+        screen.copy(windows = screen.windows + screen.windows.first().copy(id = 77, kind = WindowKind.INPUT_METHOD, packageName = "com.example.keyboard", active = false, focused = false))
+
+    private fun Harness.waited() = goal.traces.filterIsInstance<TraceEntry.Waited>().map { it.text }
+
+    @Test
+    fun aTimedWaitTakesOneReplyKeepsItsTimeAndCostsNoWorkingTime() = runTest {
+        val harness = Harness(chats, listOf(seconds(300), stop))
+        harness.waitsOut()
+
+        val report = harness.run("Wait 5 minutes and check again")
+
+        assertEquals(2, harness.model.requests.size)
+        assertEquals(listOf("Waiting until 10:25"), harness.owner.waits)
+        assertEquals(listOf("I'll go on in 5 minutes. You can use your phone until then.", "The time is up. I'm going on."), harness.owner.said)
+        assertEquals(listOf("Waited until 10:25"), harness.waited())
+        assertTrue(harness.requestText(1), "waited until 10:25; go on now. It is 10:25 now." in harness.requestText(1))
+        assertEquals(0, report.workMillis)
+        // Its record says the wait once, and not Kestrel's words about it too.
+        assertTrue(harness.goal.traces.none { it is TraceEntry.Said })
+        assertTrue(harness.screen.actions.isEmpty())
+    }
+
+    // `wait` ends with the first change of the screen; an owner's time does not.
+    @Test
+    fun aChangeOfTheScreenDoesNotEndAShortTimedWait() = runTest {
+        val harness = Harness(chats, listOf(seconds(5), stop))
+        harness.screen.onSnapshot = { if (currentTime >= 0) harness.screen.current = Screens.chat("Ana Petrović", "at $currentTime") }
+
+        harness.run("Wait 5 seconds")
+
+        assertEquals(5_000, currentTime)
+        assertTrue("too short to give the phone away", harness.owner.waits.isEmpty())
+        assertTrue("at 5000" in harness.requestText(1))
+    }
+
+    @Test
+    fun aTimeThatHasPassedOrIsTooFarIsNotWaitedForAndTheModelHearsWhatToDo() = runTest {
+        val harness = Harness(chats, listOf(clock("10:15"), clock("18:00"), stop))
+
+        harness.run("At 10:15 open Ana's chat")
+
+        assertTrue(harness.owner.waits.isEmpty() && harness.waited().isEmpty())
+        assertTrue(harness.requestText(1), "10:15 has passed today; it is 10:20 now" in harness.requestText(1))
+        assertTrue("18:00 is 7 hours 40 minutes away" in harness.requestText(2))
+    }
+
+    @Test
+    fun afterTheOwnerUsedAnotherAppKestrelOpensTheTasksAppAndReadsItAfresh() = runTest {
+        val harness = Harness(chats, listOf(clock("10:33"), stop))
+        val fresh = Screens.chats("Mila", "Ana Petrović")
+        harness.screen.onOpen(fresh)
+        harness.waitsOut { harness.screen.current = game }
+
+        harness.run("At 10:33 open Ana's chat")
+
+        assertEquals(listOf("dev.kestrel.testapp"), harness.screen.launched.map { (it as CheckedLaunch.Opens.App).packageName })
+        val read = harness.requestText(1)
+        assertTrue(read, "Kestrel opened \"Kestrel fixtures\" again" in read && "Mila" in read)
+        assertFalse("the owner's app is not read", "Level 3" in read)
+        assertEquals("It's 10:33. I'm going on.", harness.owner.said.last())
+    }
+
+    // A task that began on the home screen has no app to open, and the owner's app is not its place either.
+    @Test
+    fun aTaskThatHadNoAppGoesOnFromTheHomeScreen() = runTest {
+        val home = Screens.app("com.example.launcher", "Apps")
+        val harness = Harness(home, listOf(clock("10:33"), stop))
+        harness.screen.on({ action, _ -> (action as? ScreenAction.Global)?.kind == GlobalKind.HOME }) { home }
+        harness.waitsOut { harness.screen.current = game }
+
+        harness.run("At 10:33 open Keep")
+
+        assertFalse("Level 3" in harness.requestText(1))
+        assertTrue(harness.requestText(1), "Kestrel went to the home screen" in harness.requestText(1))
+    }
+
+    @Test
+    fun kestrelLetsTheOwnerFinishTypingBeforeItGoesOn() = runTest {
+        val harness = Harness(chats, listOf(seconds(60), stop))
+        harness.screen.onOpen(chats)
+        harness.waitsOut { harness.screen.current = typing(game) }
+        harness.screen.onSnapshot = { if (currentTime >= 7_000 && harness.owner.waiting) harness.screen.current = game }
+        var saidAt = 0L
+        harness.owner.onSay = { if ("going on" in it) saidAt = currentTime }
+
+        harness.run("Wait a minute, then open Ana's chat")
+
+        assertEquals(7_000, saidAt)
+        assertTrue(harness.owner.asked.isEmpty())
+    }
+
+    @Test
+    fun anOwnerWhoTypesOnIsAskedAndHisNoEndsTheTask() = runTest {
+        val harness = Harness(chats, listOf(seconds(60), stop))
+        harness.waitsOut { harness.screen.current = typing(game) }
+        harness.owner.answers += Answer.No
+
+        val report = harness.run("Wait a minute, then open Ana's chat")
+
+        assertEquals("The time is up, and you're still typing. Should I go on now?", harness.owner.asked.single().first)
+        assertEquals(EndReason.DECLINED, report.end)
+        assertTrue(harness.screen.actions.isEmpty())
+    }
+
+    // The phone was locked as the time came: the wait ends with the unlock (GoalRules), and the owner hears how late it is.
+    @Test
+    fun aLittleLateIsSaidAndMuchTooLateIsAskedFirst() = runTest {
+        val little = Harness(chats, listOf(clock("10:33"), stop))
+        little.waitsOut(late = 180_000)
+        little.run("At 10:33 open Ana's chat")
+        assertEquals("It's 10:36, 3 minutes late. I'm going on.", little.owner.said.last())
+        assertEquals(listOf("Waited until 10:33, went on at 10:36"), little.waited())
+        assertTrue(little.owner.asked.isEmpty())
+
+        val much = Harness(chats, listOf(clock("10:33"), stop))
+        much.waitsOut(late = 29 * 60_000L)
+        val unanswered = much.run("At 10:33 open Ana's chat")
+        assertEquals("It's 11:02, 29 minutes later than planned. Should I still go on?", much.owner.asked.single().first)
+        assertFalse(much.owner.said.any { "going on" in it })
+        assertEquals(EndReason.PAUSED_TOO_LONG, unanswered.end)
+        assertEquals(1, much.model.requests.size)
+
+        val agreed = Harness(chats, listOf(clock("10:33"), stop))
+        agreed.waitsOut(late = 29 * 60_000L)
+        agreed.owner.answers += Answer.Yes
+        agreed.run("At 10:33 open Ana's chat")
+        assertEquals(2, agreed.model.requests.size)
+    }
+
+    @Test
+    fun goOnNowEndsTheWaitEarlyWithoutMoreWords() = runTest {
+        val harness = Harness(chats, listOf(clock("10:33"), stop))
+        harness.owner.onWait = {
+            harness.pass(60_000)
+            WaitEnd.GO_ON
+        }
+
+        harness.run("At 10:33 open Ana's chat")
+
+        assertTrue("the owner ended the wait early: go on now" in harness.requestText(1))
+        assertEquals(1, harness.owner.said.size)
+        assertEquals(listOf("Waited until 10:21, less than planned"), harness.waited())
+    }
+
+    // His words may change the wait or the task, so the model reads them at once, and nothing takes his phone meanwhile.
+    @Test
+    fun hisWordsDuringTheWaitReachTheModelWithTheTimeLeftAndHeKeepsHisApp() = runTest {
+        val harness = Harness(chats, listOf(clock("10:33"), clock("10:40"), stop))
+        harness.screen.onOpen(chats)
+        harness.owner.onWait = {
+            harness.owner.onWait = { wait ->
+                harness.pass(wait.left())
+                WaitEnd.TIME
+            }
+            harness.pass(60_000)
+            harness.screen.current = game
+            harness.goal.steering += Steer("Make it 10:40", SteerChannel.SPOKEN)
+            WaitEnd.SPOKE
+        }
+
+        harness.run("At 10:33 open Ana's chat")
+
+        val heard = harness.requestText(1)
+        assertTrue(heard, "had 720 seconds left" in heard && "Make it 10:40" in heard)
+        assertFalse("Level 3" in heard)
+        assertEquals(listOf("Waiting until 10:33", "Waiting until 10:40"), harness.owner.waits)
+        // The second wait ends where the task was, not in the app that he had opened.
+        assertTrue("Kestrel opened \"Kestrel fixtures\" again" in harness.requestText(2))
+    }
+
+    @Test
+    fun theOwnerHearsBeforeTheWaitThatHisYesIsNeededAfterIt() = runTest {
+        val harness = Harness(chats, listOf(clock("10:33"), stop))
+        harness.waitsOut()
+
+        harness.run("Send Ana a message that I'm late at 10:33")
+
+        assertEquals("I'll go on at 10:33. You can use your phone until then. Then I'll need your yes.", harness.owner.said.first())
+    }
+
+    @Test
+    fun aTaskWaitsOnlySoOften() = runTest {
+        val harness = Harness(chats, List(WaitSteps.MAX_WAITS + 1) { seconds(30) } + stop)
+        harness.waitsOut()
+
+        harness.run("Check every 30 seconds")
+
+        assertEquals(WaitSteps.MAX_WAITS, harness.owner.waits.size)
+        assertTrue(WaitSteps.ENOUGH in harness.lastRequestText())
+        // The first wait says how it goes; a repeated one is only shown.
+        assertEquals(1, harness.owner.said.count { it.startsWith("I'll go on") })
+
+        val long = Harness(chats, List(3) { seconds(3_600) } + stop)
+        long.waitsOut()
+        long.run("Check every hour")
+        assertEquals("two hours in all", 2, long.owner.waits.size)
+    }
+
+    @Test
+    fun aResumedTaskKnowsHowItsWaitStands() = runTest {
+        suspend fun resumed(minutes: Long): String {
+            val harness = Harness(chats, listOf(stop))
+            val end = harness.clock.time.plusMinutes(minutes).toInstant().toEpochMilli()
+            harness.run(TaskRequest(Harness.ID, "At 10:33 open Ana's chat", resume = ResumeNote(ResumeCause.RESTART, emptyList(), waitsUntil = end)))
+            return harness.requestText(0)
+        }
+
+        assertTrue("until 10:33, which is 780 seconds away; wait for the rest first" in resumed(13))
+        assertTrue("until 10:08, which was 12 minutes ago; that wait is over" in resumed(-12))
+    }
+}

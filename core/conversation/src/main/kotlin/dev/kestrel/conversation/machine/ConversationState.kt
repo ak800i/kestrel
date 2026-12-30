@@ -110,7 +110,7 @@ data class PhoneState(val locked: Boolean = false, val ringing: Boolean = false,
  * Each timer's newest number, so that the end of an older timer changes nothing, as the Orchestrator's timers do, and the
  * newest ask of "Continue the task?" ([continueAsk]), so that an older ask's question changes nothing either.
  */
-data class Timers(val quiet: Int = 0, val hold: Int = 0, val handOver: Int = 0, val question: Int = 0, val continueAsk: Int = 0)
+data class Timers(val quiet: Int = 0, val hold: Int = 0, val handOver: Int = 0, val question: Int = 0, val continueAsk: Int = 0, val wait: Int = 0)
 
-/** The machine's timers: the quiet time (D18), a held goal's 30 minutes (D17), a hand-over's 3 minutes and a typed wait (D21). */
-enum class Timer { QUIET, HOLD, HAND_OVER, QUESTION }
+/** The machine's timers: the quiet time (D18), a held goal's 30 minutes (D17), a hand-over's 3 minutes, a typed wait (D21), and a wait for a time that the owner named (main spec 11.7). */
+enum class Timer { QUIET, HOLD, HAND_OVER, QUESTION, WAIT }

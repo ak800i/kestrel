@@ -30,7 +30,8 @@ import dev.kestrel.conversation.model.InputChannel
  * names the goal whose start Android refused, so that a late refusal never touches a newer goal), and whether the working
  * goal's round waits behind the owner's instant command ([waitsBehindCommand], which the goal notification says, because
  * the bar belongs to the command then; plan 7E), and the conversation's model choice, which the screen's model picker
- * shows ([model]; plan 8B), and what the acting goal's newest step does ([doing]; spec 8.9), which the bar shows. toString
+ * shows ([model]; plan 8B), what the acting goal's newest step does ([doing]; spec 8.9), which the bar shows, and what a goal
+ * waits for that waits for a time ([waiting]: "Waiting until 14:33"; main spec 11.7). toString
  * prints no words.
  */
 data class ConversationView(
@@ -55,6 +56,7 @@ data class ConversationView(
     val waitsBehindCommand: Boolean = false,
     val model: ModelChoice = ModelChoice.Auto,
     val doing: String? = null,
+    val waiting: String? = null,
 ) {
     /** The owner continued the conversation from the list or by name (D23). */
     val continued: Boolean get() = continuedAtWall != null
@@ -62,7 +64,7 @@ data class ConversationView(
     override fun toString(): String =
         "ConversationView(open=${id != null}, command=$command, goal=$goal, step=$step, asking=$asking, records=${records.size}, quiet=$quiet, " +
             "kept=$keptForOwner, own=$ownRequest, hold=$hold, ending=$goalEnding, goalRecord=$goalRecord, goalCommand=$goalCommand, behind=$waitsBehindCommand, " +
-            "model=$model, doing=${doing?.length})"
+            "model=$model, doing=${doing?.length}, waiting=${waiting != null})"
 }
 
 /** A goal's checklist for the bar and the notification (design 10.5 and 10.6): done of total, and the current item. */

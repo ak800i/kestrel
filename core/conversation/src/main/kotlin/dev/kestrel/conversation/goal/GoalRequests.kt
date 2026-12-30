@@ -25,7 +25,7 @@ import java.time.ZoneId
  * the goal's inbox ([waiting]), which the run takes before its first step, and [stored], which returns once the store
  * holds every write of the conversation queued before the call (the engine's writer), so that each search of the round
  * sees them. [model] is the conversation's model choice when the round starts (spec 22.2.6; plan 8B). toString prints no
- * words.
+ * words. [waitsUntil] is when the wait for a time ends that a resumed goal was in, on the wall clock (main spec 11.7).
  */
 class RoundPlan(
     val record: CommandRecord,
@@ -41,6 +41,7 @@ class RoundPlan(
     val waiting: Int,
     val stored: suspend () -> Unit,
     val model: ModelChoice,
+    val waitsUntil: Long? = null,
 ) {
     override fun toString(): String = "RoundPlan(record=${record.number}, earlier=${earlier.size}, resume=$resume, testMode=$testMode, waiting=$waiting)"
 }
@@ -98,7 +99,7 @@ object GoalRequests {
             carried = carried,
             goalAllowance = categories(plan.record.allowance),
             checklist = plan.record.checklist,
-            resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting), plan.record.loaded),
+            resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting), plan.record.loaded, plan.waitsUntil),
             limits = limits,
             conversationQuoted = blockQuoted,
             skill = plan.record.skill,

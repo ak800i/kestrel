@@ -1404,6 +1404,22 @@ class RulesTest {
 
     private fun heard(state: State, text: String, named: Boolean = false) = Rules.next(state, Event.Heard(text, named))
 
+    // Main spec 11.10: while the goal waits for a time the owner uses his phone, also by voice; "stop" needs no name, and what he
+    // says after the name reaches the task.
+    @Test
+    fun whileTheGoalWaitsForATimeInstantCommandsWorkAndStopAndHisWordsReachIt() {
+        val waiting = goal(GoalPhase.WAITING)
+        assertFalse(waiting.goalWorks)
+
+        assertTrue(heard(waiting, "go home").effects.any { it is Effect.RunCommand })
+        assertTrue(Effect.Converse(InputIntent.Stop, Event.Heard("Stop.", named = false)) in heard(waiting, "Stop.").effects)
+        assertTrue(heard(waiting, "Kestrel, go on now", named = true).effects.any { (it as? Effect.Converse)?.intent == InputIntent.Continue })
+        // "Got it." answers his addition, as while the task works, so no sound comes with it.
+        val adds = heard(waiting.copy(sounds = true), "Kestrel, make it ten minutes", named = true)
+        assertTrue(adds.effects.any { (it as? Effect.Converse)?.intent == InputIntent.Command("make it ten minutes") })
+        assertTrue(adds.effects.none { it is Effect.Say })
+    }
+
     @Test
     fun theGoalComesFromTheConversationsView() {
         val sent = heard(listening, "Kestrel, open Viber.", named = true).state

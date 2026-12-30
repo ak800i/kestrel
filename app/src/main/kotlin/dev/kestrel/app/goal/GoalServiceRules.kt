@@ -86,7 +86,7 @@ internal object GoalServiceRules {
     /** The first Android version that checks a foreground service's type (Android 14). */
     const val TYPED_SDK = 34
 
-    private val WORKING = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER)
+    private val WORKING = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER, GoalPhase.WAITING)
 
     fun next(state: GoalServiceState, event: GoalServiceEvent): GoalServiceStep = when (event) {
         is GoalServiceEvent.Viewed -> viewed(state, event)
