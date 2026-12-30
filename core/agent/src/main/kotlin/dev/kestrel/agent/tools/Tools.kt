@@ -584,7 +584,8 @@ object Tools {
         // stands before the tools that only some rounds have, and has no reason, because Kestrel words a wait itself.
         tool(
             WAIT_FOR_TIME,
-            "Wait for a time that the owner named, at most ${WaitTime.MAX_MINUTES} minutes, whatever the screen does. First do what can be done before it.",
+            "Wait for a time that the owner named, whatever the screen does. First do what can be done before it. If it is more than ${WaitTime.MAX_MINUTES} " +
+                "minutes away, do not wait, not in parts either: ask him if an alarm or a reminder will do.",
             listOf("seconds" to integer("How long."), "clock" to string("Or until this time: HH:MM, 24-hour.")),
             emptyList(),
         ),
