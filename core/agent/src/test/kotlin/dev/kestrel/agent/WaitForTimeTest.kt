@@ -65,6 +65,7 @@ class WaitForTimeTest {
         assertEquals(listOf("Waited until 10:25"), harness.waited())
         assertTrue(harness.requestText(1), "waited until 10:25; go on now. It is 10:25 now." in harness.requestText(1))
         assertEquals(0, report.workMillis)
+        assertEquals("the evaluation reads how long it waited", "wait_for_time=300s,fail", StepNote.wire(report.path))
         // Its record says the wait once, and not Kestrel's words about it too.
         assertTrue(harness.goal.traces.none { it is TraceEntry.Said })
         assertTrue(harness.screen.actions.isEmpty())
@@ -87,7 +88,9 @@ class WaitForTimeTest {
     fun aTimeThatHasPassedOrIsTooFarIsNotWaitedForAndTheModelHearsWhatToDo() = runTest {
         val harness = Harness(chats, listOf(clock("10:15"), clock("18:00"), stop))
 
-        harness.run("At 10:15 open Ana's chat")
+        val report = harness.run("At 10:15 open Ana's chat")
+
+        assertEquals("wait_for_time~failed,wait_for_time~failed,fail", StepNote.wire(report.path))
 
         assertTrue(harness.owner.waits.isEmpty() && harness.waited().isEmpty())
         assertTrue(harness.requestText(1), "10:15 has passed today; it is 10:20 now" in harness.requestText(1))

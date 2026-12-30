@@ -64,7 +64,9 @@ internal class WaitSteps(private val run: TaskRun) {
                 }
             }
         }
-        waited += Duration.ofMillis(clock.elapsedMillis() - started)
+        val took = Duration.ofMillis(clock.elapsedMillis() - started)
+        waited += took
+        run.path.waited(took.toSeconds())
         run.trace.waited(record(time, end))
         // He spoke to the task: his words come next, and he keeps his phone until they ask for the screen.
         if (end == WaitEnd.SPOKE) return done(call, "the owner spoke during the wait, which had ${seconds(time)} left, so it ended. Follow his words; wait again if the wait still holds")

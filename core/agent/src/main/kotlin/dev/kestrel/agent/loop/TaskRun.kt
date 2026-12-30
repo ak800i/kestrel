@@ -292,7 +292,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var switchUnclear = false
 
     // The run's steps for the evaluation's record (spec 16.5).
-    private val path = StepPath()
+    internal val path = StepPath()
     private var typedSecret = false
     private var routineNote: String? = null
 

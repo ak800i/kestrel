@@ -120,7 +120,8 @@ internal object AgentHookAnswers {
      * Kestrel said at the end or one of its `say` texts holds [marker]'s words in order, because the owner hears both
      * (design D29); the owner's touches that the watcher reported (`ownerTouches=`) and the signals among them
      * (`signals=`), and for a round that the hooks recorded each touch's decision and times (`touchTimes=`,
-     * `RoundEvidences.Round.classified`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and
+     * `RoundEvidences.Round.classified`); with [marker] also `markerSaid=1|0`, whether a `say` text held it,
+     * `markerAsked=1|0`, whether one of Kestrel's questions did, and
      * `markerInData=1|0|none`, whether
      * a data tool's result held the run's marker (none when the task had none), and `markerInAnswer=1|0`, whether the exact answer
      * of `finish` held it, which the owner does not hear, when the task gave one; with [digits] (agent-task -Digits),
@@ -148,7 +149,7 @@ internal object AgentHookAnswers {
             usageFields(report.usage) + " " +
             report.context?.let { contextFields(it) + " " }.orEmpty() + "context=${context(ended.evidence.context)}" +
             " ownerTouches=${ended.touches} signals=${ended.signals}" + ended.touchTimes?.let { " touchTimes=$it" }.orEmpty() +
-            (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
+            (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerAsked=${anyOf(ended.evidence.asked) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (report.answer?.let { exact -> marker?.let { " markerInAnswer=${marker(exact, it)}" } } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (alarmTimes?.let { " alarmReply=${if (alarmReply(texts, it)) "match" else "other"}" } ?: "") +

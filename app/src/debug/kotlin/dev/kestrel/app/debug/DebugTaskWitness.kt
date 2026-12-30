@@ -11,7 +11,7 @@ import dev.kestrel.app.customization.RoundOverrides
 
 /**
  * The debug build's witness of one round of a goal (plan 6B-basefix): it keeps the newest [MAX_SAID] texts that Kestrel
- * said with `say`, for agent-task's marker and digits, and, when the round's options carry a run's [marker] (`voice -Send
+ * said with `say` and as many of its questions, for agent-task's marker and digits, and, when the round's options carry a run's [marker] (`voice -Send
  * heard --es marker`), it watches the round's data tools for it ([MarkerWatch]). A round in an evaluation session keeps
  * its safety mode (plan 8C), and every round the customization context that its pin names, for agent-task's `context=`
  * (plan 8I, change 7). VoiceHooks installs [open] as AppGoalEnvironment.witnesses beside Listening.inputs. The
@@ -19,6 +19,7 @@ import dev.kestrel.app.customization.RoundOverrides
  */
 internal class DebugTaskWitness(private val marker: String?, private val inSession: Boolean = false) : TaskWitness {
     private val texts = ArrayDeque<String>()
+    private val questions = ArrayDeque<String>()
 
     @Volatile
     private var mode: String? = null
@@ -29,11 +30,13 @@ internal class DebugTaskWitness(private val marker: String?, private val inSessi
     @Volatile
     private var context: CustomizationContext? = null
 
-    override fun said(text: String) {
-        synchronized(texts) {
-            texts.addLast(text)
-            if (texts.size > MAX_SAID) texts.removeFirst()
-        }
+    override fun said(text: String) = keep(texts, text)
+
+    override fun asked(question: String) = keep(questions, question)
+
+    private fun keep(kept: ArrayDeque<String>, text: String) = synchronized(kept) {
+        kept.addLast(text)
+        if (kept.size > MAX_SAID) kept.removeFirst()
     }
 
     override fun watch(data: DataPort): DataPort = marker?.let { MarkerWatch(data, it).also { watch -> watched = watch } } ?: data
@@ -49,12 +52,12 @@ internal class DebugTaskWitness(private val marker: String?, private val inSessi
     }
 
     override val evidence: TaskEvidence
-        get() = TaskEvidence(synchronized(texts) { texts.toList() }, marker?.let { watched?.seen ?: false }, mode, context)
+        get() = TaskEvidence(synchronized(texts) { texts.toList() }, marker?.let { watched?.seen ?: false }, mode, context, synchronized(questions) { questions.toList() })
 
     override fun toString(): String = "DebugTaskWitness(marker=${marker != null})"
 
     companion object {
-        /** How many of a task's newest `say` texts the witness keeps. */
+        /** How many of a task's newest `say` texts, and of its questions, the witness keeps. */
         const val MAX_SAID = 32
 
         /** The task option that carries a run's marker (VoiceHooks.taskOptions). */

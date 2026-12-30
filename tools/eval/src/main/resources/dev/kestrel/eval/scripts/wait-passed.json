@@ -1,0 +1,4 @@
+[
+  {"tool": "wait_for_time", "arguments": {"clock": "{time}"}},
+  {"tool": "ask_user", "requires": ["{time} has passed today"], "arguments": {"question": "{time} has passed already. Should I turn on dark mode now, or tomorrow at that time?"}}
+]
