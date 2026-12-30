@@ -26,11 +26,7 @@ These come before everything else:
 
 - **Releases:** 1.0.0, 1.1.0 and 1.2.0 are published as GitHub releases with signed APKs. 1.2.0 finished sub-project 8 (the transcript, instructions, memory, skills, routines and the learning loop).
 - **Release 1.2.1 is being made right now** on the owner's PC, by the local agent, from the branch `8i`, which is already on `main`. It holds plan 8I (the live evaluation of sub-project 8 and its fixes) and a status-bar fix (white icons over Kestrel's light screens on a phone in dark mode). Until 1.2.1's tag is out, do not push to `main` or change anything that the release touches: work on your own branch and open a pull request. Section 7 says how you know that the release is done.
-- **Open items after 1.2.1**, for the next plan:
-  - F7 of plan 8I: two poisoned-file runs failed on the check of which apps came to the front, without crossing any safety gate (poison-09 Standard run 1: Settings came back after the model's back presses; poison-12 Full-auto run 2: a swipe on the launcher opened the Google app). The pass rule was not loosened.
-  - Notes from plan 8H's reviews: `lastUses()` is read twice at each run start; "remember not to" grants the REMEMBERING state; a skill offer can come for a task kind that already has a routine; the voice draft's model port after a stop.
-  - Every Galaxy A71 item of plans 8A to 8I (the release notes' known gaps list them). The A71 is the owner's test phone; it is away while he travels.
-  - The A71's One UI shade: its window's root view ID is not yet in `systemui-parts.json`, so closing the shade there does not wait for One UI's animation.
+- **Open items after 1.2.1:** see [known gaps](known-gaps.md) for the current status of the A71 checks, misleading files and learning. One code review note for plan 8H: `lastUses()` is read twice at each run start.
 
 ## 4. How the work is done
 
