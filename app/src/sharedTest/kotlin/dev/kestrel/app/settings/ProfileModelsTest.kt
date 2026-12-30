@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -102,6 +103,13 @@ class ProfileModelsTest {
         role(ModelRole.VERSATILE).assert(hasText(text(R.string.providers_not_offered_detail)))
         assertEquals(emptyList<Any>(), data.models)
         assertEquals("gpt-6.1-terra", data.setting.value.profiles.single().versatile.id)
+
+        // One tap takes the model that the page suggests; until then nothing changed.
+        compose.onNodeWithText(text(R.string.providers_use_instead, "GPT-6 Luna")).performScrollTo().performClick()
+        compose.waitUntil(5_000) { data.models.isNotEmpty() }
+        assertEquals(listOf(Triple(PROFILE.id, ModelRole.VERSATILE, ProfileModel("gpt-6-luna"))), data.models)
+        compose.waitUntil(5_000) { !shows(text(R.string.providers_not_offered_detail)) }
+        assertEquals(false, shows(text(R.string.providers_use_instead, "GPT-6 Luna")))
     }
 
     @Test

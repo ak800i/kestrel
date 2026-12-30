@@ -74,7 +74,11 @@ import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.CardWord
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.listen.CalledNames
+import dev.kestrel.app.providers.GoneModel
 import dev.kestrel.app.settings.ModeChoice
+import dev.kestrel.app.settings.Replacement
+import dev.kestrel.app.settings.UseInstead
+import dev.kestrel.app.settings.roleTitle
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.customization.skills.SkillChoice
@@ -104,13 +108,16 @@ internal class ConversationActions(
     val openPicker: () -> Unit,
     val toggleListening: () -> Unit = {},
     val safety: () -> Unit = {},
+    val useInstead: (GoneModel) -> Unit = {},
+    val profiles: () -> Unit = {},
 )
 
 /**
  * The conversation screen (design 10.1 of sub-project 7; spec 22.2), drawn from [ui]: the top bar with "New conversation"
  * and the menu, which holds the model picker with the conversation's [total] and starts or pauses
  * listening as the Quick Settings tile does; whether Kestrel listens, with the safety mode and test mode ([talk]); the banner with
- * the setup checklist's next step ([nextStep], its title's string) while it is not done; "N changes to review" while [reviewCount] candidates wait (plan 8D); the
+ * the setup checklist's next step ([nextStep], its title's string) while it is not done; a card for each of the default
+ * profile's models that its provider no longer has ([gone]), with the one that Kestrel suggests; "N changes to review" while [reviewCount] candidates wait (plan 8D); the
  * [transcript], whose last item is the open question's or hand-over's
  * card; the bar of the open task, with what it does now and Stop, or why it is paused and Stop and Continue; and the field
  * with Send and Speak, beside which the screen says what the next message does ([ScreenUi.sends]). Every button is a Material
@@ -141,6 +148,7 @@ internal fun ConversationScreen(
     onSkill: (SkillChoice) -> Unit = {},
     waiting: String? = null,
     talk: TalkStatus = TalkStatus(),
+    gone: List<GoneModel> = emptyList(),
     transcript: @Composable (modifier: Modifier, raiseKeyboard: () -> Unit) -> Unit,
 ) {
     val focus = rememberFieldFocus()
@@ -167,6 +175,7 @@ internal fun ConversationScreen(
                 Text(stringResource(R.string.conversation_setup, stringResource(nextStep)), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
             }
         }
+        for (model in gone) GoneModelCard(model, actions)
         ChangesToReview(reviewCount, actions.review)
         transcript(Modifier.weight(1f).fillMaxWidth(), focus.raiseKeyboard)
         TaskBar(ui.goal, actions)
@@ -539,6 +548,20 @@ private fun SkillList(skills: List<SkillChoice>, onSkill: (SkillChoice) -> Unit)
 private val SKILL_LIST_HEIGHT = 200.dp
 
 private const val MAX_FIELD_LINES = 4
+
+/** A chosen model that its provider no longer has (spec 10.6): one tap takes the suggested one, and nothing changes without it. */
+@Composable
+private fun GoneModelCard(gone: GoneModel, actions: ConversationActions) {
+    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.conversation_model_gone, roleTitle(gone.role), gone.provider, gone.name), style = ConversationLook.text)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                gone.replacement?.let { UseInstead(Replacement(it.name) { actions.useInstead(gone) }) }
+                TextButton(onClick = actions.profiles) { Text(stringResource(R.string.conversation_model_choose)) }
+            }
+        }
+    }
+}
 
 /** "2 changes to review" (spec 22.4.3), while candidates wait; a tap opens the Customizations screen's Review tab. */
 @Composable

@@ -77,10 +77,10 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 ## Updates and setup
 
 - **G40** (1.0.0) Copilot, xAI and MiniMax sign-in may stop working if providers change their rules. An organisation can also block Copilot. Keep another profile available.
-- **G41** (1.3.1) A model that disappears can stay selected in your profile. Refresh the list and choose a replacement.
 - **G42** (1.5.0) Samsung Auto Blocker or Play Protect can block installs and updates. Check Android's message promptly. If an update fails, follow the [manual install steps](setup.md).
 - **G43** (1.6.0) With the largest text size, setup instructions are long and the folder card is narrow. Scroll or temporarily reduce the font size.
 - **G44** (1.1.0) **To check:** a tap while the opening screen fades can be lost. Wait for the conversation to appear.
+- **G81** (1.8.1) Some providers, and local servers such as Ollama, don't clearly say that a model is gone. The task then only says that the request failed. No real provider has dropped a model during a test. Refresh the models in your profile to find out.
 
 ## Phones and Android versions
 
@@ -128,4 +128,4 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G45 (1.8.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1)

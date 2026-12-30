@@ -54,6 +54,7 @@ internal fun ConversationApp(
     val reply by screen.replyRequest.collectAsState()
     val skills by screen.skillChoices.collectAsState()
     val talk by screen.talk.collectAsState()
+    val gone by screen.goneModels.collectAsState()
     val field = screen.field
     // "Run"'s `/name ` (spec 22.3.7; plan 8F, change to the design 6), taken once on each of the screen's visits in front:
     // it waits here until the field is empty, so that a field that holds the owner's text keeps it.
@@ -117,6 +118,8 @@ internal fun ConversationApp(
         openPicker = screen::loadPicker,
         toggleListening = screen::toggleListening,
         safety = { onPage(SettingsPage.SAFETY) },
+        useInstead = screen::useInstead,
+        profiles = { onPage(SettingsPage.PROVIDERS) },
     )
     // The card's buttons arm again on each of the screen's visits in front (review of Task 7), on the conversation and on
     // the past conversations' pages alike.
@@ -148,6 +151,7 @@ internal fun ConversationApp(
                 onSkill = { skill -> field.text = SkillStart.typed(skill.name) },
                 waiting = waiting?.let { SkillStart.parse(it)?.name },
                 talk = talk,
+                gone = gone,
             ) { modifier, raiseKeyboard ->
                 TranscriptPane(
                     open = shownTranscript,

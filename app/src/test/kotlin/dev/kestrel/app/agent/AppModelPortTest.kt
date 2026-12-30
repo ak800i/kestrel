@@ -14,6 +14,8 @@ import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.cost.Cost
 import dev.kestrel.providers.discovery.DiscoveredModel
+import dev.kestrel.providers.http.ProviderError
+import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
@@ -103,6 +105,33 @@ class AppModelPortTest {
         assertTrue(ModelInfos.of(owned, null, emptyList()).lightweight.takesImages)
         assertFalse(ModelInfos.of(owned, null, emptyList(), lightweight = "claude-haiku-5-5").lightweight.takesImages)
         assertTrue(ModelInfos.of(owned, null, emptyList(), lightweight = "claude-sonnet-5-5").lightweight.takesImages)
+    }
+
+    // Spec 10.6: only the provider's word that it has no such model counts, never another failure.
+    @Test
+    fun aPortTellsWhetherTheProviderStillHasTheModel() = runTest {
+        val seen = mutableListOf<String>()
+        val watch = object : ModelWatch {
+            override suspend fun refused(role: ModelRole) = Unit.also { seen += "refused $role" }
+
+            override suspend fun answered(modelId: String) = Unit.also { seen += "answered $modelId" }
+        }
+        var error: ProviderError? = ProviderError.Timeout
+        val info = ModelInfos.of(profile("github-copilot", "gpt-6-luna", versatile = "gpt-6.1-terra"), null, emptyList())
+        val port = AppModelPort(info, CacheState { CacheFields.ALL }, watch = watch) { _, _ ->
+            error?.let { throw ProviderException(it) }
+            PricedResponse(ChatResponse(ChatMessage.Assistant(emptyList()), StopReason.END, Usage(input = 1, output = 1, cacheRead = 0), "gpt-6-luna"), Cost(0.0, 0.0, estimated = false, priceKnown = true, planUsage = false), RequestStyle.RESPONSES)
+        }
+        val request = ChatRequest("system", listOf(ChatMessage.User(listOf(Part.Text("hi")))), maxOutputTokens = 100)
+        suspend fun call(role: ModelRole) = runCatching { port.call(role, request, step = 1) }.exceptionOrNull()
+
+        call(ModelRole.LIGHTWEIGHT)
+        error = ProviderError.ModelUnavailable
+        assertEquals(ProviderError.ModelUnavailable, (call(ModelRole.VERSATILE) as ProviderException).error)
+        error = null
+        call(ModelRole.LIGHTWEIGHT)
+
+        assertEquals(listOf("refused VERSATILE", "answered gpt-6-luna"), seen)
     }
 
     @Test

@@ -53,7 +53,7 @@ import kotlin.random.Random
  * 5.5 and 7.1 of sub-project 7). A round of a goal needs Kestrel's accessibility service and the touch watcher: without
  * the service it cannot start, and when the watcher's window cannot be added it does not run; both end the goal as
  * [EndReason.NO_SCREEN]. "Save that as" ([RoundGuidance.Routine]) needs only the model and the routines. [models]
- * chooses the model, and a round without one ends as [EndReason.NO_PROFILE]. The settings come from the encrypted store
+ * chooses the model, and a round without one ends as [EndReason.NO_PROFILE]; [goneModel] is the sentence for a model that its provider no longer has. The settings come from the encrypted store
  * when the round starts, and Android's All-files access is asked anew ([roundFiles], D56): the mode, test mode and the owner's names, the agent-free apps with the owner's changes,
  * Android's emergency-number check and the phone apps with the default one. A round of a goal forgets the call
  * backstop's last action, gives the backstop every action of its own ([CallBackstop.acted]), its owner port is
@@ -71,6 +71,7 @@ internal class AppGoalEnvironment(
     private val customizations: RoundCustomizations,
     private val appendLog: suspend (ActivityEvent) -> Unit,
     private val models: RoundModels,
+    private val goneModel: () -> String?,
     private val watcher: TouchWatch,
     private val backstop: CallBackstop,
     private val eyes: () -> EyesPort,
@@ -233,7 +234,7 @@ internal class AppGoalEnvironment(
     private suspend fun choose(start: RoundStart, space: CustomizationSpace): RoundModels.Choice =
         models.choose(start.options, start.model, space.scriptedModel).also { choice -> if (choice is RoundModels.Choice.Model) provider = choice.port.model.providerName }
 
-    override fun sentence(report: TaskReport): String = standIn?.sentence(report) ?: AgentTexts.sentence(report, provider)
+    override fun sentence(report: TaskReport): String = standIn?.sentence(report) ?: AgentTexts.sentence(report, provider, goneModel())
 
     override fun commandEnded(pin: GuidancePin) = customizations.ended(pin)
 

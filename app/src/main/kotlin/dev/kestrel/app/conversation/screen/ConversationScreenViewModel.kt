@@ -11,12 +11,14 @@ import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.customization.SkillDrafting
 import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.providers.GoneModel
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.customization.skills.SkillChoice
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.SafetySettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -159,7 +162,16 @@ internal class ConversationScreenViewModel(private val graph: AppGraph, saved: S
     val talk: StateFlow<TalkStatus> = combine(graph.listening.state, graph.listening.sessionPhase, safety, graph.listeningNames, TalkStatus::of)
         .stateIn(viewModelScope, SharingStarted.Eagerly, TalkStatus())
 
-    /** The status line's tap: starts, pauses or resumes listening, as the Quick Settings tile does (spec 8.6). */
+    /** The default profile's models that their provider no longer has (spec 10.6), which the screen offers to replace. */
+    val goneModels: StateFlow<List<GoneModel>> = graph.providers.goneModels.ofDefault.flowOn(Dispatchers.IO)
+        .catch { error -> graph.report("Reading the models that are gone", error) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun useInstead(gone: GoneModel) {
+        viewModelScope.launch(graph.errors) { graph.providers.useInstead(gone) }
+    }
+
+    /** The menu's switch: starts, pauses or resumes listening, as the Quick Settings tile does (spec 8.6). */
     fun toggleListening() = graph.listening.send(Event.Toggle)
 
     /** The wall clock of the conversation's times, which the transcript's seconds count on. */

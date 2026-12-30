@@ -783,6 +783,7 @@ class AppGraph(context: Context) {
             customizations = roundCustomizations,
             appendLog = { logs.append(it) },
             models = roundModels,
+            goneModel = appModels::goneSentence,
             watcher = ownerSupport,
             backstop = callBackstop,
             eyes = { agentEyes },

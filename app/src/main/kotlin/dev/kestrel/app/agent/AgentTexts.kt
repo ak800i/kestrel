@@ -6,6 +6,7 @@ import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.app.providers.ProviderTexts
 import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.providers.http.ProviderError
 
 /**
  * What Kestrel says when a task ends (design D24 of sub-project 5; spec 14.5), built by code from the task's report: a
@@ -35,10 +36,14 @@ internal object AgentTexts {
     /** "I couldn't start the task." or, with a [reason], "I couldn't start the task: <reason>" (D32 item 2). */
     fun couldNotStart(reason: String? = null): String = if (reason == null) COULD_NOT_START else "I couldn't start the task: $reason"
 
-    /** The sentence that ends task [report]; [provider] names the provider in an error's sentence. */
-    fun sentence(report: TaskReport, provider: String): String = when (report.end) {
+    /**
+     * The sentence that ends task [report]; [provider] names the provider in an error's sentence, and [gone] says that its
+     * model is gone and what to use instead.
+     */
+    fun sentence(report: TaskReport, provider: String, gone: String? = null): String = when (report.end) {
         EndReason.FINISHED -> (report.sends + (report.summary ?: DONE)).joinToString(" ")
         EndReason.UNVERIFIED -> (report.sends + unverified(report.summary)).joinToString(" ")
+        EndReason.PROVIDER -> "${gone.takeIf { report.error == ProviderError.ModelUnavailable } ?: reason(report, provider)} ${done(report)}"
         else -> "${reason(report, provider)} ${done(report)}"
     }
 

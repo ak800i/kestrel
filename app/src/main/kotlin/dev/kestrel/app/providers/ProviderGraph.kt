@@ -181,6 +181,9 @@ internal class ProviderGraph(
         report,
     )
 
+    /** The models that their providers no longer have (spec 10.6). */
+    val goneModels = GoneModels({ catalog }, lists, stored)
+
     val resolver: TargetResolver by lazy {
         TargetResolver(catalog, credentials, { models(it).models }, mapOf(CatalogLoader.COPILOT to copilot))
     }
@@ -646,7 +649,14 @@ internal class ProviderGraph(
     suspend fun rename(profileId: String, name: String) = updateProfile(profileId) { it.copy(name = name) }
 
     suspend fun setModel(profileId: String, role: ModelRole, model: ProfileModel) =
-        updateProfile(profileId) { if (role == ModelRole.LIGHTWEIGHT) it.copy(lightweight = model) else it.copy(versatile = model) }
+        updateProfile(profileId) { it.withModel(role, model) }
+
+    /** The owner's tap on the model that Kestrel suggests for [gone], unless he has chosen another one meanwhile. */
+    suspend fun useInstead(gone: GoneModel) = updateProfile(gone.profileId) { profile ->
+        val chosen = profile.model(gone.role)
+        val next = gone.replacement?.takeIf { chosen.id == gone.id }?.let { chosen.withModel(it.id) } ?: chosen
+        profile.withModel(gone.role, next)
+    }
 
     suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice) = updateProfile(profileId) { it.copy(historyBudget = choice) }
 

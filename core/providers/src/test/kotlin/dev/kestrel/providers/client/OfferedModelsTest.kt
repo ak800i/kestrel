@@ -5,6 +5,7 @@ import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.discovery.DiscoveredModel
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.signin.SignInFixtures.catalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,6 +47,34 @@ class OfferedModelsTest {
         assertEquals(ToolMode.NATIVE, plan[1].toolMode)
         assertEquals(setOf(InputKind.TEXT), plan[1].input)
         assertEquals(ToolMode.JSON, noTools.single().toolMode)
+    }
+
+    // Spec 10.6: the provider's refusal counts for a model of its list and for one that only the catalog knows.
+    @Test
+    fun aModelThatTheProviderRefusedIsNotOffered() {
+        val openai = catalog.provider("openai")!!.models.first().id
+        val refused = listOf(DiscoveredModel(openai, openai, refused = true), DiscoveredModel("gpt-own", "Own", refused = true), DiscoveredModel("gpt-new", "New"))
+
+        val rows = OfferedModels.rows(catalog, "openai", "openai-api-key", refused).map { it.id }
+
+        assertEquals(listOf(false, false, true), listOf(openai, "gpt-own", "gpt-new").map { it in rows })
+    }
+
+    @Test
+    fun theSuggestionIsTheNewestOfTheSameFamilyElseTheRolesDefault() {
+        fun suggested(gone: String, vararg ids: String, role: ModelRole = ModelRole.VERSATILE, tools: Boolean? = true): String? {
+            val rows = OfferedModels.rows(catalog, "github-copilot", "github-copilot", listed(*ids.map { it to it }.toTypedArray(), tools = tools))
+            return OfferedModels.replacement(catalog, "github-copilot", role, gone, rows)?.id
+        }
+        val sonnets = arrayOf("gpt-6-luna", "claude-sonnet-5.5", "claude-sonnet-5.10", "claude-sonnet-5.6", "gpt-6.1-terra")
+
+        assertEquals("claude-sonnet-5.10", suggested("claude-sonnet-5.4", *sonnets))
+        assertEquals("the refused model itself is still in the list", "claude-sonnet-5.6", suggested("claude-sonnet-5.10", *sonnets))
+        assertEquals("gemini-4-pro", suggested("gemini-3-pro-preview", "gpt-6-luna", "gemini-4-pro"))
+        assertEquals("gpt-6.1-terra", suggested("grok-4", *sonnets))
+        assertEquals("gpt-6-luna", suggested("grok-4", *sonnets, role = ModelRole.LIGHTWEIGHT))
+        assertEquals("a model without tool calls is better than none", "gpt-old", suggested("grok-4", "gpt-old", tools = false))
+        assertEquals(null, suggested("grok-4", "grok-4"))
     }
 
     @Test

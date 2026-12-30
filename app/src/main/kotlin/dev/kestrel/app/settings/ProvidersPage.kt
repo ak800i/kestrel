@@ -865,8 +865,7 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
         val current = profile.model(role)
         val choose = { id: String ->
             picking = null
-            // Choosing a model drops the price that the owner typed for the old one.
-            if (id != current.id) setModel(role, current.copy(id = id, price = null))
+            if (id != current.id) setModel(role, current.withModel(id))
         }
         val notOffered = OfferedModels.unavailable(profile.providerId, current.id, rows)
         ModelPickerDialog(role, options, current.id, notOffered, control, onChoose = choose) { picking = null }
@@ -957,7 +956,11 @@ private fun ProfileModelSection(
 ) {
     val current = profile.model(role)
     val unavailable = OfferedModels.unavailable(profile.providerId, current.id, rows)
-    RoleModelRow(role, current.id, options.firstOrNull { it.entry.id == current.id }, unavailable, onOpen)
+    val replacement = if (unavailable) OfferedModels.replacement(data.catalog, profile.providerId, role, current.id, rows.orEmpty()) else null
+    RoleModelRow(
+        role, current.id, options.firstOrNull { it.entry.id == current.id }, unavailable,
+        replacement?.let { Replacement(it.name) { onChange(current.withModel(it.id)) } }, onOpen,
+    )
     SwitchRow(stringResource(R.string.providers_json_actions), current.jsonActions) { onChange(current.copy(jsonActions = it)) }
     if (profile.localServer != null) {
         SwitchRow(stringResource(R.string.providers_images), current.images == true) { onChange(current.copy(images = it)) }

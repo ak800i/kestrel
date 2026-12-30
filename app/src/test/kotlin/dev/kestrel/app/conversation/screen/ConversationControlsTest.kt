@@ -42,12 +42,14 @@ import dev.kestrel.app.agent.PickerModel
 import dev.kestrel.app.agent.PickerProfile
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.app.providers.GoneModel
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.GoalHold
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.cost.Price
 import dev.kestrel.providers.cost.PriceChoice
+import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.Mode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,7 +74,7 @@ class ConversationControlsTest {
     private val actions = ConversationActions(
         send = {}, speak = { taps += "speak" }, stop = {}, continueGoal = {}, cancel = {}, newConversation = {}, settings = { taps += "settings" }, past = {},
         customizations = {}, review = {}, setup = { taps += "setup" }, showApp = {}, choose = { _, _ -> }, chooseModel = { chosen = it }, openPicker = { taps += "read" },
-        toggleListening = { taps += "toggle" }, safety = { taps += "safety" },
+        toggleListening = { taps += "toggle" }, safety = { taps += "safety" }, useInstead = { taps += "use ${it.replacement?.id}" }, profiles = { taps += "profiles" },
     )
 
     private fun show(
@@ -82,6 +84,7 @@ class ConversationControlsTest {
         choices: PickerChoices = PickerChoices(),
         goalOpen: Boolean = false,
         fontScale: Float = 1f,
+        gone: List<GoneModel> = emptyList(),
     ) {
         val ui = ScreenUi(null, emptyList(), null, null, GoalControls.None, stopAndNew = goalOpen, card = null, model = model)
         compose.setContent {
@@ -89,7 +92,7 @@ class ConversationControlsTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
                 MaterialTheme {
                     Box(Modifier.requiredWidth(320.dp).testTag("screen")) {
-                        ConversationScreen(ui, "", {}, nextStep, 0, null, choices, actions, null, {}, talk = talk) { modifier, _ -> Box(modifier) }
+                        ConversationScreen(ui, "", {}, nextStep, 0, null, choices, actions, null, {}, talk = talk, gone = gone) { modifier, _ -> Box(modifier) }
                     }
                 }
             }
@@ -138,6 +141,20 @@ class ConversationControlsTest {
         compose.onNodeWithText(text(R.string.conversation_status_test_mode), substring = true).performClick()
 
         compose.onNodeWithText("${text(R.string.safety_mode_full_auto_detail)} ${text(R.string.conversation_safety_test_mode)}").assertExists()
+    }
+
+    // Spec 10.6: the screen of the failed task says which model is gone and takes the suggested one with one tap.
+    @Test
+    fun aModelThatIsGoneHasACardThatTakesItsReplacement() {
+        val model = GoneModel("p1", "Copilot", ModelRole.LIGHTWEIGHT, "gpt-old", "GPT-Old", ModelEntry("gpt-6-luna", "GPT-6 Luna"))
+        show(gone = listOf(model))
+
+        compose.onNodeWithText(text(R.string.conversation_model_gone, text(R.string.providers_lightweight), "Copilot", "GPT-Old")).assertExists()
+        assertEquals("nothing changes without a tap", emptyList<String>(), taps)
+        compose.onNodeWithText(text(R.string.providers_use_instead, "GPT-6 Luna")).performClick()
+        compose.onNodeWithText(text(R.string.conversation_model_choose)).performClick()
+
+        assertEquals(listOf("use gpt-6-luna", "profiles"), taps)
     }
 
     @Test

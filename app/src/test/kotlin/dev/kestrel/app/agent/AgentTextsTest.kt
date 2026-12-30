@@ -44,6 +44,18 @@ class AgentTextsTest {
         )
     }
 
+    // Spec 10.6: the sentence on a model that is gone stands only for that error.
+    @Test
+    fun aTaskWhoseModelIsGoneSaysWhatToUseInstead() {
+        val gone = "Copilot doesn't offer GPT-Old any more."
+
+        assertEquals("$gone I didn't change anything.", AgentTexts.sentence(TaskReport(EndReason.PROVIDER, error = ProviderError.ModelUnavailable), "Copilot", gone))
+        assertEquals(
+            "Copilot did not answer in time. I didn't change anything.",
+            AgentTexts.sentence(TaskReport(EndReason.PROVIDER, error = ProviderError.Timeout), "Copilot", gone),
+        )
+    }
+
     // A tap to a screen without a title has no words in the ledger, and it may still have changed something.
     @Test
     fun aTaskThatActedNeverSaysThatItChangedNothing() {

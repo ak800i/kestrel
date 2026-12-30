@@ -137,6 +137,23 @@ class ProfileClientTest {
         assertEquals(answer, client(copilot, transport, target = target).complete(ModelRole.LIGHTWEIGHT, request).response)
     }
 
+    // Spec 10.6: every provider's documented code for a model that does not exist, but no other refusal.
+    @Test
+    fun aProvidersOwnCodeForAMissingModelIsTold() = runTest {
+        suspend fun told(error: ProviderError) = errorOf { client(profile(), adapter({ throw ProviderException(error) })).complete(ModelRole.LIGHTWEIGHT, request) }
+        val missing = listOf(
+            ProviderError.BadRequest(404, "model_not_found"), ProviderError.BadRequest(404, "not_found_error"), ProviderError.BadRequest(404, "NOT_FOUND"),
+            ProviderError.BadRequest(404, "ResourceNotFoundException"), ProviderError.QuotaOrPolicy(403, "model_not_found"),
+        )
+        val other = listOf(
+            ProviderError.BadRequest(404, null), ProviderError.BadRequest(400, "not_found_error"), ProviderError.BadRequest(400, "invalid_request_error"),
+            ProviderError.QuotaOrPolicy(403, null),
+        )
+
+        assertEquals(missing.map { ProviderError.ModelUnavailable }, missing.map { told(it) })
+        assertEquals(other, other.map { told(it) })
+    }
+
     // Spec 22.2.6; plan 8B: a client whose roles hold another of the profile's models sends every request to that model
     // and prices it as that model, while the stored profile's roles stay as they are.
     @Test
