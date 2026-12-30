@@ -4,7 +4,7 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
-| [Voice and talking](#voice-and-talking) | 11 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
+| [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
 | [Conversations](#conversations) | 4 | Tap Stop rather than correcting a send in progress (G8). |
 | [Tasks and apps](#tasks-and-apps) | 12 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
@@ -14,7 +14,7 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **77** | Includes seven marked **To check**. |
+| **Total** | **76** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -22,7 +22,6 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 - **G2** (1.0.0) Speech is English only. There's no built-in Serbian voice or recognition. Type Serbian names, and use digits for times and numbers in Serbian routines (1.4.1).
 - **G3** (1.0.0) Noise, a TV or someone else can trigger instant commands without the agent's checks. Require verbs in settings or pause listening.
 - **G4** (1.2.0) Overheard speech can bring up “Ask Kestrel?” too often. Only test conversations measured how often. Ignore it for eight seconds or turn off the offer.
-- **G5** (1.0.0) Kokoro can speak too slowly on the A71. Choose Piper, then turn Kestrel off and on. Changing voice still needs a restart.
 - **G6** (1.3.2) Spoken requests get spoken replies even on silent. Some earbuds count as a car kit, not a headset. Allow Nearby devices and check the sound before asking anything private.
 - **G7** (1.6.0) Locking again just after unlocking may let a full report start aloud. Locking doesn't stop one already playing. Stop speech before locking.
 - **G76** (1.8.0) Serbian near the phone can sound like Kestrel's other name. “Mi kad odemo” can start “Mikado”, and “Montaža” can start “Montana”. Each did so with three of six computer voices. Pause listening while you talk to others.
@@ -131,4 +130,4 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5 (1.8.1)

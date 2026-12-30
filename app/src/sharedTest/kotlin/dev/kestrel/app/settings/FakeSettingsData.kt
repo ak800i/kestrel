@@ -177,6 +177,7 @@ internal class FakeSettingsData : SettingsData {
         tryFailure?.let { throw it }
     }
 
+    override val voicePending = MutableStateFlow(false)
     override val kokoroFailed = MutableStateFlow(false)
     override val kokoroSlow = MutableStateFlow<Float?>(null)
 

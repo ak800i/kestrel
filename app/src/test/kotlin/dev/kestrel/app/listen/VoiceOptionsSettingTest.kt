@@ -1,5 +1,7 @@
 package dev.kestrel.app.listen
 
+import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.voice.ModelsNotReadyException
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceChoice
@@ -278,6 +280,28 @@ class VoiceOptionsSettingTest {
         assertFalse(forgetsKokoroSpeed(stored = kokoro, chosen = kokoro.faster()))
         assertFalse(forgetsKokoroSpeed(stored = kokoro, chosen = piper))
         assertFalse(forgetsKokoroSpeed(stored = piper, chosen = piper.faster()))
+    }
+
+    // Section 8.2: the open session loaded its voice when it opened, so a new voice needs it to load again; a speed does not.
+    @Test
+    fun aNewVoiceIsStoredBeforeTheSessionLoadsItAndANewSpeedNeedsNoLoad() = runTest {
+        val settings = MemorySettings.store()
+        val kokoro = VoiceOptionsSetting(VoiceChoice.KOKORO)
+        val loaded = mutableListOf<VoiceChoice>()
+        suspend fun choose(chosen: VoiceOptionsSetting) {
+            settings.storeVoice(chosen) { loaded += runBlocking { settings.get(SettingKeys.VOICE).voice } }
+        }
+
+        settings.set(SettingKeys.KOKORO_SPEED, KokoroSpeed("tts-kokoro/model.onnx", 5L, 1.8f))
+        choose(kokoro)
+        assertEquals(KokoroSpeed(), settings.get(SettingKeys.KOKORO_SPEED))
+        choose(kokoro.faster())
+        assertEquals(listOf(VoiceChoice.KOKORO), loaded)
+        choose(kokoro.faster())
+        choose(kokoro.copy(voice = VoiceChoice.PIPER))
+        choose(kokoro.copy(voice = VoiceChoice.PIPER))
+
+        assertEquals(listOf(VoiceChoice.KOKORO, VoiceChoice.KOKORO, VoiceChoice.PIPER), loaded)
     }
 
     @Test

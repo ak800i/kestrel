@@ -1,5 +1,7 @@
 package dev.kestrel.app.listen
 
+import dev.kestrel.app.SettingKeys
+import dev.kestrel.privacy.settings.SettingsStore
 import dev.kestrel.voice.ModelsNotReadyException
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceChoice
@@ -51,11 +53,24 @@ data class KokoroSpeed(val model: String = "", val installed: Long = 0L, val fac
 
 /**
  * Whether storing [chosen] over [stored] forgets Kokoro's stored speed (plan 2E): choosing Kokoro, also with a tap on its
- * row while it is chosen, forgets it, so that Kokoro's next start measures it again; "Slower" and "Faster" change only the
+ * row while it is chosen, forgets it, so that Kokoro's next load measures it again; "Slower" and "Faster" change only the
  * speed and keep the measure.
  */
 internal fun forgetsKokoroSpeed(stored: VoiceOptionsSetting, chosen: VoiceOptionsSetting): Boolean =
     chosen.voice == VoiceChoice.KOKORO && (stored.voice != VoiceChoice.KOKORO || chosen == stored)
+
+/**
+ * Stores [chosen], and calls [renew] when the open voice session has to load its voice again for it (section 8.2): for
+ * another voice, and for a Kokoro whose speed is forgotten, so that it is measured again. The session reads the speed
+ * itself, at each reply.
+ */
+internal suspend fun SettingsStore.storeVoice(chosen: VoiceOptionsSetting, renew: () -> Unit) {
+    val stored = get(SettingKeys.VOICE)
+    val measureAgain = forgetsKokoroSpeed(stored, chosen)
+    if (measureAgain) set(SettingKeys.KOKORO_SPEED, KokoroSpeed())
+    set(SettingKeys.VOICE, chosen)
+    if (measureAgain || chosen.voice != stored.voice) renew()
+}
 
 /**
  * Whether [kokoro] is too slow on this phone (design spec, sections 5.3 and 8.2): from [stored] when it is the measure of
