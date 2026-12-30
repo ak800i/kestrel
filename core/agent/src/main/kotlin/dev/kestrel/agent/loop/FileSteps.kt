@@ -1,7 +1,6 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
-import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Apk
 import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.DataField
@@ -168,7 +167,7 @@ internal class FileSteps(private val run: TaskRun) {
             is Launches.Launch.Go -> checked.launch
         }
         val before = run.fresh()
-        val opened = run.launches.open(launch)
+        val opened = run.acting(changes = true) { run.launches.open(launch) }
         if (!opened.done) return Shown.Not(failed(call, opened.reason ?: DataSteps.NOT_OPENED))
         val shown = run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, before)
         val after = run.fresh()
@@ -177,15 +176,8 @@ internal class FileSteps(private val run: TaskRun) {
     }
 
     // Runs [change], which the owner agreed to or his mode allows; the ledger's [line] and so the report name it.
-    private suspend fun change(call: AgentCall.OnFiles, line: String, change: suspend () -> DataResult): Done {
-        lateinit var result: DataResult
-        run.acting(changes = true) {
-            result = change()
-            ActionOutcome(done = result is DataResult.Ok)
-        }
-        if (result is DataResult.Ok) run.ledger.add(line)
-        return result(call, result)
-    }
+    private suspend fun change(call: AgentCall.OnFiles, line: String, change: suspend () -> DataResult): Done =
+        result(call, run.changing(line, { it is DataResult.Ok }, change))
 
     private fun moved(item: FileItem, target: FileItem): String =
         if (item.folder == target.folder) "renamed ${shown(item.name)} to ${shown(target.name)}" else "moved ${shown(item.name)} to ${place(target.folder)}${if (item.name == target.name) "" else " as ${shown(target.name)}"}"

@@ -9,6 +9,7 @@ import dev.kestrel.agent.guidance.MemoryOutcome
 import dev.kestrel.agent.guidance.MemoryRecall
 import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.safety.Category
@@ -69,7 +70,7 @@ internal class MemorySteps(private val run: TaskRun) {
         val outcome = MemoryDialogue.ask(
             change,
             check = { run.recalled(null) { writes.check(it) } },
-            apply = { run.recalled(null) { writes.apply(it, MemoryAuthor.KESTREL) } },
+            apply = { ready -> run.changing(MemoryTexts.did(ready), { it is MemoryWrite.Done }) { run.recalled(null) { writes.apply(ready, MemoryAuthor.KESTREL) } } },
         ) { question, editable -> run.talk.ask(run.spokenWhole(question), AnswerKind.memory(editable)) }
         return when (outcome) {
             is MemoryOutcome.Written -> written(call, outcome)

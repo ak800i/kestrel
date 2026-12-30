@@ -90,6 +90,12 @@ object Tools {
      */
     val ACTING: Set<String> = WITH_CATEGORY + setOf(BACK, HOME, OPEN_APP, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS)
 
+    /**
+     * The tools whose own call changes something that stays, without a tap on the screen (spec 14.5): the run counts as one
+     * that acted from the call's start, its report names the change, and a `finish` may cite the step (spec 11.8).
+     */
+    val LASTING: Set<String> = setOf(MEMORY, SET_ALARM, SET_TIMER, MEDIA_CONTROL, ADD_CONTACT, DELETE_CONTACT, MOVE_FILE, DELETE_FILE)
+
     /** The tools that act on the screen or read it, as `finish` does to check its evidence: they need the task's own screen (section 11.7). */
     val NEEDS_SCREEN: Set<String> = ACTING + setOf(WAIT, LOOK_CLOSER, FINISH)
 

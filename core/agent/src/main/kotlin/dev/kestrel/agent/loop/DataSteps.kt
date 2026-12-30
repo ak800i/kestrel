@@ -102,7 +102,7 @@ internal class DataSteps(private val run: TaskRun) {
             val address = (call as? AgentCall.WebFetch)?.let { (resultAddress ?: it.address).substringBefore('#') }
             texts[address]?.let { return page(call, it) }
             val front = ScreenTree.frontWindow(before)?.packageName
-            val result = runAllowed(call, front) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } ?: return Done(call.tool, Outcome.PermissionRefused)
+            val result = runAllowed(call, front) { made(call) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } } ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
             if (result is DataResult.Text) {
                 val text = withContext(Dispatchers.Default) { LongText(result, run.redactor, run.quoting) }
@@ -136,7 +136,7 @@ internal class DataSteps(private val run: TaskRun) {
                     }
                     null -> {
                         // A refusal, such as the evaluation's clock policy's, names itself (plan 9C, Task 22).
-                        val opened = run.launches.open(launch)
+                        val opened = run.acting(changes = true) { run.launches.open(launch) }
                         if (!opened.done) return Done(call.tool, Outcome.Failed(opened.reason ?: NOT_OPENED), detail = detail(call))
                     }
                 }
@@ -161,6 +161,11 @@ internal class DataSteps(private val run: TaskRun) {
             )
         }
     }
+
+    // Runs [tool], which for a tool that changes something itself ([Tools.LASTING]) acts from its start; one that opens a screen
+    // acts only once that screen opens.
+    private suspend fun made(call: AgentCall, tool: suspend () -> DataResult?): DataResult? =
+        if (call.tool in Tools.LASTING) run.changing(line = null, { it is DataResult.Ok && !unchanged(call, it) }, tool) else tool()
 
     // add_contact adds nothing when the contact already has that number, and the report must not say it did.
     private fun unchanged(call: AgentCall, ok: DataResult.Ok): Boolean = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }

@@ -1328,6 +1328,19 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         return outcome
     }
 
+    /**
+     * Runs [change], which Kestrel's own code makes without a tap on the screen (spec 14.5): the run [acted] from its start,
+     * because a stop can cut the wait for its answer, and once [made] says that it was made, the ledger has its [line].
+     */
+    suspend fun <T> changing(line: String?, made: (T) -> Boolean, change: suspend () -> T): T {
+        val results = mutableListOf<T>()
+        acting(changes = true) {
+            results += change()
+            ActionOutcome(done = made(results.single()))
+        }
+        return results.single().also { if (made(it)) line?.let(ledger::add) }
+    }
+
     /** The command reads its [memory] so from now on, after its own change of it (spec 22.5.2), also what of it enters later. */
     fun memoryChanged(memory: List<MemoryFile>) {
         this.memory.changed(memory)

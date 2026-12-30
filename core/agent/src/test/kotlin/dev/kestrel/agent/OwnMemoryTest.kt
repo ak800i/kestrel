@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.MemoryEffect
@@ -15,6 +16,10 @@ import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -22,7 +27,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A task whose work is a change of the owner's memory (spec 11.8 and 22.5.2): it reads the change back and finishes by it. */
+/** A task whose work is a change of the owner's memory (spec 11.8, 14.5 and 22.5.2): it reads the change back, finishes by it and reports it. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OwnMemoryTest {
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
 
@@ -162,5 +168,33 @@ class OwnMemoryTest {
         harness.run("Remember the lamp")
 
         assertEquals(listOf(0), harness.guidance.uses.recorded.single().entries.map { it.index })
+    }
+
+    @Test
+    fun theReportNamesEachChangeWithoutItsContent() = runTest {
+        val harness = harness(
+            add("lamp = blue"), memory("action" to "change", "entry" to "lamp = blue", "replacement" to "lamp = green"),
+            memory("action" to "remove", "entry" to "lamp = green"), stop,
+        )
+
+        val report = harness.run("Remember the lamp")
+
+        assertEquals(listOf("saved a note to your memory", "changed an entry of your memory", "removed an entry from your memory"), report.ledger)
+        assertEquals(report.ledger, harness.goal.traces.filterIsInstance<TraceEntry.Did>().map { it.line })
+        assertTrue(report.acted)
+    }
+
+    // The store can have the entry already when "stop" cuts the wait for its answer.
+    @Test
+    fun aStopWhileTheEntryIsWrittenCountsAsActed() = runTest {
+        val harness = harness(add("lamp = blue"), stop)
+        harness.guidance.writes.onApply = { CompletableDeferred<Unit>().await() }
+        val run = launch { harness.run("Remember the lamp") }
+        runCurrent()
+
+        run.cancel(TaskCancellation(EndReason.CANCELLED))
+        run.join()
+
+        assertTrue(harness.reports.single().acted)
     }
 }

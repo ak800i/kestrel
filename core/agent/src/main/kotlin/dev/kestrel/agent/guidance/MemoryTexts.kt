@@ -57,6 +57,13 @@ object MemoryTexts {
         is MemoryEffect.Remove -> "Removed: ${ScreenText.quoteWhole(ready.shown)}"
     }
 
+    /** The report's line for the change [ready] (spec 14.5), without a word of the entry. */
+    fun did(ready: MemoryCheck.Ready): String = when (ready.effect) {
+        MemoryEffect.Add -> "saved a note to your memory"
+        is MemoryEffect.Replace -> "changed an entry of your memory"
+        is MemoryEffect.Remove -> "removed an entry from your memory"
+    }
+
     /** The `memory` tool's result for a refusal of Kestrel's code. */
     fun refused(reason: MemoryRefusal): String = "Not changed: ${reason.reason}."
 }

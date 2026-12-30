@@ -140,7 +140,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 is AlarmPlan.Passed -> Result.NotSet(Outcome.Failed(AlarmPlan.passed(call, plan, at.toLocalDate())))
                 is AlarmPlan.OnDate -> Result.NotSet(Outcome.Failed(notOnDate(ClockAlarm(asked.time, call.label, plan.date, plan.next, at.toLocalDate()))))
                 is AlarmPlan.Intent ->
-                    if (run.launches.open(launch).done) Result.Set(line(asked.line(plan, at), call.label), front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
+                    if (run.acting(changes = true) { run.launches.open(launch) }.done) Result.Set(line(asked.line(plan, at), call.label), front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
             }
         }
         if (!registered.canCheck) {
@@ -183,7 +183,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             if (operation == null) return notSet(EvaluationClockPolicy.REFUSAL)
         }
         val shown = run.fresh()
-        if (!run.launches.open(launch, operation).done) return notSet(DataSteps.NOT_OPENED)
+        if (!run.acting(changes = true) { run.launches.open(launch, operation) }.done) return notSet(DataSteps.NOT_OPENED)
         if (plan is AlarmPlan.Intent) {
             var stop: String? = null
             val result = if (app.verifyIntent) {
