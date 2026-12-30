@@ -12,7 +12,9 @@ import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.engine.PastDeletion
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSettings
+import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.LogEntry
 import dev.kestrel.privacy.logs.NetworkEvent
@@ -189,9 +191,20 @@ internal class FakeSettingsData : SettingsData {
         commandOptions.value = options
     }
 
-    override suspend fun activityLog() = activity
+    override suspend fun activityLog(limit: Int) = activity.take(limit)
 
-    override suspend fun networkLog() = network
+    override suspend fun networkLog(limit: Int) = network.take(limit)
+
+    override suspend fun taskRequests(tasks: Map<String, Long>): Map<String, String> = tasks.mapNotNull { (task, at) ->
+        val finder = RequestFinder(task)
+        activity.filter { it.timestampMillis <= at }.all(finder::visit)
+        finder.request?.let { task to it }
+    }.toMap()
+
+    override var openTask: GoalPhase? = null
+    var conversation: ConversationId? = null
+
+    override suspend fun conversationAt(startedAt: Long): ConversationId? = conversation
 
     override val logChanges = MutableStateFlow(0L)
 

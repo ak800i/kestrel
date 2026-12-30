@@ -23,7 +23,9 @@ import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.engine.PastDeletion
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSettings
+import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.LogEntry
 import dev.kestrel.privacy.logs.NetworkEvent
@@ -93,9 +95,23 @@ interface SettingsData {
 
     suspend fun setCommandOptions(options: CommandOptions)
 
-    suspend fun activityLog(): List<LogEntry<ActivityEvent>>
+    /** The newest [limit] entries of the activity log, newest first. */
+    suspend fun activityLog(limit: Int): List<LogEntry<ActivityEvent>>
 
-    suspend fun networkLog(): List<LogEntry<NetworkEvent>>
+    /** The newest [limit] entries of the network log, newest first. */
+    suspend fun networkLog(limit: Int): List<LogEntry<NetworkEvent>>
+
+    /**
+     * The owner's request of each task of [tasks], by the task's ID, given with the time of one of its network requests; a
+     * task whose request the activity log does not hold is left out.
+     */
+    suspend fun taskRequests(tasks: Map<String, Long>): Map<String, String> = emptyMap()
+
+    /** How the open task stands now, or null without one, so that the log's newest task is not taken for one that was cut off. */
+    val openTask: GoalPhase? get() = null
+
+    /** The conversation in which the task that began at [startedAt] was asked for, or null when it is not kept any more. */
+    suspend fun conversationAt(startedAt: Long): ConversationId? = null
 
     /** Changes with each write or deletion of the logs, so that a log page reads them again (design D14 of sub-project 6). */
     val logChanges: Flow<Long>
@@ -400,9 +416,21 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
         graph.scope.launch(start = CoroutineStart.UNDISPATCHED) { writes.withLock { change() } }.join()
     }
 
-    override suspend fun activityLog() = graph.logs.activity()
+    override suspend fun activityLog(limit: Int) = graph.logs.activity(limit)
 
-    override suspend fun networkLog() = graph.logs.network()
+    override suspend fun networkLog(limit: Int) = graph.logs.network(limit)
+
+    override suspend fun taskRequests(tasks: Map<String, Long>): Map<String, String> = buildMap {
+        for ((task, at) in tasks) {
+            val finder = RequestFinder(task)
+            graph.logs.activityBack(at, finder::visit)
+            finder.request?.let { put(task, it) }
+        }
+    }
+
+    override val openTask: GoalPhase? get() = graph.conversations.view.value.goal
+
+    override suspend fun conversationAt(startedAt: Long): ConversationId? = graph.pastConversations.at(startedAt)
 
     override val logChanges: Flow<Long> = graph.logs.changes
 

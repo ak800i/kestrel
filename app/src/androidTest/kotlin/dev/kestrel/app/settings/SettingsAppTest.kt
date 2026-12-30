@@ -367,7 +367,8 @@ class SettingsAppTest {
     @Test
     fun theLogPagesShowTheirEntries() {
         data.activity = listOf(
-            LogEntry(2, 2_000, ActivityEvent(ActivityKind.ACTION, "Tapped Send", taskId = "task-1")),
+            LogEntry(3, 3_000, ActivityEvent(ActivityKind.ACTION, STEP, taskId = "task-1")),
+            LogEntry(2, 2_000, ActivityEvent(ActivityKind.NOTE, "request: Send it to Ana", taskId = "task-1")),
             LogEntry(1, 1_000, ActivityEvent(ActivityKind.NOTE, "Started")),
         )
         data.network = listOf(
@@ -378,15 +379,20 @@ class SettingsAppTest {
         show(NOTHING_SET_UP)
 
         openFromHome(R.string.settings_activity_log)
-        compose.onNodeWithText("Tapped Send").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.log_task, "task-1")).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.log_kind_note)).assertIsDisplayed()
+        compose.onNodeWithText("Started").assertIsDisplayed()
+        compose.onAllNodesWithText("Tapped \"Send\"").assertCountEquals(0)
+        compose.onNodeWithText("Send it to Ana", substring = true).performClick()
+        compose.onNodeWithText("Tapped \"Send\"").performClick()
+        compose.onNodeWithText(STEP).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.log_task_exported, "task-1")).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.settings_back)).performClick()
 
         openFromHome(R.string.settings_network_log)
+        openContact(ContactPurpose.PROVIDER, 2)
+        openContact(ContactPurpose.MODELS, 1)
         compose.onNodeWithText("POST api.example.com/v1/chat").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.log_network_status, 200)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.log_outcome_completed)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.log_outcome_completed), substring = true).assertIsDisplayed()
         val sizes = text(
             R.string.log_network_sizes_in,
             Formatter.formatShortFileSize(compose.activity, 2_048),
@@ -394,8 +400,8 @@ class SettingsAppTest {
             text(R.string.log_network_millis, 350L),
         )
         compose.onNodeWithText(sizes).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.log_outcome_running)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.log_outcome_unfinished)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.log_outcome_running), substring = true).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.log_outcome_unfinished), substring = true).assertIsDisplayed()
         // The running and the unfinished request were not measured, so only the completed one says what it sent.
         compose.onAllNodesWithText(sentPrefix(), substring = true).assertCountEquals(1)
         compose.onNodeWithText(text(R.string.logs_export)).performClick()
@@ -409,13 +415,14 @@ class SettingsAppTest {
         data.network = listOf(LogEntry(1, 1_000, running))
         show(NOTHING_SET_UP)
         openFromHome(R.string.settings_network_log)
-        compose.onNodeWithText(text(R.string.log_outcome_running)).assertIsDisplayed()
+        openContact(ContactPurpose.PROVIDER, 1)
+        compose.onNodeWithText(text(R.string.log_outcome_running), substring = true).assertIsDisplayed()
 
         data.network = listOf(LogEntry(1, 1_000, running.copy(requestBytes = 2_048, responseBytes = 512, status = 200, outcome = NetworkOutcome.COMPLETED, durationMillis = 12_345)))
         data.logChanges.value++
 
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.log_outcome_completed)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodesWithText(text(R.string.log_outcome_running)).assertCountEquals(0)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.log_outcome_completed), substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(text(R.string.log_outcome_running), substring = true).assertCountEquals(0)
         val sizes = text(
             R.string.log_network_sizes_in,
             Formatter.formatShortFileSize(compose.activity, 2_048),
@@ -423,6 +430,13 @@ class SettingsAppTest {
             text(R.string.log_network_seconds, 12L),
         )
         compose.onNodeWithText(sizes).assertIsDisplayed()
+    }
+
+    /** Shows the single requests of the network log's one row for [purpose], which holds [count]. */
+    private fun openContact(purpose: ContactPurpose, count: Int) {
+        val row = text(R.string.log_contact, purpose.words, NetworkWords.requests(count))
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(row, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(row, substring = true).performClick()
     }
 
     /** The start of the sizes line, before its first size. */
@@ -1079,6 +1093,7 @@ class SettingsAppTest {
     }
 
     private companion object {
+        const val STEP = "tap: Result (step 1): tapped \"Send\" (Button) → another screen. (430 ms)"
         val VOICE = Model("tts", Engine.TTS, "Voice", "MIT", "https://example.org", emptyList())
         val SPEECH = Model("asr", Engine.ASR, "Speech", "CC-BY-4.0", "https://example.org", emptyList())
         val READY_VOICE = ModelStatus(VOICE, emptyList(), emptyList())

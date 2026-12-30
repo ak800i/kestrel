@@ -251,7 +251,7 @@ function Read-TestData {
     Open-Page 'PROVIDERS'
     $providers = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text (Get-UpgradeProfileTitle)) -and (Test-UpgradeModelsShown $screen) }
     # The whole log (Test-UpgradeLogEntry), whose newest entries come first.
-    $log = Wait-UpgradeValue { Open-Page 'NETWORK_LOG'; , @(Read-ScrolledPage) } { param($dumps) Test-UpgradeLogEntry $dumps } 20
+    $log = Wait-UpgradeValue { Open-Page 'NETWORK_LOG'; , @(Read-NetworkLog) } { param($dumps) Test-UpgradeLogEntry $dumps } 20
     [pscustomobject]@{
         TestMode = $testMode
         Profile = ([bool](Get-UiNodeCentre -Dump $providers -Text 'vLLM') -or [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle)))
@@ -338,6 +338,24 @@ function Read-ScrolledPage([int]$Swipes = 15) {
         $dump = Read-StableScreen
         if ($dump -ceq $dumps[$dumps.Count - 1]) { break }
         $dumps.Add($dump)
+    }
+    , $dumps.ToArray()
+}
+
+# The network log's page from its top to its end (Read-ScrolledPage), with the first row of each screen that stands for the
+# requests for a profile's models opened (Find-UpgradeModelsRow), until the profile's check shows.
+function Read-NetworkLog([int]$Swipes = 15) {
+    $dumps = [System.Collections.Generic.List[string]]::new()
+    for ($i = 0; $i -le $Swipes; $i++) {
+        $dump = Read-StableScreen
+        if ($dumps.Count -and $dump -ceq $dumps[$dumps.Count - 1]) { break }
+        $dumps.Add($dump)
+        $row = Find-UpgradeModelsRow $dump
+        if ($row -and -not (Test-UpgradeLogEntry $dump)) {
+            Invoke-Tap $row
+            $dumps.Add((Read-StableScreen))
+        }
+        if ((Test-UpgradeLogEntry $dumps.ToArray()) -or -not (Invoke-PageScroll $dumps[$dumps.Count - 1])) { break }
     }
     , $dumps.ToArray()
 }

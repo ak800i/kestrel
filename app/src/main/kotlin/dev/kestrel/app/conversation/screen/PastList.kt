@@ -33,17 +33,20 @@ internal object PastList {
      * [rows] by their days in [zone], in their order: "Today", "Yesterday", "Friday, 27 November", and with the year when it is
      * not that of [nowWall].
      */
-    fun days(rows: List<PastRow>, zone: ZoneId, nowWall: Long): List<PastDay> {
-        fun day(wall: Long): LocalDate = Instant.ofEpochMilli(wall).atZone(zone).toLocalDate()
-        val today = day(nowWall)
-        return rows.groupBy { day(it.atWall) }.map { (day, own) ->
-            val title = when {
-                day == today -> "Today"
-                day == today.minusDays(1) -> "Yesterday"
-                day.year == today.year -> ConversationTexts.day(own.first().atWall, zone)
-                else -> ConversationTexts.date(own.first().atWall, zone)
-            }
-            PastDay(title, own)
+    fun days(rows: List<PastRow>, zone: ZoneId, nowWall: Long): List<PastDay> =
+        rows.groupBy { day(it.atWall, zone) }.values.map { own -> PastDay(dayTitle(own.first().atWall, zone, nowWall), own) }
+
+    /** The title of the day of [wall], as [days] words it, also for the pages of the logs. */
+    fun dayTitle(wall: Long, zone: ZoneId, nowWall: Long): String {
+        val day = day(wall, zone)
+        val today = day(nowWall, zone)
+        return when {
+            day == today -> "Today"
+            day == today.minusDays(1) -> "Yesterday"
+            day.year == today.year -> ConversationTexts.day(wall, zone)
+            else -> ConversationTexts.date(wall, zone)
         }
     }
+
+    fun day(wall: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(wall).atZone(zone).toLocalDate()
 }

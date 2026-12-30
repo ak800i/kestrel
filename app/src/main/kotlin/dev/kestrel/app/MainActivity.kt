@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.customization.screen.CustomizationsActivity
 import dev.kestrel.app.providers.AndroidLocalNetworkAccess
 import dev.kestrel.app.settings.ModelCheck
@@ -52,7 +53,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) follow(intent)
         setKestrelContent {
             status?.let {
-                SettingsApp(it, data, ::perform, ::checkModels, pageRequest) {
+                SettingsApp(it, data, ::perform, ::checkModels, pageRequest, { id -> startActivity(ConversationActivity.at(this, id)) }) {
                     exportLogs.launch("kestrel-logs-${LocalDate.now()}.json")
                 }
             }
