@@ -105,7 +105,7 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 - **G60** (1.4.0) The page reader's network restrictions were checked on one Android 17 emulator, not on Android 13 or the A71.
 - **G61** (1.5.1) The smaller signed build still needs a real arm64 phone test, including reading screens, web pages and speech.
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
-- **G63** (1.7.0) Checking GitHub worked, but installing a newer release through Kestrel hasn't been tried. Neither have mobile data, Android 13, voice updates or Samsung's installer on a phone.
+- **G63** (1.7.0) Kestrel updated itself from 1.7.0 to 1.7.1 on an emulator. A real phone, mobile data, Android 13, updates by voice and Samsung's installer haven't been tried.
 
 </details>
 
