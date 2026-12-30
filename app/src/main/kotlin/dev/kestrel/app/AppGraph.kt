@@ -127,6 +127,7 @@ import dev.kestrel.app.listen.ScreenTurns
 import dev.kestrel.app.listen.Session
 import dev.kestrel.app.listen.SessionListener
 import dev.kestrel.app.listen.SessionPhase
+import dev.kestrel.app.listen.SessionRenewal
 import dev.kestrel.app.listen.SettingsOpener
 import dev.kestrel.app.listen.StopReason
 import dev.kestrel.app.listen.StoredMode
@@ -782,6 +783,7 @@ class AppGraph(context: Context) {
             customizations = roundCustomizations,
             appendLog = { logs.append(it) },
             models = roundModels,
+            goneModel = appModels::goneSentence,
             watcher = ownerSupport,
             backstop = callBackstop,
             eyes = { agentEyes },
@@ -1265,7 +1267,7 @@ class AppGraph(context: Context) {
                         // The labels on the screen before each utterance, from the newest snapshot (section 8.3).
                         screenWords = { screenLabels.words() },
                         names = called,
-                        // The owner's voice, read at each start, so that a change counts from the next one, and his speed at
+                        // The owner's voice, read at each start, which a change brings about ([voiceRenewal]), and his speed at
                         // each reply.
                         // The page "Voice and speech" says when Kokoro did not load or was too slow.
                         // With the session's one check of the models (section 8.10). Kokoro's one-time
@@ -1387,6 +1389,9 @@ class AppGraph(context: Context) {
             report = reportFailure,
         )
     }
+
+    /** Lets a new choice of the voice count by itself (sections 8.2 and 8.3). */
+    internal val voiceRenewal: SessionRenewal by lazy { SessionRenewal(scope, listening::reopen) }
 
     /**
      * The launcher's apps that "open X" chooses from (design spec, section 9.5): one list for the routing of the instant

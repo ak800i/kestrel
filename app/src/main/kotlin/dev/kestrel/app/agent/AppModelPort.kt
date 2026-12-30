@@ -15,21 +15,38 @@ import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.client.ModelEntries
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.discovery.DiscoveredModel
+import dev.kestrel.providers.http.ProviderError
+import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.styles.DefaultReasoning
 import java.util.concurrent.ConcurrentHashMap
 
+/** What the answers to a task's requests say about its models (spec 10.6). */
+internal interface ModelWatch {
+    /** The provider does not have the model of [role]. */
+    suspend fun refused(role: ModelRole)
+
+    suspend fun answered(modelId: String)
+
+    object None : ModelWatch {
+        override suspend fun refused(role: ModelRole) = Unit
+
+        override suspend fun answered(modelId: String) = Unit
+    }
+}
+
 /**
  * The default profile's two models for one task (design D1, D5 and D7 of sub-project 5): [complete] is the profile's
  * `ProfileClient.complete`, and [search] gives its web search. Each call carries the cache fields that [cache] gives for the role's model, and its answer
- * tells [cache] whether the explicit Responses mode worked.
+ * tells [cache] whether the explicit Responses mode worked, and [watch] whether the provider still has the model.
  */
 internal class AppModelPort(
     override val model: ModelInfo,
     private val cache: CacheState,
     private val search: suspend () -> ProviderSearch? = { null },
+    private val watch: ModelWatch = ModelWatch.None,
     private val complete: suspend (ModelRole, ChatRequest) -> PricedResponse,
 ) : ModelPort {
     override suspend fun webSearch(): ProviderSearch? = search()
@@ -37,7 +54,13 @@ internal class AppModelPort(
     override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
         val id = (if (role == ModelRole.LIGHTWEIGHT) model.lightweight else model.versatile).id
         val fields = cache.fields(id)
-        val answer = complete(role, request.copy(cacheFields = fields))
+        val answer = try {
+            complete(role, request.copy(cacheFields = fields))
+        } catch (e: ProviderException) {
+            if (e.error == ProviderError.ModelUnavailable) watch.refused(role)
+            throw e
+        }
+        watch.answered(id)
         cache.answered(id, step, fields, answer.response.usage)
         return answer
     }

@@ -30,6 +30,8 @@ import dev.kestrel.app.R
 import dev.kestrel.app.clockForm
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.app.conversation.markdown.MarkdownView
+import dev.kestrel.app.conversation.markdown.askedLinks
+import dev.kestrel.app.conversation.markdown.openInBrowser
 import dev.kestrel.app.dateAndTime
 import dev.kestrel.app.update.Release
 import dev.kestrel.app.update.UpdateProblem
@@ -137,7 +139,7 @@ private fun Work(updates: UpdatesView, data: SettingsData, installerAllowed: Boo
     }
 }
 
-/** A release's notes behind a tap, drawn as the conversation's Markdown is. A link shows its address and opens nothing. */
+/** A release's notes behind a tap, drawn as the conversation's Markdown is; a link asks before a browser opens it, as there. */
 @Composable
 private fun Notes(release: Release) {
     if (release.notes.isBlank()) return
@@ -145,5 +147,6 @@ private fun Notes(release: Release) {
     TextButton(onClick = { open = !open }) {
         Text(if (open) stringResource(R.string.updates_new_hide) else stringResource(R.string.updates_new, release.version))
     }
-    if (open) MarkdownView(remember(release.notes) { MarkdownBlocks.parse(release.notes) }, onLink = {})
+    val context = LocalContext.current
+    if (open) MarkdownView(remember(release.notes) { MarkdownBlocks.parse(release.notes) }, askedLinks { address -> openInBrowser(context, address) })
 }

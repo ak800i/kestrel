@@ -481,7 +481,8 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScenario -From '1.6.1' -To '1.7.0' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.7.0' -To '1.7.1' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.7.1' -To '1.8.0' | Should -BeExactly 'customizations'
-        Get-UpgradeScenario -From '1.8.0' -To '1.8.1' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.8.0' -To '1.8.1' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.8.1' -To '1.8.2' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeNullOrEmpty
     }
 

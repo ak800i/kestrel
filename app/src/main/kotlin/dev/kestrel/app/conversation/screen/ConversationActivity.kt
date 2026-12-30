@@ -61,7 +61,7 @@ class ConversationActivity : ComponentActivity() {
         setKestrelContent {
             val reviewCount by graph.reviewCount.collectAsState()
             CompositionLocalProvider(LocalScreenshotsAllowed provides graph.screenshotsAllowed) {
-                ConversationApp(screen, nextStep?.let(::stepTitle), ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
+                ConversationApp(screen, nextStep?.let(::stepTitle), ::openSettings, ::openPage, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
                     moveTaskToBack(true)
                 }
             }
@@ -122,8 +122,8 @@ class ConversationActivity : ComponentActivity() {
         CustomizationsActivity.open(this, reference)
     }
 
-    private fun openChecklist() {
-        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PAGE, SettingsPage.CHECKLIST.name))
+    private fun openPage(page: SettingsPage) {
+        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PAGE, page.name))
     }
 
     // The banner names the first step of the setup checklist that is to do or needs attention, as the settings' checklist reads it.

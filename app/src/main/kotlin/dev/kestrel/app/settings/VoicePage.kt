@@ -18,7 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.VoiceOptionsSetting
@@ -37,7 +40,7 @@ private const val KOKORO_MODEL_ID = "tts-kokoro"
  * The page "Voice and speech" (design spec, sections 8.2 and 15): the voice, Piper or Kokoro, the speed, and "Try it",
  * which speaks a fixed sentence with the choice on the page. Kokoro can be chosen only while its files are on the phone
  * and intact, as [status] says, and the page says when Kokoro did not load the last time that Kestrel turned on. A new
- * voice counts from the next time that Kestrel turns on, and a new speed at once. The sample has no keyword and no command, because Kestrel's
+ * voice counts by itself once nothing needs the open session, which the page says until then, and a new speed at once. The sample has no keyword and no command, because Kestrel's
  * own listening hears it, and its echo filter knows the sample only when the voice session speaks it, with its own
  * voice.
  */
@@ -46,6 +49,7 @@ internal fun VoicePage(data: SettingsData, status: SetupStatus, onAction: (Setup
     val stored by data.voiceOptions.collectAsState(initial = null)
     val kokoroFailed by data.kokoroFailed.collectAsState(initial = false)
     val kokoroSlow by data.kokoroSlow.collectAsState(initial = null)
+    val pending by data.voicePending.collectAsState(initial = false)
     val scope = rememberCoroutineScope()
     // The options as this page wrote them last, so that a second change builds on the first before the store reports it.
     var written by remember { mutableStateOf<VoiceOptionsSetting?>(null) }
@@ -75,6 +79,7 @@ internal fun VoicePage(data: SettingsData, status: SetupStatus, onAction: (Setup
     VoiceRow(stringResource(R.string.voice_kokoro), current.voice == VoiceChoice.KOKORO, enabled = kokoroReady) {
         change(current.copy(voice = VoiceChoice.KOKORO))
     }
+    if (pending) Text(stringResource(R.string.voice_soon), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
     when {
         kokoro == null || kokoro.ready -> Unit
         kokoro.absent -> Text(stringResource(R.string.voice_kokoro_missing), style = MaterialTheme.typography.bodySmall)
@@ -125,7 +130,7 @@ internal fun VoicePage(data: SettingsData, status: SetupStatus, onAction: (Setup
     }
     if (failed) Text(stringResource(R.string.voice_try_failed), style = MaterialTheme.typography.bodyMedium)
     if (tooSlowToTry) Text(stringResource(R.string.voice_try_kokoro_off), style = MaterialTheme.typography.bodyMedium)
-    Text(stringResource(R.string.voice_next_start), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.voice_counts), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
     TalkingBack(data.conversations, status.bluetoothAllowed, onAction, data::setConversations)
 }
 

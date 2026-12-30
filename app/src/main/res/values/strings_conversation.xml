@@ -42,6 +42,12 @@
     <string name="conversation_status_call">Paused during the call</string>
     <string name="conversation_status_safety">Safety: %1$s</string>
     <string name="conversation_status_test_mode">Test mode on</string>
+    <string name="conversation_model_gone">%1$s: %2$s doesn\'t offer %3$s any more. Tasks that need it fail until you choose another.</string>
+    <string name="conversation_model_choose">Choose another</string>
+    <string name="conversation_safety_explain">Explain the safety mode</string>
+    <string name="conversation_safety_unasked">It doesn\'t ask before it reads the screen, opens apps, types your own words or changes ordinary settings such as the volume.</string>
+    <string name="conversation_safety_test_mode">Test mode is on, so it sends only to your own chats.</string>
+    <string name="conversation_safety_open">Open Safety</string>
     <string name="conversation_start_listening">Start listening</string>
     <string name="conversation_pause_listening">Pause listening</string>
     <string name="conversation_typed">Typed</string>

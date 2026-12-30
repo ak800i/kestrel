@@ -64,15 +64,6 @@ class CopilotModels(
     }
 
     companion object {
-        private val modelRefusals = setOf("model_not_supported", "model_not_found")
-
-        /** A bare 404 can mean a missing route; a bare 403 can mean exhausted credits. Neither identifies a model refusal. */
-        internal fun refusedModel(error: ProviderError): Boolean = when (error) {
-            is ProviderError.BadRequest -> (error.status == 400 || error.status == 404) && error.code in modelRefusals
-            is ProviderError.QuotaOrPolicy -> error.status == 403 && error.code in modelRefusals
-            else -> false
-        }
-
         /** The same trusted stored base and bearer for ordinary discovery and the read-only catalogue check. */
         fun forAccount(http: ProviderHttp, base: HttpUrl, token: Credential.GitHubToken, headers: Map<String, String>): CopilotModels {
             val trusted = CopilotDomain.accept(base.toString(), token.domain) ?: throw ProviderException(ProviderError.NotAllowed)
@@ -126,7 +117,7 @@ class CopilotModels(
          * (lists saved before C3) or every row's prompt limit (lists saved by release 1.2.1 and earlier).
          */
         fun outdated(stored: List<DiscoveredModel>): Boolean =
-            stored.any { it.copilotPath == null } || (stored.isNotEmpty() && stored.none { it.promptLimit != null })
+            stored.any { it.copilotPath == null && !it.refused } || (stored.isNotEmpty() && stored.none { it.promptLimit != null })
 
         private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 

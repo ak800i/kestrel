@@ -16,11 +16,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -58,6 +56,7 @@ import dev.kestrel.app.R
 import dev.kestrel.app.clockForm
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.MarkdownView
+import dev.kestrel.app.conversation.markdown.askedLinks
 import dev.kestrel.app.customization.screen.CustomizationTexts
 import dev.kestrel.app.customization.screen.DraftsWaiting
 import dev.kestrel.app.customization.screen.OfferDraft
@@ -233,7 +232,6 @@ internal fun TranscriptList(
     newest: String? = items.lastOrNull()?.key,
 ): Boolean {
     val list = rememberLazyListState()
-    var asking by remember { mutableStateOf<String?>(null) }
     val current by rememberUpdatedState(items)
     val acts by rememberUpdatedState(actions)
     val fullNow by rememberUpdatedState(full)
@@ -303,22 +301,12 @@ internal fun TranscriptList(
             Text(stringResource(R.string.conversation_empty), style = ConversationLook.quiet, color = ConversationLook.muted, textAlign = TextAlign.Center)
         }
     } else {
-        val onLink: (String) -> Unit = remember { { address -> asking = address } }
+        val onLink = askedLinks(actions.openLink)
         LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
             items(items.size, key = { items[it].key }, contentType = { items[it]::class }) { index ->
                 Item(items[index], index == 0, zone, actions, cardRow, onLink, closeWork) { cardInView }
             }
         }
-    }
-    asking?.let { address ->
-        LinkQuestion(
-            address,
-            onOpen = {
-                asking = null
-                actions.openLink(address)
-            },
-            onCancel = { asking = null },
-        )
     }
     return items.isNotEmpty() && cardInView
 }
@@ -503,19 +491,4 @@ private fun stateLabel(state: ItemState): Int = when (state) {
     ItemState.DONE -> R.string.conversation_item_done
     ItemState.SKIPPED -> R.string.conversation_item_skipped
     ItemState.FAILED -> R.string.conversation_item_failed
-}
-
-// Spec 22.2.5: a link that came from a model could hide another address, so its tap asks first; the dialog is a window of
-// its own, guarded as the screen's are.
-@Composable
-private fun LinkQuestion(address: String, onOpen: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onCancel,
-        text = {
-            GuardWindow()
-            Text(stringResource(R.string.transcript_open_link, address))
-        },
-        confirmButton = { TextButton(onClick = onOpen) { Text(stringResource(R.string.transcript_open)) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.conversation_cancel)) } },
-    )
 }

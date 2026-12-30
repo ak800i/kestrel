@@ -14,12 +14,11 @@ import dev.kestrel.app.download.DownloadState
 import dev.kestrel.app.download.ModelDownloadSetting
 import dev.kestrel.app.download.VoiceSuggestion
 import dev.kestrel.app.download.readHardware
-import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.NameKnowledge
 import dev.kestrel.app.listen.NameTeaching
 import dev.kestrel.app.listen.VoiceOptionsSetting
-import dev.kestrel.app.listen.forgetsKokoroSpeed
+import dev.kestrel.app.listen.storeVoice
 import dev.kestrel.app.update.UpdatesView
 import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.HistoryDeletion
@@ -59,6 +58,9 @@ interface SettingsData {
     val voiceOptions: Flow<VoiceOptionsSetting>
 
     suspend fun setVoiceOptions(options: VoiceOptionsSetting)
+
+    /** Whether Kestrel still speaks with the voice from before a change, because a call, a task or a reply needs its session. */
+    val voicePending: Flow<Boolean> get() = flowOf(false)
 
     /**
      * Speaks a fixed sentence with [options], and returns when it has been spoken. Throws when the voice fails or Android
@@ -245,13 +247,10 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     override val voiceOptions: Flow<VoiceOptionsSetting> = graph.settings.observe(SettingKeys.VOICE)
 
     override suspend fun setVoiceOptions(options: VoiceOptionsSetting) = write {
-        // Plan 2E: choosing Kokoro, also with a tap on its row while it is chosen, forgets its stored speed, so that its
-        // next start measures it again. "Slower" and "Faster" change the speed and keep the measure.
-        if (forgetsKokoroSpeed(graph.settings.get(SettingKeys.VOICE), options)) {
-            graph.settings.set(SettingKeys.KOKORO_SPEED, KokoroSpeed())
-        }
-        graph.settings.set(SettingKeys.VOICE, options)
+        graph.settings.storeVoice(options) { graph.voiceRenewal.renew() }
     }
+
+    override val voicePending: Flow<Boolean> get() = graph.voiceRenewal.pending
 
     // With the voice that the open voice session speaks with, the session speaks the sample, so that no second copy of
     // the voice, several hundred MB for Kokoro, is loaded beside it. Otherwise a voice and a player of its own, which
@@ -311,7 +310,7 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     // The download starts before the choice is stored, so that leaving the page at once cannot stop it.
     override suspend fun downloadModels(choice: DownloadChoice) {
         graph.modelDownloads.start(kokoro = choice.voice == VoiceChoice.KOKORO, mobileData = choice.mobileData) {
-            // The chosen voice counts once its files are on the phone, from the next time that Kestrel turns on.
+            // The chosen voice counts once its files are on the phone.
             setVoiceOptions(graph.settings.get(SettingKeys.VOICE).copy(voice = choice.voice))
         }
         setDownloadChoice(choice)

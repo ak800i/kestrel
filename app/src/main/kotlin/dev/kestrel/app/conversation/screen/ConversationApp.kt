@@ -1,9 +1,5 @@
 package dev.kestrel.app.conversation.screen
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,7 +13,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.app.conversation.markdown.openInBrowser
 import dev.kestrel.app.customization.screen.CustomizationsActivity
+import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.conversation.goal.SkillStart
 import dev.kestrel.conversation.model.InputIntent
 import kotlinx.coroutines.flow.flowOf
@@ -38,7 +36,7 @@ internal fun ConversationApp(
     screen: ConversationScreenViewModel,
     @StringRes nextStep: Int?,
     onSettings: () -> Unit,
-    onSetup: () -> Unit,
+    onPage: (SettingsPage) -> Unit,
     onCustomizations: () -> Unit,
     reviewCount: Int,
     openReview: () -> Unit,
@@ -56,6 +54,7 @@ internal fun ConversationApp(
     val reply by screen.replyRequest.collectAsState()
     val skills by screen.skillChoices.collectAsState()
     val talk by screen.talk.collectAsState()
+    val gone by screen.goneModels.collectAsState()
     val field = screen.field
     // "Run"'s `/name ` (spec 22.3.7; plan 8F, change to the design 6), taken once on each of the screen's visits in front:
     // it waits here until the field is empty, so that a field that holds the owner's text keeps it.
@@ -112,12 +111,15 @@ internal fun ConversationApp(
         past = screen::openPast,
         customizations = onCustomizations,
         review = openReview,
-        setup = onSetup,
+        setup = { onPage(SettingsPage.CHECKLIST) },
         showApp = onShowApp,
         choose = screen::choose,
         chooseModel = screen::chooseModel,
         openPicker = screen::loadPicker,
         toggleListening = screen::toggleListening,
+        safety = { onPage(SettingsPage.SAFETY) },
+        useInstead = screen::useInstead,
+        profiles = { onPage(SettingsPage.PROVIDERS) },
     )
     // The card's buttons arm again on each of the screen's visits in front (review of Task 7), on the conversation and on
     // the past conversations' pages alike.
@@ -149,6 +151,7 @@ internal fun ConversationApp(
                 onSkill = { skill -> field.text = SkillStart.typed(skill.name) },
                 waiting = waiting?.let { SkillStart.parse(it)?.name },
                 talk = talk,
+                gone = gone,
             ) { modifier, raiseKeyboard ->
                 TranscriptPane(
                     open = shownTranscript,
@@ -166,18 +169,5 @@ internal fun ConversationApp(
                 )
             }
         }
-    }
-}
-
-// Spec 22.2.5: the owner confirmed this web address (only http and https reach here, MarkdownBlocks.isWeb), and only a
-// browser opens it, as the question said: the selector picks among the browsers, so a verified App Link of another app
-// does not take it. Without a browser, the tap does nothing.
-private fun openInBrowser(context: Context, address: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address))
-        .addCategory(Intent.CATEGORY_BROWSABLE)
-        .apply { selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER) }
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
     }
 }

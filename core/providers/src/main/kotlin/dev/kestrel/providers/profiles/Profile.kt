@@ -35,6 +35,8 @@ data class Profile(
 ) {
     fun model(role: ModelRole): ProfileModel = if (role == ModelRole.LIGHTWEIGHT) lightweight else versatile
 
+    fun withModel(role: ModelRole, model: ProfileModel): Profile = if (role == ModelRole.LIGHTWEIGHT) copy(lightweight = model) else copy(versatile = model)
+
     /** Whether the profile's use counts AI Credits, so that a round's credits limit it: only Copilot's does (plan 5A). */
     val countsCredits: Boolean get() = providerId == CatalogLoader.COPILOT
 
@@ -56,6 +58,9 @@ data class ProfileModel(
     val images: Boolean? = null,
     val tools: Boolean? = null,
 ) {
+    /** This choice with the model [id]: the price that the owner typed for the old one goes. */
+    fun withModel(id: String): ProfileModel = copy(id = id, price = null)
+
     override fun toString(): String =
         "ProfileModel(idLength=${id.length}, style=$style, jsonActions=$jsonActions, price=${if (price == null) "none" else "typed"})"
 }

@@ -6,7 +6,6 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
-import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
@@ -186,13 +185,7 @@ internal class DataSteps(private val run: TaskRun) {
                 val end = run.waitForOwner { run.ports.owner.askPermission(first.permissions, why(call)) }
                 if (end == PermissionEnd.REFUSED) return null
             }
-            is DataResult.NeedsAccess -> {
-                when (run.waitForOwner { run.ports.owner.handOver(HandOver.of(HandOverKind.ACCESS)) }) {
-                    HandOverEnd.CANCELLED -> throw Ended(EndReason.CANCELLED, RunCourse.OUTSIDE)
-                    HandOverEnd.EXPIRED -> throw Ended(EndReason.HAND_OVER_EXPIRED, RunCourse.OUTSIDE)
-                    else -> Unit
-                }
-            }
+            is DataResult.NeedsAccess -> run.handOverOnly(HandOver.of(HandOverKind.ACCESS))
             else -> return first
         }
         // Back to the task's app before the tool runs again (D12, D15).

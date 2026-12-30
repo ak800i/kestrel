@@ -209,8 +209,8 @@
     <string name="voice_kokoro_short">Kokoro</string>
     <string name="voice_kokoro_missing">Kokoro\'s files are not on the phone. In the setup checklist, open the speech models, choose Kokoro and tap Download.</string>
     <string name="voice_kokoro_damaged">Some of Kokoro\'s files are missing or damaged. In the setup checklist, open the speech models, choose Kokoro and tap Download to download them again.</string>
-    <string name="voice_kokoro_failed">Kokoro did not load the last time that Kestrel turned on, so Piper spoke. Kestrel tries Kokoro again the next time it turns on.</string>
-    <string name="voice_kokoro_slow">Kokoro is too slow on this phone: it needs %1$s seconds to say one second of speech, so Piper speaks instead. Tap Kokoro again, and Kestrel measures it again the next time it turns on.</string>
+    <string name="voice_kokoro_failed">Kokoro did not load, so Piper speaks instead. Tap Kokoro again to try it once more.</string>
+    <string name="voice_kokoro_slow">Kokoro is too slow on this phone: it needs %1$s seconds to say one second of speech, so Piper speaks instead. Tap Kokoro again, and Kestrel measures it again.</string>
     <string name="voice_speed">Speed: %1$s</string>
     <string name="voice_slower">Slower</string>
     <string name="voice_faster">Faster</string>
@@ -219,7 +219,8 @@
     <string name="voice_try_failed">Kestrel could not speak just now.</string>
     <string name="voice_try_kokoro_off">Kestrel speaks with Piper while it listens, because Kokoro is too slow on this phone. Turn Kestrel off to try Kokoro.</string>
     <string name="voice_sample">This is how I sound at this speed.</string>
-    <string name="voice_next_start">A new speed counts at once. A new voice counts from the next time that Kestrel turns on.</string>
+    <string name="voice_counts">A new speed counts at once. A new voice counts by itself after a moment.</string>
+    <string name="voice_soon">Saved. Kestrel is still busy with a call, a task or a question. It speaks with the new voice by itself as soon as that has ended.</string>
     <string name="voice_talk_back">Talking back</string>
     <string name="voice_talk_back_detail">Kestrel always answers aloud when you speak to it.</string>
     <string name="voice_sounds">Sounds for spoken requests</string>
@@ -362,6 +363,7 @@
     <string name="providers_hint_preview">preview</string>
     <string name="providers_hint_deprecated">deprecated</string>
     <string name="providers_switched_off_profile">Kestrel does not use this profile, because \"%1$s\" is switched off under \"Borrowed sign-ins\" on the list of profiles. Switch it on there to refresh the models or to sign in again.</string>
+    <string name="providers_use_instead">Use %1$s instead</string>
     <string name="providers_not_offered_detail">Not offered any more. It stays chosen until you choose another.</string>
     <string name="providers_signed_in">Signed in on %1$s</string>
     <string name="providers_key_masked">Key %1$s</string>

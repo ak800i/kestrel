@@ -1,20 +1,20 @@
 # Known gaps
 
-For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
-| [Voice and talking](#voice-and-talking) | 11 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
-| [Conversations](#conversations) | 4 | Tap Stop rather than correcting a send in progress (G8). |
+| [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
+| [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
 | [Tasks and apps](#tasks-and-apps) | 12 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
-| [Updates and setup](#updates-and-setup) | 6 | Watch for Android's questions during installation (G42). |
+| [Updates and setup](#updates-and-setup) | 5 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **77** | Includes seven marked **To check**. |
+| **Total** | **74** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -22,7 +22,6 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 - **G2** (1.0.0) Speech is English only. There's no built-in Serbian voice or recognition. Type Serbian names, and use digits for times and numbers in Serbian routines (1.4.1).
 - **G3** (1.0.0) Noise, a TV or someone else can trigger instant commands without the agent's checks. Require verbs in settings or pause listening.
 - **G4** (1.2.0) Overheard speech can bring up “Ask Kestrel?” too often. Only test conversations measured how often. Ignore it for eight seconds or turn off the offer.
-- **G5** (1.0.0) Kokoro can speak too slowly on the A71. Choose Piper, then turn Kestrel off and on. Changing voice still needs a restart.
 - **G6** (1.3.2) Spoken requests get spoken replies even on silent. Some earbuds count as a car kit, not a headset. Allow Nearby devices and check the sound before asking anything private.
 - **G7** (1.6.0) Locking again just after unlocking may let a full report start aloud. Locking doesn't stop one already playing. Stop speech before locking.
 - **G76** (1.8.0) Serbian near the phone can sound like Kestrel's other name. “Mi kad odemo” can start “Mikado”, and “Montaža” can start “Montana”. Each did so with three of six computer voices. Pause listening while you talk to others.
@@ -33,7 +32,6 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 ## Conversations
 
 - **G8** (1.1.0) A correction can come one step too late, even for a confirmed send. Use Stop or touch the screen instead. Check what already happened.
-- **G9** (1.6.1) The conversation shows the safety mode but doesn't explain it. See **Settings → Safety**.
 - **G10** (1.6.1) For tasks with more than about 120 steps, the list opens in the middle. Scroll up for earlier steps.
 - **G12** (1.2.0) The activity log can be hard to follow. Check the task's steps for details. Very long conversations can lose detail after 32 MB.
 
@@ -79,11 +77,10 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 ## Updates and setup
 
 - **G40** (1.0.0) Copilot, xAI and MiniMax sign-in may stop working if providers change their rules. An organisation can also block Copilot. Keep another profile available.
-- **G41** (1.3.1) A model that disappears can stay selected in your profile. Refresh the list and choose a replacement.
 - **G42** (1.5.0) Samsung Auto Blocker or Play Protect can block installs and updates. Check Android's message promptly. If an update fails, follow the [manual install steps](setup.md).
 - **G43** (1.6.0) With the largest text size, setup instructions are long and the folder card is narrow. Scroll or temporarily reduce the font size.
 - **G44** (1.1.0) **To check:** a tap while the opening screen fades can be lost. Wait for the conversation to appear.
-- **G45** (1.7.0) Update notes show web addresses but don't open them. Use the address in your browser or open the release on GitHub.
+- **G81** (1.8.1) Some providers, and local servers such as Ollama, don't clearly say that a model is gone. The task then only says that the request failed. No real provider has dropped a model during a test. Refresh the models in your profile to find out.
 
 ## Phones and Android versions
 
@@ -131,4 +128,4 @@ For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1)

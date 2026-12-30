@@ -113,7 +113,7 @@ internal class NameTeacher(
     private val ordinaryWords: suspend () -> Set<String>,
     private val models: suspend () -> String,
     private val lend: suspend (suspend () -> Unit) -> Boolean,
-    private val reopen: suspend (waits: () -> Unit) -> Unit,
+    reopen: suspend (waits: () -> Unit) -> Unit,
     private val open: suspend () -> NameEngines,
     private val microphone: () -> Microphone,
     private val releasing: suspend (suspend () -> Unit) -> Unit,
@@ -125,12 +125,11 @@ internal class NameTeacher(
 
     private val current = MutableStateFlow(NameLessonState())
     override val lesson: StateFlow<NameLessonState> = current.asStateFlow()
-    private val waiting = MutableStateFlow(false)
-    override val pending: StateFlow<Boolean> = waiting.asStateFlow()
+    private val renewal = SessionRenewal(scope, reopen)
+    override val pending: StateFlow<Boolean> get() = renewal.pending
 
-    // Guarded by this object. [running] is the lesson whose engines have loaded, and [reopening] the newest change's reopening.
+    // Guarded by this object. [running] is the lesson whose engines have loaded.
     private var job: Job? = null
-    private var reopening: Job? = null
     private var running: NameLesson? = null
 
     override fun start(teach: Boolean) {
@@ -184,23 +183,15 @@ internal class NameTeacher(
     }
 
     // An open voice session keeps the names that it loaded with. It opens again when a lesson that runs has ended, and
-    // otherwise by itself, at once or when nothing needs it any more; [pending] says so until then.
+    // otherwise by itself ([SessionRenewal]).
     private fun listenAgain() = synchronized(this) {
-        reopening?.cancel()
-        waiting.value = false
         if (job?.isActive == true) {
+            renewal.drop()
             end()
         } else {
-            reopening = scope.launch {
-                val self = currentCoroutineContext().job
-                reopen { showWaiting(true, self) }
-                showWaiting(false, self)
-            }
+            renewal.renew()
         }
     }
-
-    // A reopening that a newer change replaced shows nothing any more.
-    private fun showWaiting(on: Boolean, self: Job) = synchronized(this) { if (self.isActive) waiting.value = on }
 
     private suspend fun run(teach: Boolean, self: Job) {
         try {

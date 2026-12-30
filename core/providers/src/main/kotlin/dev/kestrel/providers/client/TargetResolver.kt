@@ -5,6 +5,7 @@ import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.catalog.CompatFlags
 import dev.kestrel.providers.catalog.InputKind
 import dev.kestrel.providers.catalog.ModelEntry
+import dev.kestrel.providers.catalog.ModelStatus
 import dev.kestrel.providers.catalog.ProviderEntry
 import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.chat.ModelTarget
@@ -221,14 +222,44 @@ object OfferedModels {
      * (Copilot, the ChatGPT plan and xAI's sign-in) only the listed rows, each with the catalog's price, capabilities and
      * compat where the catalog has it; for every other choice the catalog's rows (with those that `overrides.json` adds,
      * such as Mantle's Claude rows) beside the listed ones. A row without tool support carries JSON actions. A model that
-     * the list names twice is offered once, by its first row.
+     * the list names twice is offered once, by its first row, and one that the provider refused since is not offered.
      */
     fun rows(catalog: Catalog, providerId: String, choiceId: String, discovered: List<DiscoveredModel>): List<ModelEntry> {
         val provider = catalog.provider(providerId)
-        val listed = discovered.distinctBy { it.id }.map { ModelEntries.entryFor(provider, it.id, discovered) }
+        val refused = discovered.filter { it.refused }.map { it.id }.toSet()
+        val listed = discovered.distinctBy { it.id }.filter { it.id !in refused }.map { ModelEntries.entryFor(provider, it.id, discovered) }
         if (SignInRegistry.kind(providerId, choiceId) in LISTED_ONLY) return listed
-        return provider?.models.orEmpty().filter { row -> listed.none { it.id == row.id } } + listed
+        return provider?.models.orEmpty().filter { row -> row.id !in refused && listed.none { it.id == row.id } } + listed
     }
+
+    /**
+     * The model among [rows] that Kestrel suggests for [role] in place of [goneId] (spec 10.6), or null when there is none:
+     * the newest of the same family, as a later Sonnet for a Sonnet, by the version in its ID; else the role's default for a
+     * new profile. A model with tool calls that is not deprecated comes before any other.
+     */
+    fun replacement(catalog: Catalog, providerId: String, role: ModelRole, goneId: String, rows: List<ModelEntry>): ModelEntry? {
+        val others = rows.filter { it.id != goneId }
+        val able = others.filter { it.toolMode == ToolMode.NATIVE && it.status != ModelStatus.DEPRECATED }.ifEmpty { others }
+        if (able.isEmpty()) return null
+        val family = family(goneId)
+        able.filter { family.isNotEmpty() && family(it.id) == family }.maxWithOrNull { a, b -> compareVersions(version(a.id), version(b.id)) }?.let { return it }
+        val defaults = defaults(catalog, providerId, able)
+        val id = if (role == ModelRole.LIGHTWEIGHT) defaults.lightweight else defaults.versatile
+        return able.first { it.id == id }
+    }
+
+    // The words of an ID without its versions: "claude-sonnet-5.5" gives claude and sonnet.
+    private fun family(id: String): Set<String> =
+        id.lowercase().substringAfterLast('/').split(NO_WORD).filter { word -> word.isNotEmpty() && word.none(Char::isDigit) && word !in STAGES }.toSet()
+
+    private fun version(id: String): List<Long> = NUMBER.findAll(id.substringAfterLast('/')).map { it.value.toLongOrNull() ?: 0L }.toList()
+
+    private fun compareVersions(a: List<Long>, b: List<Long>): Int =
+        a.zip(b).map { (x, y) -> x.compareTo(y) }.firstOrNull { it != 0 } ?: a.size.compareTo(b.size)
+
+    private val NO_WORD = Regex("[^a-z0-9]+")
+    private val NUMBER = Regex("[0-9]+")
+    private val STAGES = setOf("preview", "latest", "exp")
 
     /**
      * The defaults among [rows]: for Copilot the first of its lightweight and of its versatile names that the rows offer

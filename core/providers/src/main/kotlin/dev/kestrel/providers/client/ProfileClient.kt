@@ -1,7 +1,6 @@
 package dev.kestrel.providers.client
 
 import dev.kestrel.providers.catalog.Catalog
-import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.chat.ChatAdapter
 import dev.kestrel.providers.chat.ChatRequest
@@ -9,11 +8,11 @@ import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.ModelTarget
 import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.chat.Usage
-import dev.kestrel.providers.copilot.CopilotModels
 import dev.kestrel.providers.cost.Cost
 import dev.kestrel.providers.cost.CostMeter
 import dev.kestrel.providers.cost.PriceTable
 import dev.kestrel.providers.cost.Spending
+import dev.kestrel.providers.http.ModelRefusal
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.http.RequestMeta
@@ -150,7 +149,7 @@ class ProfileClient(
                 ProviderError.Timeout
             } catch (e: ProviderException) {
                 val error = e.error
-                if (target.providerId == CatalogLoader.COPILOT && CopilotModels.refusedModel(error)) {
+                if (ModelRefusal.isOne(error)) {
                     unavailable += target.sentModelId
                     throw ProviderException(ProviderError.ModelUnavailable)
                 }

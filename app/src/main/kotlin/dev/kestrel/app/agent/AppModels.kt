@@ -14,14 +14,17 @@ import dev.kestrel.agent.port.ProviderSearch
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.app.clockForm
 import dev.kestrel.app.providers.ProviderGraph
+import dev.kestrel.app.providers.ProviderTexts
 import dev.kestrel.providers.client.PlanLimits
 import dev.kestrel.providers.client.ProfileClient
 import dev.kestrel.providers.cost.PriceTable
 import dev.kestrel.providers.discovery.DiscoveredModel
 import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.http.RequestMeta
+import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProvidersSetting
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -50,9 +53,40 @@ internal class AppModels(
         val graph = stored()
         val selected = select(choice, pinnedProfile(graph, choice), graph.repository::client, graph.repository::defaultClient) ?: return null
         val profile = selected.profile
-        val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), discovered(profile.id), lightweight).copy(choice = selected.choice)
+        val listed = discovered(profile.id)
+        goneSentence = null
+        val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), listed, lightweight).copy(choice = selected.choice)
         val chosen = if (lightweight == null) selected.client else withLightweight(graph, profile, lightweight, selected.roles)
-        return AppModelPort(info, cache, { searchOf(chosen) }, chosen::complete)
+        // The debug hook's own model says nothing about the profile's.
+        val watch = if (lightweight == null) watch(graph, selected, listed) else ModelWatch.None
+        return AppModelPort(info, cache, { searchOf(chosen) }, watch, chosen::complete)
+    }
+
+    /** What Kestrel says of the newest round's model when its provider does not have it any more (spec 10.6), else null. */
+    @Volatile
+    var goneSentence: String? = null
+        private set
+
+    // A mark that cannot be stored is reported, and the task ends with the provider's own error or goes on.
+    private fun watch(graph: ProviderGraph, selected: Selection, listed: List<DiscoveredModel>) = object : ModelWatch {
+        private val marked = listed.filter { it.refused }.map { it.id }.toMutableSet()
+
+        override suspend fun refused(role: ModelRole) = reported {
+            val gone = graph.goneModels.refused(selected.profile, role) ?: return@reported
+            goneSentence = if (selected.choice == RunChoice.PINNED) ProviderTexts.goneFromConversation(gone) else ProviderTexts.gone(gone)
+        }
+
+        override suspend fun answered(modelId: String) = reported {
+            if (marked.remove(modelId)) graph.goneModels.answered(selected.profile.id, modelId)
+        }
+
+        private suspend fun reported(block: suspend () -> Unit) = try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Keeping whether a provider still has a model", e)
+        }
     }
 
     /** Whether a round of the default profile can search the web now (D55). */

@@ -27,6 +27,11 @@ data class DiscoveredModel(
     val style: RequestStyle? = null,
     /** The exact supported endpoint of a Copilot row. Lists saved before this field need a new catalogue lookup. */
     val copilotPath: String? = null,
+    /**
+     * Whether the provider said that it has no such model since the list was read, so that the profile no longer offers it
+     * (spec 10.6). A new list and an answer of the model take it back.
+     */
+    val refused: Boolean = false,
 ) {
     override fun toString(): String =
         "DiscoveredModel(idLength=${id.length}, input=$input, reasoning=$reasoning, tools=$tools, style=$style)"

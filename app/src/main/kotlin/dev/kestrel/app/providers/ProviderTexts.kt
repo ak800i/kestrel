@@ -48,6 +48,17 @@ internal object ProviderTexts {
         ProviderError.Malformed -> "$provider gave an answer that Kestrel cannot read."
     }
 
+    /** What Kestrel says when a task ended because the provider does not have its model any more (spec 10.6). */
+    fun gone(gone: GoneModel): String {
+        val what = "${gone.provider} doesn't offer ${gone.name} any more."
+        val instead = gone.replacement ?: return "$what Open Kestrel to choose another model."
+        return "$what Open Kestrel to use ${instead.name} instead, or choose another model."
+    }
+
+    /** What Kestrel says when the conversation's own model is gone, for which its next task takes Auto (spec 22.2.6). */
+    fun goneFromConversation(gone: GoneModel): String =
+        "${gone.provider} doesn't offer ${gone.name} any more. From the next task on, this conversation uses Auto, unless you choose another model."
+
     /** What the sign-in page says when a sign-in ended without a credential (design D9 and D18). */
     fun signIn(failure: SignInFailure, provider: String): String = when (failure) {
         SignInFailure.CANCELLED -> "You cancelled the sign-in."

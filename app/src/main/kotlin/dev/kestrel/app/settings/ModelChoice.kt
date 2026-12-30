@@ -139,13 +139,20 @@ private const val NAMED_NEW_MODELS = 3
 internal fun roleTitle(role: ModelRole): String =
     stringResource(if (role == ModelRole.LIGHTWEIGHT) R.string.providers_lightweight else R.string.providers_versatile)
 
+/** The model that Kestrel suggests in place of one that is gone, by its [name]; [onUse] takes it. */
+internal class Replacement(val name: String, val onUse: () -> Unit)
+
+@Composable
+internal fun UseInstead(replacement: Replacement) =
+    Button(onClick = replacement.onUse) { Text(stringResource(R.string.providers_use_instead, replacement.name)) }
+
 /**
  * One role's model on the page: the role, the model's name and hints ([option] is null while the list loads or when the
  * provider no longer offers it), and the warning for a model that is not offered any more. The row is one button, which
- * opens the picker.
+ * opens the picker; below a model that is gone, a button of its own takes the [replacement].
  */
 @Composable
-internal fun RoleModelRow(role: ModelRole, modelId: String, option: ModelOption?, notOffered: Boolean, onOpen: () -> Unit) {
+internal fun RoleModelRow(role: ModelRole, modelId: String, option: ModelOption?, notOffered: Boolean, replacement: Replacement? = null, onOpen: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
             .clickable(onClickLabel = stringResource(R.string.providers_choose_model), role = Role.Button, onClick = onOpen)
@@ -162,6 +169,7 @@ internal fun RoleModelRow(role: ModelRole, modelId: String, option: ModelOption?
             Text(stringResource(R.string.providers_not_offered_detail), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
+    if (notOffered) replacement?.let { UseInstead(it) }
 }
 
 /**

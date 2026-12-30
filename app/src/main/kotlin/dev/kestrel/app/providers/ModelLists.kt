@@ -9,6 +9,7 @@ import dev.kestrel.providers.discovery.DiscoveredModel
 import dev.kestrel.providers.discovery.ModelList
 import dev.kestrel.providers.profiles.Profile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
@@ -55,6 +56,20 @@ internal class ModelLists(
             report("Refreshing an older model list", e)
             stored
         }
+    }
+
+    fun observe(profileId: String): Flow<ModelList> = settings.observe(SettingKeys.providerModels(profileId))
+
+    /**
+     * Keeps in the profile's list whether the provider [refused] the model [modelId], called [name], also one that only the
+     * catalog lists. The next refresh starts anew.
+     */
+    suspend fun mark(profileId: String, modelId: String, name: String, refused: Boolean) = refreshes.withLock {
+        val list = stored(profileId)
+        val known = list.models.any { it.id == modelId }
+        val rows = list.models.map { if (it.id == modelId) it.copy(refused = refused) else it }
+        val added = listOf(DiscoveredModel(modelId, name, refused = true)).takeIf { refused && !known }.orEmpty()
+        settings.set(SettingKeys.providerModels(profileId), list.copy(models = rows + added))
     }
 
     private suspend fun fetchAndSave(profile: Profile): ModelList {

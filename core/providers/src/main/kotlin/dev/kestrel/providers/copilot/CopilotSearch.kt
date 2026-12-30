@@ -51,7 +51,7 @@ class CopilotSearch(
      */
     override suspend fun model(profile: Profile): ProfileModel? {
         if (profile.providerId != CatalogLoader.COPILOT) return null
-        val able = models(profile.id).filter { CopilotRoute.at(it.copilotPath)?.style == RequestStyle.RESPONSES }
+        val able = models(profile.id).filter { !it.refused && CopilotRoute.at(it.copilotPath)?.style == RequestStyle.RESPONSES }
         if (able.any { it.id == profile.lightweight.id }) return profile.lightweight
         return catalog.overrides.copilot.lightweight
             .firstNotNullOfOrNull { name -> able.firstOrNull { CatalogLoader.isNamed(name, it.id, it.name) } }
