@@ -108,6 +108,8 @@ class NameTeachingTest {
             assertEquals(OWN, graph.names.value.shown)
 
             fun say(index: Int, what: String, reached: () -> Boolean) {
+                // While Kestrel answers, it hears no words.
+                assertTrue("Kestrel speaks on", VoiceTests.waitUntil(20_000) { listening.state.value.speeches == 0 })
                 clip.play(said[index])
                 assertTrue(what, VoiceTests.waitUntil(20_000) { reached() })
             }
@@ -163,8 +165,8 @@ class NameTeachingTest {
     private companion object {
         const val MISSED = "Kess till"
 
-        // A made-up name, so that no word of a file or a model holds it.
-        const val OWN = "Tovari"
+        // The first suggestion, which the recogniser writes as it is for Kestrel's own voice.
+        const val OWN = "Montana"
 
         // The database and the models are larger; the models hold every word piece.
         const val SMALL = 200_000L

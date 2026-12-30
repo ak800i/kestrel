@@ -65,13 +65,18 @@ class KeywordSpotterTest {
     // Spec 8.2: the owner's own name for Kestrel counts beside "Kestrel", a suggested one and one that nobody measured.
     @Test
     fun theOwnersOwnNameCountsBesideKestrel() = runBlocking {
+        // The same audio for both spotters, because the voice says "Stop." a little differently each time.
+        val others = listOf("Kestrel, open the settings.", "Stop.", "Cancel that.", "Scroll down and tap the blue button.").map(::speech)
+        fun KeywordSpotter.heard(audio: FloatArray) = frames(audio, ::accept).map { it.keyword }
         for (name in OwnNames.SUGGESTED + "tovari") {
-            graph.voice.keywordSpotter().use { assertEquals(name, emptyList<Keyword>(), heard(it, "$name, open the settings.")) }
+            val named = speech("$name, open the settings.")
+            val without = graph.voice.keywordSpotter().use { spotter ->
+                assertEquals(name, emptyList<Keyword>(), spotter.heard(named))
+                others.map { spotter.heard(it) }
+            }
             graph.voice.keywordSpotter(names = listOf(SpokenName(), SpokenName(own = name))).use { spotter ->
-                assertEquals(name, listOf(Keyword.KESTREL), heard(spotter, "$name, open the settings."))
-                assertEquals(name, listOf(Keyword.KESTREL), heard(spotter, "Kestrel, open the settings."))
-                assertEquals(name, listOf(Keyword.STOP), heard(spotter, "Stop."))
-                assertEquals(name, emptyList<Keyword>(), heard(spotter, "Scroll down and tap the blue button."))
+                assertEquals(name, listOf(Keyword.KESTREL), spotter.heard(named))
+                assertEquals("Another name than \"$name\" changed", without, others.map { spotter.heard(it) })
             }
         }
     }

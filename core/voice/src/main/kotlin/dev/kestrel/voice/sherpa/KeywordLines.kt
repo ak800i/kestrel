@@ -81,7 +81,7 @@ internal object KeywordLines {
             if (start == text.length) found += before
             for (end in start + 1..text.length) {
                 val piece = text.substring(start, end)
-                if (piece != WORD_START && piece in pieces) from(end, before + piece)
+                if (piece in pieces) from(end, before + piece)
             }
         }
         from(0, emptyList())

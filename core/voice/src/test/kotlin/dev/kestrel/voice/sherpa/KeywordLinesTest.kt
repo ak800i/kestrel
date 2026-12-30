@@ -76,6 +76,8 @@ class KeywordLinesTest {
 
         assertEquals(listOf("▁TO VA RI", "▁TO VA R I", "▁TO V A RI", "▁T O VA RI"), KeywordLines.splits("tovari", pieces).take(4))
         assertEquals(KeywordLines.MOST_SPLITS, KeywordLines.splits("abababababab", setOf("▁A", "▁AB", "A", "B", "AB", "BA", "ABA")).size)
+        // The model has no piece that starts a word with some letters, such as Z, and writes the marker of the start alone.
+        assertEquals("▁ T O VA RI", KeywordLines.splits("tovari", pieces - setOf("▁T", "▁TO")).first())
         assertEquals("No piece holds a Q", emptyList<String>(), KeywordLines.splits("tovariq", pieces))
     }
 
