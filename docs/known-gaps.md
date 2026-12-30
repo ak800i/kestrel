@@ -1,6 +1,6 @@
 # Known gaps
 
-For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+For [Kestrel 1.8.1](release-notes/1.8.1.md), prepared 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
