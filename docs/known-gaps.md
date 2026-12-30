@@ -47,7 +47,8 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 - **G20** (1.3.0) A slow route in OsmAnd can look stuck before it can be saved. Wait for the route to appear and check the order of stops.
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
-wait“wait 5 minutes and check again”, or use an alarm for a later time.
+- **G74** (1.8.0) A task can wait for a time or, since 1.9.0, for one notification, at most an hour each. It can't watch an app's screen, a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+- **G82** (1.9.0) A wait for a notification sees only what the app shows. Android 15 and later hide codes and other sensitive texts. A name must match as the app writes it, and a silenced chat may post nothing. Check the app if Kestrel says that none came.
 - **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
 
 ## Web and files
