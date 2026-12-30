@@ -167,8 +167,8 @@ internal class VoiceSession private constructor(
     private fun forward(event: VoiceEvent) {
         when (event) {
             is VoiceEvent.Heard -> listener.send(
-                // Whatever the owner calls Kestrel goes on as "Kestrel" (section 8.3).
-                Event.Heard(names.read(event.text, event.named, event.stopSpotted), event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted),
+                // Whatever the owner calls Kestrel goes on as "Kestrel", beside what he said (section 8.3).
+                Event.Heard(names.read(event.text, event.named, event.stopSpotted), event.named, starts.ended(), event.seconds, event.endedAt, event.closedAt, event.stopSpotted, said = event.text),
             )
             is VoiceEvent.Spotted -> listener.send(Event.Spotted(event.keyword))
             VoiceEvent.SpeechStarted -> {

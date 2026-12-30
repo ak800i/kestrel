@@ -2162,6 +2162,44 @@ class ListeningTest {
         }
     }
 
+    // Section 8.3: a new name counts from the next voice session, which must not cost the owner a call, a task or an answer.
+    @Test
+    fun theSessionOpensAgainByItselfOnceNothingNeedsIt() = runTest {
+        val listening = listeningWithSession()
+        log.clear()
+        var waits = 0
+        listening.send(Event.CallState(CallState.ACTIVE))
+        runCurrent()
+        val reopening = backgroundScope.launch { listening.reopen { waits++ } }
+        runCurrent()
+        assertTrue(reopening.isActive)
+        assertEquals(1, waits)
+        assertFalse("open" in log)
+
+        listening.send(Event.CallState(CallState.IDLE))
+        runCurrent()
+
+        assertTrue(reopening.isCompleted)
+        assertEquals(1, log.count { it == "open" })
+        assertEquals(Mode.LISTENING, listening.state.value.mode)
+    }
+
+    @Test
+    fun turnedOffTheSessionNeedsNoReopening() = runTest {
+        val listening = listeningWithSession()
+        var waits = 0
+        listening.send(Event.CallState(CallState.ACTIVE))
+        runCurrent()
+        val reopening = backgroundScope.launch { listening.reopen { waits++ } }
+        runCurrent()
+        log.clear()
+        listening.send(Event.TurnOff)
+        runCurrent()
+
+        assertTrue(reopening.isCompleted)
+        assertFalse("open" in log)
+    }
+
     // As after an update of Kestrel with its accessibility service off: listening is not back, but it was on.
     @Test
     fun aLessonBeforeListeningCameBackKeepsTheStoredMode() = runTest {

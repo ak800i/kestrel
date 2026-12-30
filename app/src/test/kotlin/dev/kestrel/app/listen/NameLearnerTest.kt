@@ -142,6 +142,16 @@ class NameLearnerTest {
         assertTrue(LearnedName().spoken == SpokenName())
     }
 
+    // "Just in" is no sign that Kestrel heard "Justin", unless the spotter heard it.
+    @Test
+    fun aSplitNameCountsInALessonOnlyWithTheSpotter() {
+        val learner = NameLearner(ear, TaughtName("Justin", "justin", NameSound("justin", setOf("just", "in"))))
+
+        assertEquals(NameHearing(spotted = false, heard = false), learner.hearing(tried("Just in."), LearnedName()))
+        assertEquals(NameHearing(spotted = true, heard = true), learner.hearing(tried("Just in.", spotted = true), LearnedName()))
+        assertEquals(NameHearing(spotted = false, heard = true), learner.hearing(tried("Justin."), LearnedName()))
+    }
+
     @Test
     fun theOwnersOwnNameIsLearnedAsKestrelIs() {
         val learner = NameLearner(ear, TaughtName("Montana", "montana", NameSound("montana", setOf("mundane", "month", "and"))))

@@ -131,7 +131,14 @@ private fun OtherName(teaching: NameTeaching, names: CalledNames, enabled: Boole
     }
     SectionTitle(stringResource(R.string.name_other))
     Body(stringResource(R.string.name_other_detail))
-    names.own?.let { Body(stringResource(R.string.name_other_now, it), spoken = true, sensitive = true) }
+    val pending by teaching.pending.collectAsState()
+    val own = names.own
+    if (own != null) {
+        Body(stringResource(if (pending) R.string.name_other_soon else R.string.name_other_now, own), spoken = true, sensitive = true)
+        if (names.place) Body(stringResource(R.string.name_other_place, own), sensitive = true)
+    } else if (pending) {
+        Body(stringResource(R.string.name_defaults_soon), spoken = true)
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (name in OwnNames.SUGGESTED.map { it.replaceFirstChar(Char::uppercase) }) {
             val chosen = name == names.own

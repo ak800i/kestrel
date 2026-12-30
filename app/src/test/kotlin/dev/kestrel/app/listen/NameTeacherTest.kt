@@ -42,10 +42,21 @@ class NameTeacherTest {
             this@NameTeacherTest.own.value = own
         }
     }
-    private val check = NameCheck({ setOf("banana") }, { null }, { it != "damaged" || throw IOException("tokens.txt") })
+    private val check = NameCheck({ setOf("banana") }, { setOf("montana") }, { null }, { it != "damaged" || throw IOException("tokens.txt") })
     private val log = mutableListOf<String>()
     private val turnedOn = CompletableDeferred<Unit>()
     private var busy = false
+    private val free = CompletableDeferred<Unit>()
+
+    // As Listening.reopen(): it waits while a call or a task has the phone.
+    private suspend fun reopen(waits: () -> Unit) {
+        if (busy) {
+            waits()
+            free.await()
+            busy = false
+        }
+        lend {}
+    }
 
     // As Listening.lend(): the owner's start cancels the borrower, whose cleanup it waits for.
     private suspend fun lend(use: suspend () -> Unit): Boolean {
@@ -70,7 +81,7 @@ class NameTeacherTest {
     private fun TestScope.teacher(open: suspend () -> NameEngines = { NameEngines(detector, ear, recognizer, listOf("Kestrel")) }): NameTeacher {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         return NameTeacher(
-            backgroundScope, store, check, { setOf("banana") }, { MODELS }, ::lend, open, { microphone },
+            backgroundScope, store, check, { setOf("banana") }, { MODELS }, ::lend, ::reopen, open, { microphone },
             { block -> block().also { log += "released" } }, { what, _ -> log += what }, dispatcher, dispatcher,
         )
     }
@@ -121,6 +132,27 @@ class NameTeacherTest {
         assertEquals(NameRefusal.ORDINARY_WORD, teacher().call("Banana"))
         assertEquals(OwnName("Tovari"), own.value)
         assertEquals(emptyList<String>(), log)
+    }
+
+    // Section 8.3: during a call or a task the old names still listen, so the page says that the change waits, and Kestrel
+    // opens its session again by itself.
+    @Test
+    fun aNameThatIsGivenDuringACallCountsByItselfAfterIt() = runTest(UnconfinedTestDispatcher()) {
+        busy = true
+        val teacher = teacher()
+
+        assertNull(teacher.call("Montana"))
+        assertEquals(OwnName("Montana", place = true), own.value)
+        assertTrue(teacher.pending.value)
+        assertEquals(emptyList<String>(), log)
+        // A second change waits in the first one's place.
+        assertNull(teacher.call("Tovari"))
+        assertTrue(teacher.pending.value)
+        free.complete(Unit)
+
+        assertFalse(teacher.pending.value)
+        assertEquals("One reopening for both changes", listOf("off", "on"), log)
+        assertEquals(OwnName("Tovari"), own.value)
     }
 
     // A model's file that cannot be read must not end the app.

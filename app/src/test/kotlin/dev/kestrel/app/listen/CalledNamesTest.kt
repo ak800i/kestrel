@@ -1,5 +1,6 @@
 package dev.kestrel.app.listen
 
+import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.voice.KeywordTuning
 import dev.kestrel.voice.SpokenName
 import kotlinx.coroutines.flow.flow
@@ -37,7 +38,7 @@ class CalledNamesTest {
         for (name in listOf("Kestrel", "Tovari", "Castro", "Dowry")) assertEquals("Kestrel, open Viber.", both.read("$name, open Viber.", spotted = true))
         // A learned word is ordinary speech without the spotter; the names themselves are not.
         assertEquals("Dowry, open Viber.", both.read("Dowry, open Viber.", spotted = false))
-        assertEquals("Kestrel, open Viber.", both.typed("továri, open Viber."))
+        assertEquals("Kestrel, open Viber.", both.typed("továri, open Viber.", Requests.Words.TYPED))
     }
 
     @Test
@@ -49,8 +50,10 @@ class CalledNamesTest {
         assertEquals(listOf(SpokenName(), SpokenName(own = "tovari")), names.spoken)
     }
 
+    // A name that 1.8.0's first builds stored has no place.
     @Test
     fun itSurvivesTheStore() {
+        assertEquals(OwnName("Tovari"), Json.decodeFromString(OwnName.serializer(), """{"text":"Tovari"}"""))
         val stored = Json.encodeToString(OwnName.serializer(), own)
 
         assertEquals(own, Json.decodeFromString(OwnName.serializer(), stored))

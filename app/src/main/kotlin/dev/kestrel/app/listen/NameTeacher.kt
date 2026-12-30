@@ -31,6 +31,9 @@ interface NameTeaching {
 
     val lesson: StateFlow<NameLessonState>
 
+    /** Whether Kestrel still listens for the names from before a change, because a call, a task or a reply needs its session. */
+    val pending: StateFlow<Boolean>
+
     /** Starts a lesson, or with [teach] false only a check of how Kestrel hears its name. A running one starts over. */
     fun start(teach: Boolean)
 
@@ -99,7 +102,9 @@ internal class NameEngines(val detector: SpeechDetector, val ear: NameEar, val r
  * "Kestrel". The lesson works in [context], and the
  * close, which waits for calls in progress, in [closing]. [releasing] runs a block that loads and
  * closes engines, and gives their memory back after it. [store] keeps Kestrel's names and what it learned; [models] names the
- * speech models, [check] checks a new name, and [ordinaryWords] are the words that a lesson never learns for it.
+ * speech models, [check] checks a new name, and [ordinaryWords] are the words that a lesson never learns for it. [reopen]
+ * opens the voice session again, so that it knows a change of the names, and calls its block when it has to wait
+ * (`Listening.reopen`).
  */
 internal class NameTeacher(
     private val scope: CoroutineScope,
@@ -108,6 +113,7 @@ internal class NameTeacher(
     private val ordinaryWords: suspend () -> Set<String>,
     private val models: suspend () -> String,
     private val lend: suspend (suspend () -> Unit) -> Boolean,
+    private val reopen: suspend (waits: () -> Unit) -> Unit,
     private val open: suspend () -> NameEngines,
     private val microphone: () -> Microphone,
     private val releasing: suspend (suspend () -> Unit) -> Unit,
@@ -119,9 +125,12 @@ internal class NameTeacher(
 
     private val current = MutableStateFlow(NameLessonState())
     override val lesson: StateFlow<NameLessonState> = current.asStateFlow()
+    private val waiting = MutableStateFlow(false)
+    override val pending: StateFlow<Boolean> = waiting.asStateFlow()
 
-    // Guarded by this object. [running] is the lesson whose engines have loaded.
+    // Guarded by this object. [running] is the lesson whose engines have loaded, and [reopening] the newest change's reopening.
     private var job: Job? = null
+    private var reopening: Job? = null
     private var running: NameLesson? = null
 
     override fun start(teach: Boolean) {
@@ -154,7 +163,7 @@ internal class NameTeacher(
             check.refusal(text)?.let { return it }
             // The same name again keeps what Kestrel learned of it.
             if (CalledNames.nameKey(text) == store.names.first().ownKey) return null
-            store.keepOwn(OwnName(text.trim()))
+            store.keepOwn(OwnName(text.trim(), place = check.isPlace(text)))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -174,11 +183,24 @@ internal class NameTeacher(
         if (lesson != null && own == null) lesson.forget() else listenAgain()
     }
 
-    // An open voice session keeps the names that it loaded with; it opens again when a lesson that runs has ended, or after an
-    // empty loan. While a call or a task refuses that, the change counts from the next session.
-    private suspend fun listenAgain() {
-        if (synchronized(this) { job?.isActive == true }) end() else lend {}
+    // An open voice session keeps the names that it loaded with. It opens again when a lesson that runs has ended, and
+    // otherwise by itself, at once or when nothing needs it any more; [pending] says so until then.
+    private fun listenAgain() = synchronized(this) {
+        reopening?.cancel()
+        waiting.value = false
+        if (job?.isActive == true) {
+            end()
+        } else {
+            reopening = scope.launch {
+                val self = currentCoroutineContext().job
+                reopen { showWaiting(true, self) }
+                showWaiting(false, self)
+            }
+        }
     }
+
+    // A reopening that a newer change replaced shows nothing any more.
+    private fun showWaiting(on: Boolean, self: Job) = synchronized(this) { if (self.isActive) waiting.value = on }
 
     private suspend fun run(teach: Boolean, self: Job) {
         try {
@@ -203,7 +225,7 @@ internal class NameTeacher(
             val lesson = try {
                 val names = store.names.first()
                 val taught = names.ownKey?.let { TaughtName(names.shown, it, NameSound(it, ordinaryWords())) } ?: TaughtName.KESTREL
-                val keep: suspend (LearnedName) -> Unit = { learned -> names.own?.let { store.keepOwn(OwnName(it, learned)) } ?: store.keepLearned(learned) }
+                val keep: suspend (LearnedName) -> Unit = { learned -> names.own?.let { store.keepOwn(OwnName(it, learned, names.place)) } ?: store.keepLearned(learned) }
                 NameLesson(engines, models(), taught, names.taught.name, teach, keep, this, context)
             } catch (e: Throwable) {
                 withContext(NonCancellable + closing) { engines.close() }

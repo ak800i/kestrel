@@ -45,6 +45,13 @@ class TypedInputsTest {
         assertEquals(InputIntent.Command("read my latest SMS"), TypedInputs.read("tovari, read my latest SMS", idle, names))
         assertEquals(InputIntent.Stop, TypedInputs.read("Stop it, Tovari", idle, names))
         assertEquals(InputIntent.Command("/tovari the gate"), TypedInputs.read("/tovari the gate", idle, names))
+        // Typed words are his, unless he clearly calls Kestrel.
+        assertEquals(InputIntent.Command("Tovari weather"), TypedInputs.read("Tovari weather", idle, names))
+        assertEquals(InputIntent.Command("Tovari"), TypedInputs.read("Tovari", idle, names))
+        assertEquals(InputIntent.UpdateKestrel, TypedInputs.read("Tovari, update Tovari", idle, names))
+        assertEquals(InputIntent.Answer(ChannelAnswer.Text("Tovari"), question = 3), TypedInputs.read("Tovari", asking(QuestionKind.FREE), names))
+        assertEquals(InputIntent.Answer(ChannelAnswer.Text("Tovari, the shop"), question = 3), TypedInputs.read("Tovari, the shop", asking(QuestionKind.MEMORY), names))
+        assertEquals(InputIntent.Answer(ChannelAnswer.Yes, question = 3), TypedInputs.read("Yes, Tovari", asking(QuestionKind.YES_NO), names))
         assertEquals(InputIntent.Command("tovari, read my latest SMS"), TypedInputs.read("tovari, read my latest SMS", idle))
     }
 

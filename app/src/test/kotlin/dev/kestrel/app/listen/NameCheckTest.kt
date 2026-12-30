@@ -3,6 +3,8 @@ package dev.kestrel.app.listen
 import dev.kestrel.voice.OwnNames
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -11,7 +13,8 @@ import java.io.File
 class NameCheckTest {
     private val words = File("src/main/assets/english-words.txt").readLines().toSet()
     private var contacts: List<String>? = null
-    private val check = NameCheck({ words }, { contacts }, spells = { 'q' !in it })
+    private val places = File("src/main/assets/place-names.txt").readLines().toSet()
+    private val check = NameCheck({ words }, { places }, { contacts }, spells = { 'q' !in it })
 
     private fun assertRefused(refusal: NameRefusal?, vararg names: String) = runTest {
         for (name in names) assertEquals(name, refusal, check.refusal(name))
@@ -56,8 +59,16 @@ class NameCheckTest {
     fun aNameThatTheModelCannotSpellIsRefused() = assertRefused(NameRefusal.NOT_SPELLABLE, "Taqari")
 
     @Test
-    fun theWordListHoldsOrdinaryWordsOnly() {
-        assertTrue(words.size > 30_000)
-        assertTrue(words.all { word -> word.all { it in 'a'..'z' } })
+    fun aNameThatIsAlsoAPlaceIsTakenAndSaid() = runTest {
+        for (name in listOf("Montana", "Verona", "Kikinda", "Čačak")) assertTrue(name, check.isPlace(name))
+        for (name in listOf("Mikado", "Columbo", "Tovari")) assertFalse(name, check.isPlace(name))
+        assertNull(check.refusal("Verona"))
+    }
+
+    @Test
+    fun theListsHoldWordsAsNamesAreCompared() {
+        assertTrue(words.size > 30_000 && places.size > 20_000)
+        assertTrue((words + places).all { word -> word.all { it in 'a'..'z' } })
+        assertEquals(emptySet<String>(), words intersect places)
     }
 }

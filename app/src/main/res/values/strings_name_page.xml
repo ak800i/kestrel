@@ -23,6 +23,9 @@
     <string name="name_other">Call it by another name</string>
     <string name="name_other_detail">If Kestrel misses its name often, give it one that it hears more easily. It then answers to both. In tests with many accents, Kestrel heard these names best. A lesson teaches it how you say the new name.</string>
     <string name="name_other_now">Kestrel now answers to \"%1$s\" and to \"Kestrel\".</string>
+    <string name="name_other_soon">Saved. Kestrel is still busy with a call, a task or a question. It answers to \"%1$s\" by itself as soon as that has ended.</string>
+    <string name="name_other_place">\"%1$s\" is also a place. At the start of a sentence, Kestrel takes it for its name, as in \"%1$s weather\". Say \"the weather in %1$s\" instead.</string>
+    <string name="name_defaults_soon">Saved. Kestrel is still busy with a call, a task or a question. It forgets the other name by itself as soon as that has ended.</string>
     <string name="name_other_field">Or another name</string>
     <string name="name_other_use">Use this name</string>
     <string name="name_refused_word">A name must be one word, with letters only. Try one of the names above.</string>

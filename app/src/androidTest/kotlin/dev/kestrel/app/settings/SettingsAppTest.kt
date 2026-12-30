@@ -202,14 +202,25 @@ class SettingsAppTest {
         compose.onNodeWithText(text(R.string.name_intro, suggested)).assertExists()
         compose.onAllNodesWithText(text(R.string.name_refused_ordinary)).assertCountEquals(0)
 
+        // During a call the old names still listen, and a name may be a place too.
+        compose.onAllNodesWithText(text(R.string.name_other_place, suggested)).assertCountEquals(0)
+        teaching.names.value = CalledNames(own = suggested, place = true)
+        teaching.pending.value = true
+        compose.onNodeWithText(text(R.string.name_other_soon, suggested)).assertExists()
+        compose.onAllNodesWithText(text(R.string.name_other_now, suggested)).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.name_other_place, suggested)).assertExists()
+
         compose.onNodeWithText(text(R.string.name_defaults)).performScrollTo().performClick()
         assertEquals(1, teaching.forgets)
+        teaching.names.value = CalledNames()
+        compose.onNodeWithText(text(R.string.name_defaults_soon)).assertExists()
         teaching.lesson.value = NameLessonState(NamePhase.TEACHING, name = suggested)
         compose.onNodeWithText("\"$suggested\"").assertExists()
     }
 
     private class FakeNameTeaching : NameTeaching {
         override val names = MutableStateFlow(CalledNames())
+        override val pending = MutableStateFlow(false)
         val called = mutableListOf<String>()
         var refusal: NameRefusal? = null
         override val lesson = MutableStateFlow(NameLessonState())

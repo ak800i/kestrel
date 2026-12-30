@@ -39,11 +39,12 @@ enum class NameRefusal {
 
 /**
  * Checks a name that the owner wants to give Kestrel before it counts (design spec, section 8.3). [ordinaryWords] reads the
- * words of [NameRefusal.ORDINARY_WORD], [contacts] the names of his contacts, or null while Kestrel may not read them, and
+ * words of [NameRefusal.ORDINARY_WORD], [placeNames] those of places, [contacts] the names of his contacts, or null while Kestrel may not read them, and
  * [spells] asks the keyword model.
  */
 internal class NameCheck(
     private val ordinaryWords: suspend () -> Set<String>,
+    private val placeNames: suspend () -> Set<String>,
     private val contacts: suspend () -> List<String>?,
     private val spells: suspend (String) -> Boolean,
 ) {
@@ -63,6 +64,9 @@ internal class NameCheck(
             else -> null
         }
     }
+
+    /** Whether [text] is also the name of a place, which Kestrel takes for its own name at the start of what he says. */
+    suspend fun isPlace(text: String): Boolean = CalledNames.nameKey(text) in placeNames()
 
     private fun isCommand(name: String): Boolean =
         CommandParser.parse(name) !is Command.Bare || COMMAND_WORDS.any { editDistance(name, it) <= if (it.length > SHORT_COMMAND) 2 else 1 }

@@ -19,10 +19,12 @@ import dev.kestrel.voice.models.Engine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A lesson of the page "Teach Kestrel your voice" with the real engines (design spec, section 8.3). Kestrel's own voice says
@@ -51,6 +53,7 @@ class NameTeachingTest {
 
     @After
     fun tearDown() {
+        graph.listening.transcripts = null
         teacher.end()
         VoiceTests.stopListening()
         runBlocking {
@@ -104,8 +107,12 @@ class NameTeachingTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             VoiceTests.startListening(clip)
             assertEquals(null, runBlocking { teacher.call(OWN) })
-            assertTrue("Kestrel did not listen again", VoiceTests.waitUntil(60_000) { listening.sessionPhase.value == SessionPhase.READY && clip.recording })
-            assertEquals(OWN, graph.names.value.shown)
+            // The session opens again by itself, and then knows the name.
+            assertTrue(
+                "Kestrel did not listen for its new name",
+                VoiceTests.waitUntil(60_000) { graph.listeningNames.value.shown == OWN && listening.sessionPhase.value == SessionPhase.READY && clip.recording },
+            )
+            assertFalse(teacher.pending.value)
 
             fun say(index: Int, what: String, reached: () -> Boolean) {
                 // While Kestrel answers, it hears no words.
@@ -113,7 +120,11 @@ class NameTeachingTest {
                 clip.play(said[index])
                 assertTrue(what, VoiceTests.waitUntil(20_000) { reached() })
             }
+            val heard = CopyOnWriteArrayList<Event.Heard>()
+            listening.transcripts = { event -> heard.add(event) }
             say(0, "The name alone was not answered") { listening.state.value.work == Work.AWAITING_TASK }
+            // The rules get Kestrel's name, and beside it what he said.
+            assertEquals(true, heard.single().let { it.text.startsWith("Kestrel") && it.said.startsWith(OWN) })
             say(1, "Kestrel did not pause") { listening.state.value.mode == Mode.PAUSED }
             say(2, "The name did not wake Kestrel") { listening.state.value.mode == Mode.LISTENING }
             assertTrue(VoiceTests.waitUntil(20_000) { listening.state.value.work == Work.IDLE })

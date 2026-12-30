@@ -1,5 +1,7 @@
 package dev.kestrel.app.orchestrator
 
+import dev.kestrel.commands.Command
+import dev.kestrel.commands.CommandParser
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.safety.TaskAllowance
@@ -182,6 +184,23 @@ object Requests {
     private val UPDATE_KESTREL = setOf("update yourself", "update kestrel", "update your app")
     private val NEW_CONVERSATION = setOf("new conversation", "a new conversation", "start a new conversation", "start new conversation")
 
+    // Kestrel's own requests of the conversation that have fixed words, which a typed text may also give without the name.
+    private val CONVERSATION_PHRASES: Map<Request, Set<String>> = mapOf(
+        Request.Continue to setOf(CONTINUE),
+        Request.DeleteHistory to DELETE_HISTORY,
+        Request.CheckForUpdates to CHECK_FOR_UPDATES,
+        Request.UpdateKestrel to UPDATE_KESTREL,
+        Request.NewConversation to NEW_CONVERSATION,
+    )
+
+    /** Every request of Kestrel's own that has fixed words, as phrase() gives them: the one table of them (Appendix A). */
+    internal val OWN_PHRASES: Map<Request, Set<String>> = mapOf(
+        Request.PauseListening to setOf("stop listening"),
+        Request.WakeUp to setOf("wake up"),
+        Request.TurnOff to TURN_OFF,
+        Request.OpenSettings to OPEN_SETTINGS,
+    ) + CONVERSATION_PHRASES
+
     // How "continue the conversation about X" may start (design 9.6 of sub-project 7), word by word.
     private val CONTINUE_PAST = listOf(
         listOf("continue", "the", "conversation"),
@@ -201,13 +220,13 @@ object Requests {
         listOf(listOf("no"), listOf("oh"), listOf("ah"), listOf("thanks"), listOf("thank", "you"))
 
     // The call commands, as phrase() gives them (section 8.7): while a call rings, and during the call.
-    private val RINGING_COMMANDS: Map<String, Request.Call> = mapOf(
+    internal val RINGING_COMMANDS: Map<String, Request.Call> = mapOf(
         "answer" to Request.Answer(speaker = false),
         "answer on speaker" to Request.Answer(speaker = true),
         "answer on the speaker" to Request.Answer(speaker = true),
         "decline" to Request.Decline,
     )
-    private val CALL_COMMANDS: Map<String, Request.Call> = mapOf(
+    internal val CALL_COMMANDS: Map<String, Request.Call> = mapOf(
         "hang up" to Request.HangUp,
         "mute" to Request.Mute,
         "speaker" to Request.Speaker,
@@ -258,18 +277,20 @@ object Requests {
      * [Normalizer], and [learned], the words that the recogniser writes when he says a name, as [nameWords] gives them.
      *
      * It does so only where the name can stand: at the start, after one short word such as "hey", also when he says it twice,
-     * and anywhere in an utterance that is otherwise only one of Kestrel's own phrases or an answer to it, as in "Wake up,
-     * Kestrel", "Stop Kestrel" or "Yes, Kestrel". Anywhere else the word stays what he said. A learned word also stays
-     * without the keyword spotter's hit ([spotted]), because the recogniser may write it for ordinary speech, as "guest
-     * room", and must not start a task by that alone. [own] needs no hit, as "Kestrel" itself needs none: he chose a name
-     * that is no ordinary word. [stopSpotted] is as in [read].
+     * and everywhere in an utterance that then reads as one of Kestrel's own requests ([isOwnRequest]) or as an answer to it,
+     * as in "Wake up, Kestrel", "Kestrel, update Kestrel" or "Yes, Kestrel". Anywhere else the word stays what he said. A
+     * learned word also stays without the keyword spotter's hit ([spotted]), because the recogniser may write it for ordinary
+     * speech, as "guest room", and must not start a task by that alone; so do two words that only together make [own], as
+     * "just in" for "Justin". [own] as one word needs no hit, as "Kestrel" itself needs none: he chose a name that is no
+     * ordinary word. [stopSpotted] is as in [read]. Whether the name addresses Kestrel where his words may be content is for
+     * [addresses] to say.
      */
     fun withName(transcript: String, learned: Set<String>, spotted: Boolean, own: String? = null, stopSpotted: Boolean = false): String {
         val words = words(transcript)
         if (words.isEmpty() || (own == null && (!spotted || learned.isEmpty()))) return transcript
         fun lengthAt(start: Int): Int = (1..minOf(2, words.size - start)).firstOrNull {
             val said = joined(words.subList(start, start + it))
-            (spotted && said in learned) || (own != null && Normalizer.normalize(said) == own)
+            (spotted && said in learned) || (own != null && (it == 1 || spotted) && Normalizer.normalize(said) == own)
         } ?: 0
 
         val names = buildList {
@@ -289,10 +310,68 @@ object Requests {
                 at += name?.count() ?: nameAt(words, at, spotted).takeIf { it > 0 } ?: break
             }
         }
-        val rest = words.filterIndexed { index, _ -> names.none { index in it } }
-        return (if (takesName(rest, stopSpotted)) names else leading).foldRight(transcript) { name, text ->
+        fun written(names: List<IntRange>): String = names.foldRight(transcript) { name, text ->
             text.replaceRange(words[name.first].range.first, words[name.last].range.last + 1, "Kestrel")
         }
+        val everywhere = written(names)
+        val rest = words.filterIndexed { index, _ -> names.none { index in it } }.map { it.text }
+        return if (isOwnRequest(everywhere, spotted, stopSpotted) || AnswerWords.isAnswer(rest)) everywhere else written(leading)
+    }
+
+    /** Where the owner says or types words that may be content, so that his own name for Kestrel may be a word of them. */
+    enum class Words(internal val aloneCalls: Boolean, internal val answers: Boolean, internal val setOffCalls: Boolean) {
+        /** The answer to a question that takes any words, such as "Which state?". */
+        FREE_ANSWER(aloneCalls = false, answers = false, setOffCalls = false),
+
+        /** The answer to an instant command's question, such as "Drag it where?". */
+        COMMAND_ANSWER(aloneCalls = false, answers = true, setOffCalls = true),
+
+        /** After "Yes?" and in the follow-up window, where a request needs no name and the name alone calls again. */
+        REQUEST(aloneCalls = true, answers = true, setOffCalls = true),
+
+        DICTATION(aloneCalls = false, answers = false, setOffCalls = true),
+
+        TYPED(aloneCalls = false, answers = true, setOffCalls = true),
+    }
+
+    /**
+     * Whether the owner's own name for Kestrel addresses it in [said], which [withName] wrote as [read], where the words may be
+     * content ([words]), as in "Montana is beautiful" while he dictates (section 8.3). It does so with one of Kestrel's own
+     * requests or an instant command, and, but for a free question's answer, when he sets it off from what follows: with a
+     * greeting, or with a comma before a word that starts no name, as in "Montana, what's the time" and not in "Montana, Idaho
+     * and Utah". Otherwise [said] counts, as he said it.
+     */
+    fun addresses(said: String, read: String, spotted: Boolean, stopSpotted: Boolean, words: Words): Boolean {
+        if (isOwnRequest(read, spotted, stopSpotted)) return true
+        return when (val request = read(read, spotted, stopSpotted = stopSpotted)) {
+            Request.Name -> words.aloneCalls
+            is Request.Task -> CommandParser.parse(request.text) !is Command.Bare || (words.setOffCalls && setsOff(said, request.text))
+            is Request.Other -> words.answers && AnswerWords.isAnswer(words(read).map { it.text }.filter { it != NAME })
+            // The requests with content of his own, such as "remember that ...".
+            else -> request != null
+        }
+    }
+
+    private fun setsOff(said: String, rest: String): Boolean {
+        val before = said.trim().removeSuffix(rest).trimEnd()
+        val first = rest.takeWhile { !it.isWhitespace() }
+        return words(said)[0].text in GREETINGS || (before.endsWith(',') && (first[0].isLowerCase() || first == "I" || first.startsWith("I'")))
+    }
+
+    /**
+     * Whether [transcript] is one of Kestrel's own requests with fixed words, as [read] or [readCall] reads it anywhere: after
+     * the name, in answer to "Yes?" or during a call.
+     */
+    private fun isOwnRequest(transcript: String, spotted: Boolean, stopSpotted: Boolean): Boolean =
+        listOf(false, true).any { given ->
+            isFixed(read(transcript, spotted, afterName = given, stopSpotted = stopSpotted)) || readCall(transcript, spotted, ringing = given) != null
+        }
+
+    private fun isFixed(request: Request?): Boolean = when (request) {
+        null, Request.Name, is Request.Task, is Request.Other, is Request.Memory, is Request.ContinuePast -> false
+        is Request.Stop, is Request.Call, Request.WakeUp, Request.PauseListening, Request.TurnOff, Request.OpenSettings, Request.Continue,
+        Request.DeleteHistory, Request.CheckForUpdates, Request.UpdateKestrel, Request.NewConversation,
+        -> true
     }
 
     /** Whether [transcript] starts with the name, as [read] finds it, so that the rest is for Kestrel. */
@@ -306,22 +385,11 @@ object Requests {
 
     /** The first words of Kestrel's own phrases, which a name for it must not sound like (section 8.3). */
     val COMMAND_WORDS: Set<String> by lazy {
-        val phrases = BEFORE_TRAILING_NAME + OPEN_SETTINGS + CONTINUE + DELETE_HISTORY + CHECK_FOR_UPDATES + UPDATE_KESTREL + NEVER_MIND +
-            RINGING_COMMANDS.keys + CALL_COMMANDS.keys
+        val phrases = OWN_PHRASES.values.flatten() + NEVER_MIND + RINGING_COMMANDS.keys + CALL_COMMANDS.keys
         STOP_WORDS + phrases.map { it.substringBefore(' ') } + setOf("remember", "forget", "save")
     }
 
     private fun joined(words: List<Word>): String = words.joinToString("") { it.text }
-
-    // Kestrel's own phrases and the answers to it that the name may come with; read(), readStop(), readCall() and the
-    // answers' readers take the name there.
-    private fun takesName(words: List<Word>, stopSpotted: Boolean): Boolean {
-        if (words.isEmpty()) return false
-        val said = phrase(words)
-        return said in BEFORE_TRAILING_NAME || said in RINGING_COMMANDS || isNeverMind(words) || AnswerWords.isAnswer(words.map { it.text }) ||
-            readStop(words, ::exactNameAt) != null ||
-            (isStop(words[0].text, stopSpotted) && words.drop(1).all { it.text in AFTER_STOP_KESTREL })
-    }
 
     /**
      * Whether the owner said "stop" or "cancel" right before the name, as in "Stop. Kestrel, open Viber." or "Stop.
@@ -478,12 +546,8 @@ object Requests {
     private fun conversational(transcript: String, rest: List<Word>): Request? {
         val said = phrase(rest)
         return when {
-            said == CONTINUE || rest.map { it.text }.filter { it != "please" } == GO_ON_NOW -> Request.Continue
-            said in DELETE_HISTORY -> Request.DeleteHistory
-            said in CHECK_FOR_UPDATES -> Request.CheckForUpdates
-            said in UPDATE_KESTREL -> Request.UpdateKestrel
-            said in NEW_CONVERSATION -> Request.NewConversation
-            else -> memory(transcript, rest) ?: past(transcript, rest)
+            rest.map { it.text }.filter { it != "please" } == GO_ON_NOW -> Request.Continue
+            else -> CONVERSATION_PHRASES.entries.firstOrNull { said in it.value }?.key ?: memory(transcript, rest) ?: past(transcript, rest)
         }
     }
 

@@ -24,12 +24,15 @@ import dev.kestrel.conversation.model.InputIntent
  * without words.
  */
 internal object TypedInputs {
+    // The questions that take the owner's own words.
+    private val OWN_WORDS = setOf(QuestionKind.FREE, QuestionKind.MEMORY)
+
     fun read(typed: String, view: ConversationView, names: CalledNames = CalledNames()): InputIntent? {
         val skill = SkillStart.parse(typed) != null
-        val text = if (skill) typed else names.typed(typed)
+        val asking = view.asking
+        val text = if (skill) typed else names.typed(typed, if (asking in OWN_WORDS) Requests.Words.FREE_ANSWER else Requests.Words.TYPED)
         val intent = (if (skill) InputIntent.Command(text.trim()) else Requests.typed(text)) ?: return null
         if (intent == InputIntent.Stop) return intent
-        val asking = view.asking
         if (asking != null && asking != QuestionKind.CONFIRM) {
             // The words after the exact name, as the owner typed them.
             val words = (intent as? InputIntent.Command)?.text ?: text.trim()

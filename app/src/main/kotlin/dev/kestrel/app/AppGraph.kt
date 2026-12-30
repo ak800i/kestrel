@@ -1252,7 +1252,7 @@ class AppGraph(context: Context) {
                     // "Kestrel", the owner's names and the names of the apps that the launcher shows, read once in the
                     // background while the engines load (sections 8.3 and 8.5).
                     // Read at each start, so that a lesson and a new name count from the next one.
-                    val called = nameStore.names.current(reportFailure)
+                    val called = nameStore.names.current(reportFailure).also { listeningNames.value = it }
                     val names = boostWordSource(called)
                     return VoiceSession.open(
                         appContext,
@@ -1346,13 +1346,17 @@ class AppGraph(context: Context) {
         override suspend fun keepOwn(own: OwnName) = settings.set(SettingKeys.OWN_NAME, own)
     }
 
-    /** Kestrel's names now, for its own screen and the words typed there. */
+    /** Kestrel's names now, for the words typed on its own screen. */
     internal val names: StateFlow<CalledNames> by lazy {
         nameStore.names.catch { error -> report("Reading Kestrel's names", error) }.stateIn(scope, SharingStarted.Eagerly, CalledNames())
     }
 
-    private suspend fun ordinaryWords(): Set<String> = withContext(Dispatchers.IO) {
-        appContext.assets.open(ENGLISH_WORDS).bufferedReader().useLines { it.toHashSet() }
+    /** The names that the newest voice session loaded with, which may still wait for a change (section 8.3). */
+    internal val listeningNames = MutableStateFlow(CalledNames())
+
+    // The word lists of [NameCheck]: read for a check or a lesson, and kept by neither, nor by the voice session.
+    private suspend fun words(asset: String): Set<String> = withContext(Dispatchers.IO) {
+        appContext.assets.open(asset).bufferedReader().useLines { it.toHashSet() }
     }
 
     // Kestrel learns with the keyword spotter's model and the recogniser's.
@@ -1364,13 +1368,15 @@ class AppGraph(context: Context) {
             scope = scope,
             store = nameStore,
             check = NameCheck(
-                ::ordinaryWords,
+                ordinaryWords = { words(ENGLISH_WORDS) },
+                placeNames = { words(PLACE_NAMES) },
                 contacts = { withContext(Dispatchers.IO) { contacts.contacts()?.flatMap { it.names } } },
                 spells = voice::spells,
             ),
-            ordinaryWords = ::ordinaryWords,
+            ordinaryWords = { words(ENGLISH_WORDS) },
             models = { withContext(Dispatchers.IO) { nameModels() } },
             lend = listening::lend,
+            reopen = listening::reopen,
             open = {
                 NameEngines.open(voice) {
                     BoostWordBudget.combine(boostWordSource(nameStore.names.current(reportFailure)).words(), emptyList(), CommandVocabulary.BOOST)
@@ -1541,5 +1547,8 @@ class AppGraph(context: Context) {
 
         // SCOWL's small English word list (THIRD_PARTY_NOTICES.md), one word to a line, in small letters.
         const val ENGLISH_WORDS = "english-words.txt"
+
+        // The places of GeoNames whose name is one word, as NameCheck compares names (THIRD_PARTY_NOTICES.md).
+        const val PLACE_NAMES = "place-names.txt"
     }
 }
