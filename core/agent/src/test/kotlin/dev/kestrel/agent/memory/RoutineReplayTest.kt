@@ -4,6 +4,8 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
 import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.Screens
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.MemoryEntry
@@ -15,6 +17,7 @@ import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
@@ -33,6 +36,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -288,6 +292,46 @@ class RoutineReplayTest {
         assertEquals(EndReason.FINISHED, report.end)
         assertTrue(harness.model.requests.isEmpty())
         assertEquals(listOf("set_timer"), harness.data.calls)
+    }
+
+    // Spec 11.7: his words may change the wait or the task, so no recorded step follows them; the model gets them with the time left.
+    @Test
+    fun aWaitThatTheOwnersWordsEndStopsTheReplayAndTheModelGetsThem() = runTest {
+        val home = Screens.app("com.android.launcher3", "Home")
+        val tea = Routine(
+            name = "Tea",
+            phrasings = listOf("wait 5 minutes then start the 3 minute timer", "3 minute timer after 5 minutes", "in 5 minutes the 3 minute timer"),
+            slots = emptyList(),
+            steps = listOf(
+                RoutineStep(Tools.WAIT_FOR_TIME, before = ScreenSignature.of(home), arguments = buildJsonObject { put("seconds", 300) }),
+                RoutineStep(Tools.SET_TIMER, before = ScreenSignature.of(home), arguments = buildJsonObject { put("seconds", 180) }),
+            ),
+        )
+        fun harness(end: WaitEnd) = Harness(chats, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
+            guidance.routines += FakeGuidance.pinned(tea)
+            data.answer("set_timer", DataResult.Ok(emptyList()))
+            screen.onOpen(chats)
+            owner.onWait = {
+                clock.elapsed += 60_000
+                clock.time = clock.time.plusSeconds(60)
+                screen.current = Screens.app("com.example.game", "Level 3")
+                if (end == WaitEnd.SPOKE) goal.steering += Steer("Make it another ten minutes", SteerChannel.SPOKEN)
+                end
+            }
+        }
+
+        val spoke = harness(WaitEnd.SPOKE)
+        val report = spoke.run("Wait 5 minutes then start the 3 minute timer")
+
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertTrue("no recorded step ran", spoke.data.calls.isEmpty() && spoke.screen.launched.isEmpty())
+        val request = spoke.requestText(0)
+        assertTrue(request, "which had 240 seconds left" in request && "Make it another ten minutes" in request)
+        assertFalse("his app is not read", "Level 3" in request)
+
+        val goOn = harness(WaitEnd.GO_ON)
+        assertEquals(EndReason.FINISHED, goOn.run("Wait 5 minutes then start the 3 minute timer").end)
+        assertEquals(listOf("set_timer"), goOn.data.calls)
     }
 
     @Test

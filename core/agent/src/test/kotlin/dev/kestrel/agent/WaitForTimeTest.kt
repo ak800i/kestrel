@@ -8,6 +8,9 @@ import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.loop.WaitSteps
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.CheckedLaunch
+import dev.kestrel.agent.port.DataLine
+import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TimedWait
@@ -219,6 +222,77 @@ class WaitForTimeTest {
         assertEquals(listOf("Waiting until 10:33", "Waiting until 10:40"), harness.owner.waits)
         // The second wait ends where the task was, not in the app that he had opened.
         assertTrue("Kestrel opened \"Kestrel fixtures\" again" in harness.requestText(2))
+    }
+
+    // His words ended the wait while he used his own app. The screen that the model saw is old, so a step that needs one only
+    // brings the task's app back, and the model chooses again from what it shows.
+    private fun Harness.speaks(words: String = "Go down a bit") {
+        screen.onOpen(Screens.chats("Mila", "Ana Petrović"))
+        owner.onWait = {
+            pass(60_000)
+            screen.current = game
+            goal.steering += Steer(words, SteerChannel.SPOKEN)
+            WaitEnd.SPOKE
+        }
+    }
+
+    @Test
+    fun afterHisWordsNoScreenActionRunsUntilTheTasksAppIsBackAndReadAfresh() = runTest {
+        val swipe = call("swipe", null, null, null, "direction" to "up", "reason" to "Going down", "category" to "reading")
+        val harness = Harness(chats, listOf(seconds(300), swipe, swipe, stop))
+        harness.speaks()
+        val acted = mutableListOf<String?>()
+        harness.screen.on({ action, before ->
+            if (action !is ScreenAction.Launch) acted += before.windows.first().packageName
+            false
+        }) { it }
+
+        val report = harness.run("Wait 5 minutes, then look at the list")
+
+        assertEquals("only the second swipe ran, in the task's app", listOf<String?>("dev.kestrel.testapp"), acted)
+        assertEquals("wait_for_time=60s,swipe~refused,swipe,fail", StepNote.wire(report.path))
+        val back = harness.requestText(2)
+        assertTrue(back, "Kestrel opened \"Kestrel fixtures\" again" in back && "Mila" in back)
+        assertFalse(harness.requestText(3).contains("Level 3"))
+    }
+
+    // Looking and finishing read the screen too.
+    @Test
+    fun afterHisWordsNoStepReadsHisApp() = runTest {
+        for (reading in listOf(
+            call("wait", null, null, null, "seconds" to 1, "reason" to "Letting it load"),
+            call("look_closer", null, null, null, "reason" to "Reading the picture"),
+            call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Ana Petrović")))),
+        )) {
+            val harness = Harness(chats, listOf(seconds(300), reading, stop))
+            harness.speaks()
+            harness.run("Wait 5 minutes, then open Ana's chat")
+            val seen = harness.model.requests.indices.joinToString("\n") { harness.requestText(it) }
+            assertFalse(reading.toString(), "Level 3" in seen)
+            assertEquals(reading.toString(), 1, harness.screen.launched.size)
+        }
+    }
+
+    // A resume or an instant command of his in between makes the run look again, but not at his app.
+    @Test
+    fun afterHisWordsHisPhoneStaysHisWhileTheTaskNeedsNoScreen() = runTest {
+        val say = call("say", null, null, null, "text" to "Fine.")
+        val events = call("list_events", null, null, null, "from" to "2026-11-24", "to" to "2026-11-24")
+        val harness = Harness(chats, listOf(seconds(300), say, events, seconds(5), stop))
+        harness.speaks("Tell me about today")
+        harness.data.answer("list_events", DataResult.Ok(listOf(DataLine("Event 1.", emptyList()))))
+        harness.owner.onSay = { if (it == "Fine.") harness.owner.gates += Gate.RESUMED }
+        harness.data.onCall = {
+            assertTrue("his app stays in front", harness.screen.launched.isEmpty() && harness.screen.current == game)
+            harness.waitsOut()
+        }
+
+        harness.run("Wait 5 minutes, then open Ana's chat")
+
+        assertEquals(listOf("list_events"), harness.data.calls)
+        assertEquals("a short wait gives him his phone too while he still has it", 2, harness.owner.waits.size)
+        assertEquals("the end of the next wait takes it back", 1, harness.screen.launched.size)
+        assertFalse(harness.model.requests.indices.any { "Level 3" in harness.requestText(it) })
     }
 
     @Test

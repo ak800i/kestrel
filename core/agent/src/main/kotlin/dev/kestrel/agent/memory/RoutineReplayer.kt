@@ -33,7 +33,7 @@ import kotlinx.serialization.json.contentOrNull
  * slot-dependent title, are checked. A signature
  * leaves out the window's ID, which Android gives each new window, so a routine replays in a later session of the app. A
  * recorded target without a key or a slot (an OCR line) never replays by its old number: the step fails. Each step that
- * ran gets its `ACTION` entry and its ledger line (D24, D25). A mismatch, or a pause that withdrew a step, returns the
+ * ran gets its `ACTION` entry and its ledger line (D24, D25). A mismatch, a pause that withdrew a step, or the owner's words during a wait return the
  * step's [ReplayFailure] with its note for the agent, which goes on from the screen as it is (plan 8H). A touch cancels a
  * replay as it cancels a task. A routine with a tool that the round does not offer, such as a data tool while "Use data
  * tools" is off, or whose steps do not carry out the request word for word ([RoutineRequest]), runs no step at all: the agent
@@ -115,6 +115,8 @@ internal class RoutineReplayer(private val run: TaskRun) {
             val done = run.execute(call)
             run.replayed(done, started, index + 1)
             if (!done.executed) return failed(ReplayFault.PAUSED, "the task was paused")
+            // His words may change the wait or the task (spec 11.7), so the model gets them before anything else runs.
+            if (run.ownerKeepsPhone) return failed(ReplayFault.OWNER_SPOKE, checkNotNull(done.last))
             done.outcome?.let { outcome -> ReplayFault.of(outcome)?.let { return failed(it, outcome.words(run.quoting)) } }
             // A step that brought up no screen (a wait, or a data tool that opened nothing) recorded the screen that the owner
             // happened to be on, so only a step that acts on the screen or opened one checks the screen after it; the next

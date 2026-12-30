@@ -90,6 +90,9 @@ object Tools {
      */
     val ACTING: Set<String> = WITH_CATEGORY + setOf(BACK, HOME, OPEN_APP, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS)
 
+    /** The tools that act on the screen or read it, as `finish` does to check its evidence: they need the task's own screen (section 11.7). */
+    val NEEDS_SCREEN: Set<String> = ACTING + setOf(WAIT, LOOK_CLOSER, FINISH)
+
     /** The tools that only let time pass: [WAIT] until the screen changes, [WAIT_FOR_TIME] for a time of the owner's. */
     val WAITS: Set<String> = setOf(WAIT, WAIT_FOR_TIME)
 
