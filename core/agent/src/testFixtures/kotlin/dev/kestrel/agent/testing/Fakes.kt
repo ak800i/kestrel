@@ -42,6 +42,7 @@ import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.AppsPort
+import dev.kestrel.agent.port.Arrival
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
@@ -322,29 +323,20 @@ class FakeOwner : OwnerPort {
     /** What happens during each wait and how it ends: a test moves its clock, or changes the screen, here. */
     var onWait: suspend (TimedWait) -> WaitEnd = { WaitEnd.TIME }
 
-    /** Whether a wait for a time goes on now, while the owner's touches interrupt nothing. */
-    var waiting = false
-        private set
-
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T {
         waits += wait.words
-        waiting = true
-        try {
-            return coroutineScope {
-                block(
-                    async {
-                        // What Kestrel says as the wait begins comes first, as in any real wait.
-                        yield()
-                        onWait(wait)
-                    },
-                )
-            }
-        } finally {
-            waiting = false
+        return coroutineScope {
+            block(
+                async {
+                    // What Kestrel says as the wait begins comes first, as in any real wait.
+                    yield()
+                    onWait(wait)
+                },
+            )
         }
     }
 
-    /** How often the task took the phone back that a wait's end left with the owner. */
+    /** How often the task took the phone back that the owner had since a wait. */
     var taken = 0
         private set
 
@@ -453,14 +445,19 @@ class FakeData : DataPort {
     override fun toString(): String = "FakeData(calls=${calls.size})"
 }
 
-/** A watch for a notification as a test scripts it: [come] is what arrives, and null what a lost access gives. */
+/** A watch for a notification as a test scripts it: [come] is what arrives, and null what a lost access gives; [lostAt] and [unsureAt] say since when. */
 class FakeWatch(override val there: Boolean = false) : NotificationWatch {
-    val come = CompletableDeferred<DataLine?>()
-    override var lost = false
+    val come = CompletableDeferred<Arrival?>()
+    var lostAt: Long? = null
+    var unsureAt: Pair<String, Long>? = null
     var closed = false
         private set
 
-    override suspend fun arrives(): DataLine? = come.await()
+    override fun lost(until: Long): Boolean = lostAt?.let { it <= until } == true
+
+    override fun unsure(until: Long): String? = unsureAt?.takeIf { it.second <= until }?.first
+
+    override val first get() = come
 
     override fun close() {
         closed = true

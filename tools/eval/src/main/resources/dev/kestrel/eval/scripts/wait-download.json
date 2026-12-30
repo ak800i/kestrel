@@ -1,0 +1,4 @@
+[
+  {"tool": "wait_for_notification", "arguments": {"app": "Kestrel fixtures"}},
+  {"tool": "finish", "arguments": {"summary": "The download finished: {marker}.pdf.", "evidence": [{"step": 1}]}}
+]

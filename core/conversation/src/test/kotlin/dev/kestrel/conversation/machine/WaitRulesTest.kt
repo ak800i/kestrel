@@ -164,7 +164,7 @@ class WaitRulesTest : MachineTesting() {
         val up = came(forNotification())
         assertEquals(ConversationEffect.EndWait(7, WaitEnd.CAME), up.effect<ConversationEffect.EndWait>())
 
-        val told = step(up.state, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7, leavesPhone = true))).state
+        val told = step(up.state, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7))).state
         assertEquals(GoalPhase.ACTING, told.goal!!.phase)
         assertTrue(step(told, ConversationEvent.Touched).effects.isEmpty())
         assertTrue("a lock pauses it as ever", signal(told, PhoneSignal.LOCKED).has<ConversationEffect.PauseGoal>())

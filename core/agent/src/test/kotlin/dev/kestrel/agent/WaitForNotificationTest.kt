@@ -9,6 +9,7 @@ import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.loop.WaitSteps
 import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.Answer
+import dev.kestrel.agent.port.Arrival
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -25,8 +26,10 @@ import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.WindowKind
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,7 +62,7 @@ class WaitForNotificationTest {
         owner.onWait = { wait ->
             pass(millis)
             screen.current = app
-            watch.come.complete(message)
+            watch.come.complete(Arrival(message, clock.elapsed))
             wait.comes()
             pass(late)
             WaitEnd.CAME
@@ -109,7 +112,7 @@ class WaitForNotificationTest {
     fun aCodeInTheNotificationIsRedactedAsEverywhere() = runTest {
         val (harness, watch) = harness(fromAna, stop)
         harness.owner.onWait = { wait ->
-            watch.come.complete(DataLine("notification", listOf(DataField("title", "Bank"), DataField("text", "Your verification code is 482913"))))
+            watch.come.complete(Arrival(DataLine("notification", listOf(DataField("title", "Bank"), DataField("text", "Your verification code is 482913"))), harness.clock.elapsed))
             wait.comes()
             WaitEnd.CAME
         }
@@ -232,6 +235,82 @@ class WaitForNotificationTest {
         assertEquals(1, harness.model.requests.size)
     }
 
+    // The limit passed on a locked phone, and Ana wrote before the unlock: the limit had decided, and lateness counts from it.
+    @Test
+    fun whatComesAfterTheLimitChangesNothingWhileTheOwnerIsAway() = runTest {
+        val (harness, watch) = harness(fromAna, stop)
+        harness.owner.onWait = { wait ->
+            harness.pass(wait.left() + 180_000)
+            watch.come.complete(Arrival(message, harness.clock.elapsed))
+            val comes = launch { wait.comes() }
+            yield()
+            comes.cancel()
+            harness.pass(180_000)
+            WaitEnd.TIME
+        }
+        harness.owner.answers += Answer.Yes
+
+        harness.run("When Ana writes on Viber, tell me")
+
+        assertEquals("No message from Ana in Viber came, and the wait ended 6 minutes ago. Should I still go on?", harness.owner.asked.single().first)
+        assertTrue("no such notification came" in harness.requestText(1))
+        assertFalse("I'm late" in harness.requestText(1))
+        assertEquals(listOf("Waited for a message from Ana in Viber, but none came"), harness.waited())
+    }
+
+    @Test
+    fun anArrivalBeforeTheLimitCountsEvenWhenTheTimerRunsBeforeTheWaitingCoroutine() = runTest {
+        val (harness, watch) = harness(fromAna, stop)
+        harness.owner.onWait = { wait ->
+            harness.pass(wait.left() - 60_000)
+            watch.come.complete(Arrival(message, harness.clock.elapsed))
+            harness.pass(360_000)
+            WaitEnd.TIME
+        }
+        harness.owner.answers += Answer.Yes
+
+        harness.run("When Ana writes on Viber, tell me")
+
+        assertEquals(listOf("A message from Ana in Viber came 6 minutes ago. Should I still go on?"), harness.owner.asked.map { it.first })
+        assertTrue("I'm late" in harness.requestText(1))
+    }
+
+    // One that names her in its text may be about her, so it ends no wait, and he hears that it was there.
+    @Test
+    fun oneWhoseSenderCannotBeToldIsSaidWhenNothingElseCame() = runTest {
+        for ((seconds, said) in listOf(-60L to true, 60L to false)) {
+            val (harness, watch) = harness(fromAna, stop)
+            harness.owner.onWait = { wait ->
+                harness.pass(wait.left())
+                watch.unsureAt = "Gmail" to harness.clock.elapsed + seconds * 1_000
+                WaitEnd.TIME
+            }
+
+            harness.run("When Ana writes on Viber, tell me")
+
+            assertEquals(said, "A notification from \"Gmail\" names the person, but not as the one who wrote it" in harness.requestText(1))
+        }
+    }
+
+    // Access that he turns off after the limit says nothing about the time before it.
+    @Test
+    fun accessThatIsTurnedOffAfterTheLimitChangesNothing() = runTest {
+        val (harness, watch) = harness(fromAna, stop)
+        harness.owner.onWait = { wait ->
+            harness.pass(wait.left() + 60_000)
+            watch.lostAt = harness.clock.elapsed
+            watch.come.complete(null)
+            val comes = launch { wait.comes() }
+            yield()
+            comes.cancel()
+            WaitEnd.TIME
+        }
+
+        harness.run("When Ana writes on Viber, tell me")
+
+        assertTrue("no such notification came" in harness.requestText(1))
+    }
+
     @Test
     fun goOnNowTakesThePhoneAtOnceAndHisWordsComeFirst() = runTest {
         val (early, _) = harness(fromAna, stop)
@@ -274,7 +353,7 @@ class WaitForNotificationTest {
     fun accessThatIsTurnedOffDuringTheWaitEndsItAndIsSaid() = runTest {
         val (harness, watch) = harness(fromAna, stop)
         harness.owner.onWait = { wait ->
-            watch.lost = true
+            watch.lostAt = harness.clock.elapsed
             watch.come.complete(null)
             wait.comes()
             WaitEnd.CAME

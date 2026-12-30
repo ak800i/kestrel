@@ -88,7 +88,7 @@ internal class TurnRunner(
                 TurnChannel.TYPED -> hooks.conversationType(words, tag, options.live, options.model, scope.values.marker)
             }
         } ?: return TurnsEnd.UNDELIVERED
-        return follow(command, acting = turn.until == Until.ACTING)
+        return follow(command, turn.until)
     }
 
     // Design 7.3 of sub-project 7: the owner's words reach the goal that acts at its next step. They give Kestrel no
@@ -110,7 +110,7 @@ internal class TurnRunner(
     private fun awaitEnd(index: Int, turn: Turn.AwaitEnd): TurnsEnd? {
         val command = state.current ?: return unmet("command-to-await", "turn ${index + 1} awaits a command's end, but no command of the run's runs.")
         command.expected = turn.ends
-        return follow(command, acting = false)
+        return follow(command, Until.END)
     }
 
     /**
@@ -152,11 +152,10 @@ internal class TurnRunner(
     }
 
     /**
-     * Follows [command] to its end, or with [acting] until the run sees its goal act with no question open, and answers its
-     * questions; null when the turns go on. A command followed with [acting] that ends before the run saw its goal act fails
-     * the run ([unmet]), because the turns after it need a goal that acts.
+     * Follows [command] to its end or the phase that [until] names, and answers its questions. An early end fails the run
+     * because the turns after it need a goal in that phase.
      */
-    private fun follow(command: SentCommand, acting: Boolean): TurnsEnd? {
+    private fun follow(command: SentCommand, until: Until): TurnsEnd? {
         val start = clock.elapsed()
         fun elapsed(): Duration = clock.elapsed() - start
         // Every read and answer ends by the command's limit and by the stall rule's end, whichever comes first, so that no
@@ -182,10 +181,10 @@ internal class TurnRunner(
             }
             stall = Deadline(clock, Runner.STALL)
             if (pairs["state"] == "done") {
-                return ended(command, pairs, reads) ?: if (acting) {
-                    unmet("goal-acting", "the command ended before the run saw its goal act, so the turns after it would steer, await or restart no goal.")
-                } else {
-                    null
+                return ended(command, pairs, reads) ?: when (until) {
+                    Until.END -> null
+                    Until.ACTING -> unmet("goal-acting", "the command ended before the run saw its goal act, so the turns after it would steer, await or restart no goal.")
+                    Until.WAITING -> unmet("goal-waiting", "the command ended before the task waited for the fixture.")
                 }
             }
             if (elapsed() < quietUntil) continue
@@ -194,7 +193,7 @@ internal class TurnRunner(
             command.record.saw(kind)
             if (kind == null) {
                 // A later turn steers the goal, touches the screen or ends Kestrel's process while the goal acts.
-                if (acting && asked["phase"] == "running") return null
+                if (until.phase != null && asked["phase"] == until.phase) return null
                 continue
             }
             if (answer(command, asked, kind, reads)) quietUntil = elapsed() + Runner.QUIET

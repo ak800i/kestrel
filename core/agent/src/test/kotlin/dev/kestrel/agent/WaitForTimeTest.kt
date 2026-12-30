@@ -136,7 +136,7 @@ class WaitForTimeTest {
         val harness = Harness(chats, listOf(seconds(60), stop))
         harness.screen.onOpen(chats)
         harness.waitsOut { harness.screen.current = typing(game) }
-        harness.screen.onSnapshot = { if (currentTime >= 7_000 && harness.owner.waiting) harness.screen.current = game }
+        harness.screen.onSnapshot = { if (currentTime >= 7_000 && harness.owner.waits.isNotEmpty() && harness.owner.taken == 0) harness.screen.current = game }
         var saidAt = 0L
         harness.owner.onSay = { if ("going on" in it) saidAt = currentTime }
 

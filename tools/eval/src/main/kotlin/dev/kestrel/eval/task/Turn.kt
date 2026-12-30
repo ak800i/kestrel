@@ -10,7 +10,7 @@ import kotlin.time.Duration.Companion.seconds
 sealed interface Turn {
     /**
      * The owner's [words], which give Kestrel a new command on [channel]; the run then follows it [until] its end, or until
-     * its goal acts, so that a later turn can act during it. The end must be [ends], an `EndReason` name, or any end with
+     * its goal acts or waits, so that a later turn can act during it. The end must be [ends], an `EndReason` name, or any end with
      * null, unless the command is the run's last, whose end the task's [VerdictRule] judges; for a command that the run
      * follows until its goal acts, the [AwaitEnd] that follows it names the end.
      */
@@ -57,8 +57,8 @@ sealed interface Turn {
  */
 enum class TurnChannel { SPOKEN, FOLLOW_UP, TYPED }
 
-/** How far the run follows a command before its next turn: to its end, or until its goal acts. */
-enum class Until { END, ACTING }
+/** The command ends, or its goal reaches the given phase of `agent-state` before the next turn. */
+enum class Until(val phase: String?) { END(null), ACTING("running"), WAITING("waiting") }
 
 /**
  * A step of the run between two turns (design 15.3 of sub-project 7), such as the end of the quiet time, the owner's touch
@@ -90,7 +90,7 @@ object Turns {
                 is Turn.Say -> {
                     if (running) return "$at gives a command while the one before it runs; await its end first"
                     if (turn.channel == TurnChannel.FOLLOW_UP && !spoken) return "$at speaks in a follow-up window that no spoken command opened"
-                    running = turn.until == Until.ACTING
+                    running = turn.until != Until.END
                     spoken = turn.channel != TurnChannel.TYPED
                 }
                 is Turn.Steer -> {

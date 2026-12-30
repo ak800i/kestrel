@@ -29,8 +29,8 @@ import java.time.temporal.ChronoUnit
  * The waits that the owner asked for (spec 11.4 and 11.7), with no model reply until they end: `wait_for_time` for a time that
  * [WaitTime] keeps, and `wait_for_notification` until a notification arrives, for at most such a time. A wait for a time of
  * at most [HELD] keeps the screen, as an action does. During every other one he has his phone. When the time comes Kestrel
- * lets him finish typing, says that it goes on, opens the task's app again and reads the screen afresh; after a notification
- * it does so only once a step needs the screen, since he may only want to hear of it. A run that goes on much too late asks
+ * lets him finish typing, says that it goes on, opens the task's app again and reads the screen afresh ([takeBack]); after a
+ * notification it does so only once a step needs the screen, since he may only want to hear of it. A run that goes on much too late asks
  * before it does. No wait counts as work, and a run waits at most [MAX_WAITS] times and [MAX_TOTAL] in all, so that no task
  * waits for ever.
  */
@@ -61,7 +61,7 @@ internal class WaitSteps(private val run: TaskRun) {
             is DataSteps.Watching.Began -> watching.watch.use { watch ->
                 // The time begins only now, because the owner may have had to give notification access first.
                 val time = WaitTime.lasting(length, run.ports.clock)
-                wait(call, Awaited.Notification(time, run.ports.clock, watch, thing(call, watching.app)))
+                wait(call, Awaited.Notification(time, run.ports.clock, watch, thing(call, watching.app), run::quoted))
             }
         }
     }
@@ -77,7 +77,6 @@ internal class WaitSteps(private val run: TaskRun) {
         val started = clock.elapsedMillis()
         // The app that the model saw, because the owner may already use another one, as after his words ended an earlier wait.
         val front = run.frontApp()
-        var typing = false
         // While he has his phone already, a short wait leaves it to him too.
         val held = left <= HELD && !run.ownerKeepsPhone
         val end = if (held) {
@@ -88,33 +87,36 @@ internal class WaitSteps(private val run: TaskRun) {
                 run.ports.owner.whileWaiting(awaited.wait) { ended ->
                     coroutineScope {
                         val announced = launch { if (waits == 1) run.status(announcement(awaited, left)) }
-                        val end = ended.await()
-                        announced.cancelAndJoin()
-                        if (end == WaitEnd.TIME && !awaited.wait.leavesPhone(end)) {
-                            typing = !stopsTyping()
-                            if (!typing && !muchTooLate(awaited)) run.status(awaited.goingOn())
-                        }
-                        end
+                        ended.await().also { announced.cancelAndJoin() }
                     }
                 }
             }
         }
         val took = Duration.ofMillis(clock.elapsedMillis() - started)
+        if (awaited is Awaited.Notification && (end == WaitEnd.TIME || end == WaitEnd.CAME)) awaited.decide()
         waited += took
         run.path.waited(took.toSeconds())
         run.trace.waited(awaited.record(end))
         if (!held) run.hadPhone()
-        run.ownerKeepsPhone = !held && awaited.wait.leavesPhone(end)
+        run.ownerKeepsPhone = !held
         // He spoke to the task: his words come next.
         if (end == WaitEnd.SPOKE) return done(call, "the owner spoke during the wait, which had ${time.left() / MILLIS} seconds left, so it ended. Follow his words; wait again if the wait still holds")
-        // A lock or a call can come just as the wait ends.
-        run.gate()
-        if (typing || (end != WaitEnd.GO_ON && muchTooLate(awaited))) askFirst(awaited, typing)
-        if (run.ownerKeepsPhone) {
+        // How late it is because he was away; a pause from here on ends with his own "continue".
+        val late = end != WaitEnd.GO_ON && awaited.late() > WaitTime.MUCH_TOO_LATE
+        // At a time that he named he expects the next step. Of a notification, or that none came, he may only want to hear.
+        if (awaited is Awaited.Notification && end != WaitEnd.GO_ON) {
+            holds()
+            if (late) ask(awaited.lateQuestion())
             leftHim = awaited
-            return done(call, awaited.result(end), line = (awaited as? Awaited.Notification)?.line)
+            return done(call, awaited.result(end), line = awaited.line)
         }
-        val back = if (held) null else back(front)
+        val back = if (held) {
+            holds()
+            if (late) ask(awaited.lateQuestion())
+            null
+        } else {
+            takeBack(front, awaited.takeUnless { end == WaitEnd.GO_ON }, late)
+        }
         return done(call, listOfNotNull(awaited.result(end), back).joinToString(". "), screen = true)
     }
 
@@ -125,15 +127,35 @@ internal class WaitSteps(private val run: TaskRun) {
      */
     suspend fun takenBack(call: AgentCall): Done? {
         if (!run.ownerKeepsPhone || !needsScreen(call)) return null
-        run.gate()
-        leftHim?.let { awaited ->
-            if (stopsTyping()) run.status(awaited.goingOn()) else askFirst(awaited, typing = true)
-            leftHim = null
-        }
-        run.takePhone()
-        val back = back(run.frontApp())
+        val back = takeBack(run.frontApp(), leftHim, late = false)
+        leftHim = null
         val why = listOfNotNull("the screen that you saw is old, because the owner had his phone; nothing was done", back, "Choose again from this screen").joinToString(". ")
         return Done(call.tool, Outcome.Refused(why, rule = null), after = run.fresh(), counted = false)
+    }
+
+    // Takes the phone back from the owner and brings [front] in front again. After [awaited], which ended by itself, he may
+    // finish typing first and hears that the task goes on, or is asked when it is much too [late]. A lock or a call can come
+    // at any point, above all in the minute for typing, so what covers his app waits for the gate both before and after the
+    // conversation knows that the task has the phone: the first takes what came until then, the second what came just before.
+    private suspend fun takeBack(front: String?, awaited: Awaited?, late: Boolean): String? {
+        val typing = awaited != null && !run.waitForOwner(::stopsTyping)
+        val continued = holds()
+        when {
+            awaited == null -> Unit
+            late -> ask(awaited.lateQuestion())
+            typing && !continued -> ask("${awaited.happened()}, and you're still typing. Should I go on now?")
+            else -> run.status(awaited.goingOn())
+        }
+        run.takePhone()
+        holds()
+        return back(front)
+    }
+
+    // Waits while a lock or a call holds the task; true when one did, and the owner said to continue.
+    private suspend fun holds(): Boolean {
+        var held = false
+        while (run.gate()) held = true
+        return held
     }
 
     // A `finish` that cites only steps, in a task without a send to prove, reads no screen: "tell me when Ana writes" ends so.
@@ -170,10 +192,7 @@ internal class WaitSteps(private val run: TaskRun) {
 
     private suspend fun types(): Boolean = run.ports.screen.snapshot()?.windows?.any { it.kind == WindowKind.INPUT_METHOD } == true
 
-    private fun muchTooLate(awaited: Awaited): Boolean = awaited.late() > WaitTime.MUCH_TOO_LATE
-
-    private suspend fun askFirst(awaited: Awaited, typing: Boolean) {
-        val question = if (muchTooLate(awaited)) awaited.lateQuestion() else "${awaited.happened()}, and you're still typing. Should I go on now?"
+    private suspend fun ask(question: String) {
         when (run.talk.ask(question, AnswerKind.YES_NO)) {
             Answer.Yes -> Unit
             Answer.No -> throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)

@@ -22,6 +22,7 @@ import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.port.AccessKind
+import dev.kestrel.agent.port.Arrival
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -92,6 +93,7 @@ import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.HandOverKind
+import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -361,7 +363,7 @@ class ConversationEngineTest {
         pass(environment, 60_000)
         assertEquals(1, environment.model.requests.size)
 
-        watch.come.complete(milaWrote)
+        watch.come.complete(Arrival(milaWrote, environment.clock.elapsed))
         runCurrent()
 
         val record = engine.view.value.records.single()
@@ -381,7 +383,7 @@ class ConversationEngineTest {
         engine.signal(PhoneSignal.LOCKED)
         runCurrent()
 
-        watch.come.complete(milaWrote)
+        watch.come.complete(Arrival(milaWrote, environment.clock.elapsed))
         runCurrent()
         assertEquals(ChannelOutput.WhileLocked(outcome = null), voice.shown.last())
         assertEquals("the model is not asked on a locked phone", 1, environment.model.requests.size)
@@ -405,6 +407,75 @@ class ConversationEngineTest {
         runCurrent()
 
         assertTrue("look with list_notifications first" in next.model.requests.single().text())
+    }
+
+    private val his = ScreenBuilder.screen("com.example.game", "Game") { text("Level 3", 300) }
+    private val hisTyping = his.copy(windows = his.windows + his.windows.first().copy(id = 77, kind = WindowKind.INPUT_METHOD, packageName = "com.example.keyboard", active = false, focused = false))
+
+    // He is typing as [environment]'s wait ends, a call comes in, and then the keyboard goes.
+    private fun TestScope.callWhileHeFinishesTyping(environment: FakeGoalEnvironment, engine: ConversationEngine) {
+        advanceTimeBy(5_000)
+        runCurrent()
+        engine.signal(PhoneSignal.RINGING)
+        runCurrent()
+        environment.screen.current = his
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertTrue("nothing covers the call", environment.screen.launched.isEmpty() && environment.screen.actions.isEmpty())
+        assertFalse(voice.texts().toString(), voice.texts().any { "going on" in it })
+
+        engine.signal(PhoneSignal.CALL_IDLE)
+        runCurrent()
+        engine.submit(input(InputChannel.VOICE, InputIntent.Continue))
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("after the call it goes on", 1, environment.screen.launched.size)
+    }
+
+    // Main spec 11.7: the minute that he has to finish typing is long enough for a call, which no app of the task's may cover.
+    @Test
+    fun aCallWhileHeFinishesTypingIsNotCoveredByTheTimedTasksApp() = scope.runTest {
+        val environment = environment(waitFor(300), fail)
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(spoken("Wait 5 minutes and check again"))
+        runCurrent()
+        environment.screen.current = hisTyping
+        pass(environment, 300_000)
+
+        callWhileHeFinishesTyping(environment, engine)
+    }
+
+    // The conversation hears of the call only after Kestrel has said that it goes on, just before the task takes the phone.
+    @Test
+    fun aCallWhileKestrelSaysThatItGoesOnIsNotCovered() = scope.runTest {
+        val environment = environment(waitFor(300), fail)
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(spoken("Wait 5 minutes and check again"))
+        runCurrent()
+        environment.screen.current = his
+        voice.onShow = { if (it is ChannelOutput.Said && "going on" in it.text) engine.signal(PhoneSignal.RINGING) }
+        pass(environment, 300_000)
+
+        assertTrue(voice.texts().any { "going on" in it })
+        assertTrue("nothing covers the call", environment.screen.launched.isEmpty() && environment.screen.actions.isEmpty())
+    }
+
+    @Test
+    fun aCallWhileHeFinishesTypingIsNotCoveredAfterAMessageEither() = scope.runTest {
+        val watch = FakeWatch()
+        val swipe = ScriptedModel.call("swipe", null, null, null, "direction" to "up", "reason" to "Going down", "category" to "reading")
+        val environment = environment(waitForMila, swipe, fail).apply { data.answer("wait_for_notification", DataResult.Watches(watch)) }
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(spoken("When Mila writes, look at the list"))
+        runCurrent()
+        environment.screen.current = hisTyping
+        watch.come.complete(Arrival(milaWrote, environment.clock.elapsed))
+        runCurrent()
+
+        callWhileHeFinishesTyping(environment, engine)
     }
 
     // Spec 8.9: silence after a spoken command would read as "not heard", so Kestrel answers before its model does.

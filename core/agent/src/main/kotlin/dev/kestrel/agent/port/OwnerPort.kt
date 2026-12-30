@@ -27,13 +27,15 @@ interface OwnerPort {
 
     /**
      * Runs [block] while the task waits for a time that the owner named or for a notification (spec 11.7): he has his phone
-     * then, and his touches interrupt nothing until [block] returns, and after a wait that leaves him his phone
-     * ([TimedWait.leavesPhone]) until [takePhone]. [block] gets how the wait ended once it has: never while the phone is
-     * locked or in a call, because the task could not go on.
+     * then, and his touches interrupt nothing until [takePhone]. [block] gets how the wait ended once it has: never while the
+     * phone is locked or in a call, because the task could not go on. A lock or a call after that closes the [gate].
      */
     suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (ended: Deferred<WaitEnd>) -> T): T
 
-    /** The task needs the screen that a wait's end left with the owner: from now on his touch interrupts it again. */
+    /**
+     * The task needs the screen that the owner has since a wait: from now on his touch interrupts it again. A lock or a call
+     * that came before has closed the [gate] when this returns.
+     */
     suspend fun takePhone()
 
     /** Says [why], shows Android's dialog for [permissions] and waits for its answer (design D12). */
@@ -118,17 +120,6 @@ enum class WaitFor { TIME, NOTIFICATION }
  * its time; a wait for a time has nothing else to wait for.
  */
 class TimedWait(val words: String, val left: () -> Long, val waitsFor: WaitFor = WaitFor.TIME, val comes: suspend () -> Unit = { awaitCancellation() }) {
-    /**
-     * Whether the owner keeps his phone after a wait that ended with [end], until a step needs the screen: he spoke, and his
-     * words come first, or a notification came or did not, which he may only want to hear about. At a time that he named he
-     * expects the task's next step.
-     */
-    fun leavesPhone(end: WaitEnd): Boolean = when (end) {
-        WaitEnd.SPOKE, WaitEnd.CAME -> true
-        WaitEnd.TIME -> waitsFor == WaitFor.NOTIFICATION
-        WaitEnd.GO_ON -> false
-    }
-
     override fun toString(): String = "TimedWait(waitsFor=$waitsFor, left=${left()})"
 }
 

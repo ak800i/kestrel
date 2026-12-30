@@ -9,6 +9,7 @@ import android.app.Person
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Bundle
+import android.os.Parcelable
 
 /**
  * Posts the fixture notification and closes at once, for "expand", "collapse" and "dismiss" in the notification shade
@@ -77,20 +78,23 @@ class NotificationActivity : Activity() {
         finish()
     }
 
-    // Each message keeps its time in every post, as a messenger's does.
+    // A new message has the time of its post, and an old one keeps the time that the notification in the shade has for it.
     private fun postChat(notifications: NotificationManager, chat: String) {
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Fixtures", NotificationManager.IMPORTANCE_DEFAULT))
+        val old = notifications.activeNotifications.firstOrNull { it.id == CHAT_ID }?.notification?.extras?.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)
+            ?.let { Notification.MessagingStyle.Message.getMessagesFromBundleArray(it) }.orEmpty()
         val style = Notification.MessagingStyle(Person.Builder().setName("You").build())
         chat.split('|').forEachIndexed { index, message ->
             val sender = message.substringBefore(':').takeIf { it.isNotEmpty() }?.let { Person.Builder().setName(it).build() }
-            style.addMessage(message.substringAfter(':'), FIRST_MESSAGE + index, sender)
+            style.addMessage(message.substringAfter(':'), old.getOrNull(index)?.timestamp ?: System.currentTimeMillis(), sender)
         }
         notifications.notify(CHAT_ID, Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_email).setStyle(style).build())
     }
 
     private fun postDownload(notifications: NotificationManager, percent: Int) {
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Fixtures", NotificationManager.IMPORTANCE_DEFAULT))
-        val builder = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("report.pdf")
+        val file = intent.getStringExtra(EXTRA_MARKER) ?: "report"
+        val builder = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("$file.pdf")
         if (percent < DONE) builder.setProgress(DONE, percent, false).setOngoing(true).setContentText("$percent %") else builder.setContentText("Download complete")
         notifications.notify(DOWNLOAD_ID, builder.build())
     }
@@ -105,7 +109,6 @@ class NotificationActivity : Activity() {
         private const val CHAT_ID = 4
         private const val DOWNLOAD_ID = 5
         private const val DONE = 100
-        private const val FIRST_MESSAGE = 1_700_000_000_000L
         const val TITLE = "Fixture reminder"
         const val HEADS_UP_TITLE = "Fixture alert"
         const val MARKER = "KX4711"

@@ -55,10 +55,10 @@ sealed interface DialogueEvent {
     /** What wait [number] waits for came before its time. */
     data class WaitCame(val number: Int) : DialogueEvent
 
-    /** Wait [number] is over, and what Kestrel says about it has been said: the goal acts again, and [leavesPhone] says whether the owner keeps his phone meanwhile. */
-    data class WaitDone(val number: Int, val leavesPhone: Boolean = false) : DialogueEvent
+    /** Wait [number] is over: the goal acts again, and the owner keeps his phone until [PhoneTaken]. */
+    data class WaitDone(val number: Int) : DialogueEvent
 
-    /** The goal took the phone back that a wait's end had left with the owner. */
+    /** The goal took the phone back that the owner had since a wait. */
     data object PhoneTaken : DialogueEvent
 
     /**

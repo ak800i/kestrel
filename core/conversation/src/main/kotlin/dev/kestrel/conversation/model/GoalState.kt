@@ -89,7 +89,7 @@ data class GoalStop(val reason: EndReason, val sentence: String? = null) {
  * many rounds it has had and how many steps its ended rounds took ([stepsBefore], which the bar's step adds to the running
  * round's, design 10.5), and the [wait] that it is in, or was in when a restart or Android's refusal cut it. [command] (the number of the input that started or last resumed it), [ending], [stop] (exactly
  * while it is stopping), [handOver] (the open hand-over's number), [saidWaiting] (whether the lock screen said that the
- * task waits, spec 8.4, until it goes on) and [ownerHasPhone] (whether a wait's end left the owner his phone, until the task
+ * task waits, spec 8.4, until it goes on) and [ownerHasPhone] (whether the owner has his phone since a wait, until the task
  * needs the screen, main spec 11.7) belong to this process and are not stored.
  */
 @Serializable

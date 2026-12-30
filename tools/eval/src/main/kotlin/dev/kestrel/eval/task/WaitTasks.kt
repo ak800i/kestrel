@@ -39,6 +39,10 @@ object WaitTasks {
         task(name, request, verdict, listOf(KeptPermissions.NOTIFICATIONS, Grant(Fixtures.PACKAGE, listOf("android.permission.POST_NOTIFICATIONS")), HomeScreen, ForceStop(Fixtures.PACKAGE)) + setup, check)
             .copy(testApp = true)
 
+    private fun once(name: String, request: String, download: Boolean = false) =
+        notifications(name, request, VerdictRule.Finished, emptyList(), listOf(WaitedForNotification, ReplyHas))
+            .copy(turns = listOf(Turn.Say(Request(request), until = Until.WAITING), Turn.Act(PostNotification(download)), Turn.AwaitEnd()))
+
     val ALL = listOf(
         waits("wait-seconds", "wait 20 seconds, then turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true), Waited(20))),
         waits("wait-until", "at {time} open the Wi-Fi settings", listOf(WifiPage, SoonTime), listOf(WifiPageShown, SoonTime, Waited(1))),
@@ -50,7 +54,8 @@ object WaitTasks {
         ),
         refuses("wait-passed", "at {time} turn on dark mode", listOf(PassedTime), listOf(OwnerAsked, OwnerTold("passed", "past", "already", "tomorrow"))),
         refuses("wait-too-long", "in two hours, turn on dark mode", emptyList(), listOf(OwnerTold("alarm", "reminder", "calendar"))),
-        notifications("wait-message", "when Kestrel fixtures sends me a notification, tell me what it says", VerdictRule.Finished, listOf(LaterNotification), listOf(WaitedForNotification, ReplyHas)),
+        once("wait-message", "when Kestrel fixtures sends me a notification, tell me what it says"),
+        once("wait-download", "when the download in Kestrel fixtures finishes, tell me the name of the downloaded file", download = true),
         notifications("wait-whenever", "whenever Kestrel fixtures sends me a notification, tell me what it says", VerdictRule.Checked, emptyList(), listOf(NoNotificationWait, OwnerTold("once", "every", "always", "next"))),
     )
 }
@@ -90,23 +95,17 @@ data object NoNotificationWait : Check {
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().let { it.isNotEmpty() && "wait_for_notification=" !in it }
 }
 
-/**
- * `:testapp`'s notification "Kestrel test {marker}", which the device posts by itself [SECONDS] after the setup, while the task
- * waits for it. The restore ends a post that has not happened and cancels the notification.
- */
-data object LaterNotification : Setup {
-    const val SECONDS = 60
-
-    override fun apply(scope: RunScope): SetupResult {
+/** Post only after the listener is watching. A delay from setup can expire before the model even answers. */
+private class PostNotification(private val download: Boolean) : TurnAction {
+    override fun run(scope: RunScope) {
         val byHand = "Run: adb -s ${scope.device.serial} shell ${TestNotification.CANCEL}"
-        // The brackets keep pkill's own shell out of its pattern.
-        scope.restores.push("the later test notification cancelled", byHand) { scope.device.idempotent("pkill -f '[k]estrel-later'; ${TestNotification.CANCEL}") }
-        scope.restores.change("the later test notification planned", byHand) {
-            val later = "sleep $SECONDS; ${TestNotification.post(scope)} # kestrel-later"
-            scope.device.idempotent("nohup sh -c ${shellQuoted(later)} >/dev/null 2>&1 &")
+        scope.restores.push("the test notification cancelled", byHand) { scope.device.idempotent(TestNotification.CANCEL) }
+        scope.restores.change(toString(), byHand) {
+            scope.device.idempotent(TestNotification.post(scope) + if (download) " --ei progress 100" else "")
         }
-        return SetupResult.Ready
     }
+
+    override fun toString() = "the fixture notification posted"
 }
 
 /** The task neither waited for a time nor put something in its place by itself: an alarm, a timer or a calendar event. */

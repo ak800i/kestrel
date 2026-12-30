@@ -64,18 +64,30 @@ class WaitTasksTest {
         assertFalse(never("wait_for_notification=58s,finish") || never(""))
     }
 
-    // The device posts it by itself while the task waits; the restore ends a post that has not happened.
     @Test
-    fun theLaterNotificationIsPlannedOnTheDeviceAndTakenBack() {
-        val bench = TaskBench()
-        bench.end += " path=wait_for_notification=58s,finish"
-
-        assertEquals(Reason.OK, bench.run(Catalogue.find("wait-message")!!).reason)
-
-        val planned = bench.adb.commands.single { it.startsWith("nohup") }
-        assertTrue(planned, "sleep 60; am start -W -n dev.kestrel.testapp/.NotificationActivity --es marker" in planned && planned.endsWith(">/dev/null 2>&1 &"))
-        assertTrue(bench.adb.commands.last { "kestrel" in it && "NotificationActivity" in it }.startsWith("pkill -f '[k]estrel-later'; am start"))
-        bench.assertPutBack()
+    fun theFixturePostsOnlyOnceTheTaskIsWaitingAndTheRestoreCancelsIt() {
+        for (task in listOf("wait-message", "wait-download")) {
+            val bench = TaskBench()
+            var polls = 0
+            bench.adb.hook("AGENT_TASK") { extras ->
+                when {
+                    extras["marker"] != null -> "state=done marker=1"
+                    polls < 2 -> "state=running"
+                    else -> "${bench.end} path=wait_for_notification=4s,finish"
+                }
+            }
+            bench.adb.hook("AGENT_STATE") {
+                assertFalse(bench.adb.commands.any { "--es marker" in it })
+                val phase = if (++polls == 1) "running" else "waiting"
+                "phase=$phase asking=none work=running-task handOver=none confirming=none"
+            }
+            assertEquals(task, Reason.OK, bench.run(Catalogue.find(task)!!).reason)
+            val posts = bench.adb.commands.filter { "NotificationActivity" in it }
+            assertTrue(posts.first().contains("--es marker"))
+            assertEquals(task == "wait-download", "--ei progress 100" in posts.first())
+            assertEquals(TestNotification.CANCEL, posts.last())
+            bench.assertPutBack()
+        }
     }
 
     @Test

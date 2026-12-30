@@ -41,7 +41,15 @@ class ConversationOwnerTest {
     private var granted = PermissionEnd.GRANTED
     private val kestrelOn = MutableStateFlow(true)
     private val events = mutableListOf<DialogueEvent>()
-    private val owner = ConversationOwner(mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { granted }, kestrelOn, { route }) { events += it }
+    private val owner = ConversationOwner(mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { granted }, kestrelOn, { route }) { told(it) }
+
+    // The engine has taken every event at once, unless a test keeps it waiting.
+    private var takes = true
+
+    private fun told(event: DialogueEvent) {
+        events += event
+        if (takes) owner.heard(event)
+    }
 
     private val confirmation = Confirmation(
         question = "Send \"I'm late\" to Ana on Viber?",
@@ -73,11 +81,11 @@ class ConversationOwnerTest {
         owner.endWait(1, WaitEnd.CAME)
         waits.join()
         assertEquals(WaitEnd.CAME, ended)
-        assertEquals(DialogueEvent.WaitDone(1, leavesPhone = true), events.last())
+        assertEquals(DialogueEvent.WaitDone(1), events.last())
     }
 
     @Test
-    fun aWaitThatEndsAtItsTimeStopsLookingAndTakesThePhone() = runTest {
+    fun aWaitThatEndsAtItsTimeStopsLooking() = runTest {
         var stopped = false
         val waits = launch {
             owner.whileWaiting(TimedWait("Waiting until 14:33", { 60_000 }) { try { awaitCancellation() } finally { stopped = true } }) { it.await() }
@@ -86,7 +94,29 @@ class ConversationOwnerTest {
         owner.endWait(1, WaitEnd.TIME)
         waits.join()
         assertTrue(stopped)
-        assertEquals(DialogueEvent.WaitDone(1, leavesPhone = false), events.last())
+        assertEquals(DialogueEvent.WaitDone(1), events.last())
+    }
+
+    // Main spec 11.7: a call that came before the task took the phone has closed the gate once takePhone returns.
+    @Test
+    fun aWaitsEndAndTheTakenPhoneReturnOnlyOnceTheConversationHasHeardOfThem() = runTest {
+        takes = false
+        val task = launch {
+            owner.whileWaiting(TimedWait("Waiting until 14:33", { 60_000 })) { it.await() }
+            owner.takePhone()
+        }
+        runCurrent()
+        owner.endWait(1, WaitEnd.TIME)
+        runCurrent()
+        assertEquals("the end first", DialogueEvent.WaitDone(1), events.last())
+
+        owner.heard(DialogueEvent.WaitDone(1))
+        runCurrent()
+        assertTrue(events.last() == DialogueEvent.PhoneTaken && task.isActive)
+
+        owner.heard(DialogueEvent.PhoneTaken)
+        runCurrent()
+        assertTrue(task.isCompleted)
     }
 
     @Test

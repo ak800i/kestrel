@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Parcelable
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -27,6 +28,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 class KestrelNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
+        disconnectedAt = null
         state.value = true
         // Android had it disconnected for a while: what arrived meanwhile is active now.
         if (watches.isNotEmpty()) facts().forEach(::arrived)
@@ -48,6 +50,7 @@ class KestrelNotificationListener : NotificationListenerService() {
     private fun forget() {
         if (instance === this) {
             instance = null
+            disconnectedAt = SystemClock.elapsedRealtime()
             state.value = false
             if (!hasAccess(this)) watches.forEach { it.accessLost() }
         }
@@ -87,7 +90,6 @@ class KestrelNotificationListener : NotificationListenerService() {
             key = sbn.key,
             time = sbn.notification.`when`,
             ongoing = sbn.isOngoing || extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE),
-            group = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION),
         )
     }
 
@@ -104,6 +106,11 @@ class KestrelNotificationListener : NotificationListenerService() {
 
         private val state = MutableStateFlow(false)
 
+        /** Since when Android has the listener disconnected, by the clock since the boot; null while it is connected. */
+        @Volatile
+        internal var disconnectedAt: Long? = null
+            private set
+
         // The watches of the tasks that wait; a set that an arrival can walk while one is added or closed.
         private val watches = CopyOnWriteArraySet<ListenerWatch>()
 
@@ -113,7 +120,8 @@ class KestrelNotificationListener : NotificationListenerService() {
          * between the first one and the watch's own start.
          */
         internal fun watch(listener: KestrelNotificationListener, wanted: NotificationWanted, closed: (String) -> Boolean, line: (NotificationFacts) -> DataLine): NotificationWatch {
-            val watch = ListenerWatch(NotificationNews(listener.facts(), wanted, closed), line) { watches -= it }
+            val began = System.currentTimeMillis()
+            val watch = ListenerWatch(NotificationNews(listener.facts(), wanted, began, closed), line, SystemClock::elapsedRealtime) { watches -= it }
             watches += watch
             listener.facts().forEach(watch::posted)
             return watch

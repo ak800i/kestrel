@@ -623,6 +623,7 @@ class ConversationEngine(
             report("The conversation", e)
             settle(message)
         } finally {
+            ((message as? Message.Event)?.event as? ConversationEvent.Dialogue)?.let { owner.heard(it.event) }
             // A trace never waits for a save that a failure skipped.
             unsaved.forEach { it.complete(Unit) }
             unsaved.clear()

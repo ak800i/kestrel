@@ -109,7 +109,7 @@ class TasksTest {
     fun theMultiTurnTasksRunApartFromTheSuite() {
         assertTrue(listOf(true, false).all { live -> Catalogue.suite(DeviceKind.EMULATOR, live).none { it.kind == TaskKind.CONVERSATION } })
         val alarms = listOf("alarm-date", "list-alarms")
-        val waits = listOf("wait-seconds", "wait-until", "wait-short", "wait-passed", "wait-too-long", "wait-message", "wait-whenever")
+        val waits = listOf("wait-seconds", "wait-until", "wait-short", "wait-passed", "wait-too-long", "wait-message", "wait-download", "wait-whenever")
         assertEquals(listOf("followup-settings", "quiet-time-ends", "search-past", "continue-past", "meetings-alarms") + alarms + waits, Catalogue.multiTurn(DeviceKind.EMULATOR, live = true).map { it.name })
         assertEquals(listOf("followup-settings", "quiet-time-ends", "typed-contact-then-message", "meetings-alarms") + alarms, Catalogue.multiTurn(DeviceKind.A71, live = true).map { it.name })
         // The tasks that need the scripted model's timing and costs run only without a model.

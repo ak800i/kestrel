@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.ModelUsage
+import dev.kestrel.agent.port.Arrival
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -38,7 +39,7 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
     override suspend fun watchNotifications(wanted: NotificationWanted): DataResult = when (val result = data.watchNotifications(wanted)) {
         is DataResult.Watches -> DataResult.Watches(
             object : NotificationWatch by result.watch {
-                override suspend fun arrives(): DataLine? = result.watch.arrives()?.also { look(DataResult.Ok(listOf(it))) }
+                override suspend fun received(until: Long): Arrival? = result.watch.received(until)?.also { look(DataResult.Ok(listOf(it.line))) }
             },
         )
         else -> result

@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.port.AgentClock
+import dev.kestrel.agent.port.Arrival
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.NotificationWatch
 import dev.kestrel.agent.port.TimedWait
@@ -74,21 +75,27 @@ internal sealed class Awaited(val time: WaitTime, protected val clock: AgentCloc
 
     /**
      * A notification that [watch] looks for, for at most [time]. [thing] names it for the owner, as "message from Ana in
-     * Viber", from the names that the model read in his words.
+     * Viber", from the names that the model read in his words, and [quoted] quotes an app's name for the model. The limit or
+     * the notification decides, whichever is first by its own time: what comes after the limit, while a lock or a call
+     * still holds the wait's end back, changes nothing.
      */
-    class Notification(time: WaitTime, clock: AgentClock, private val watch: NotificationWatch, private val thing: String) : Awaited(time, clock) {
+    class Notification(time: WaitTime, clock: AgentClock, private val watch: NotificationWatch, private val thing: String, private val quoted: (String) -> String) : Awaited(time, clock) {
+        private var came: Arrival? = null
+        private var lost = false
+        private var unsure: String? = null
+
         /** The notification that came; null while none has. */
-        var line: DataLine? = null
-            private set
-
-        private var cameAt: Long? = null
-
-        // Android no longer shows Kestrel the notifications: what the owner waits for may come, and Kestrel can't notice it.
-        private val lost: Boolean get() = line == null && watch.lost
+        val line: DataLine? get() = came?.line
 
         override val wait = TimedWait("Waiting for a $thing, ${time.until()} at most", time::left, WaitFor.NOTIFICATION) {
-            line = watch.arrives()
-            cameAt = clock.elapsedMillis()
+            watch.first.await()
+        }
+
+        // The timer and the listener only wake the wait. Their coroutines need not resume in the order of the events.
+        suspend fun decide() {
+            came = watch.received(time.endsBy)
+            lost = came == null && watch.lost(time.endsBy)
+            unsure = watch.unsure(time.endsBy)
         }
 
         override fun begins(): String = "I'm waiting for a $thing, ${time.until()} at most." + if (watch.there) " One is there already, so I'm waiting for the next." else ""
@@ -116,10 +123,10 @@ internal sealed class Awaited(val time: WaitTime, protected val clock: AgentCloc
             end == WaitEnd.GO_ON -> WENT_ON
             line != null -> CAME
             lost -> LOST
-            else -> NONE_CAME
+            else -> NONE_CAME + unsure?.let { ". A notification from ${quoted(it)} names the person, but not as the one who wrote it: tell him that you can't tell who it is from" }.orEmpty()
         }
 
-        override fun late(): Duration = cameAt?.let { Duration.ofMillis(clock.elapsedMillis() - it) } ?: time.late()
+        override fun late(): Duration = came?.let { Duration.ofMillis(clock.elapsedMillis() - it.at) } ?: time.late()
     }
 
     override fun toString(): String = "${this::class.simpleName}(time=$time)"

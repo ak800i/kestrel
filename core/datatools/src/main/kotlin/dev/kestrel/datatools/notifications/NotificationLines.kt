@@ -13,8 +13,8 @@ internal data class NotificationMessage(val sender: String?, val text: String?, 
 /**
  * What Kestrel reads of one notification (design D9 of sub-project 5): its app, the time it was posted, and its texts as
  * Android's extras give them. Every text is untrusted; nothing of it is logged. For a watch ([NotificationNews]) also
- * Android's [key], which an update keeps, the [time] that the app gives it, whether it only shows work that goes on
- * ([ongoing], such as a download's progress), and whether its messages are a [group]'s.
+ * Android's [key], which an update keeps, the [time] that the app gives it, and whether it only shows work that goes on
+ * ([ongoing], such as a download's progress).
  */
 internal data class NotificationFacts(
     val packageName: String,
@@ -29,7 +29,6 @@ internal data class NotificationFacts(
     val key: String = "",
     val time: Long = 0,
     val ongoing: Boolean = false,
-    val group: Boolean = false,
 ) {
     override fun toString() = "NotificationFacts(messages=${messages.size}, lines=${textLines.size})"
 }

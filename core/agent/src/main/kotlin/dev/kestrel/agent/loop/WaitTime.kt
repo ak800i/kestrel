@@ -15,16 +15,19 @@ import java.time.temporal.ChronoUnit
 internal class WaitTime private constructor(private val clock: AgentClock, private val length: Long, private val shown: LocalDateTime?) {
     private val started = clock.elapsedMillis()
 
+    /** The latest end, in [AgentClock.elapsedMillis]. */
+    val endsBy: Long = started + length
+
     /** How many milliseconds are left; 0 once it is due. */
     fun left(): Long {
-        val counted = started + length - clock.elapsedMillis()
+        val counted = endsBy - clock.elapsedMillis()
         val left = if (shown == null) counted else minOf(counted, untilShown())
         return left.coerceAtLeast(0)
     }
 
     /** How long ago it came due; zero before. */
     fun late(): Duration {
-        val over = if (shown == null) clock.elapsedMillis() - started - length else -untilShown()
+        val over = if (shown == null) clock.elapsedMillis() - endsBy else -untilShown()
         return Duration.ofMillis(over.coerceAtLeast(0))
     }
 

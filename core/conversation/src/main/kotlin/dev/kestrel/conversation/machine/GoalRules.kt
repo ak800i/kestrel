@@ -363,7 +363,7 @@ internal object GoalRules {
     private fun waitDone(state: ConversationState, event: DialogueEvent.WaitDone, now: Long): MachineStep {
         if (waiting(state)?.number != event.number) return MachineStep(state)
         val goal = checkNotNull(state.goal)
-        val acting = state.copy(goal = goal.copy(phase = GoalPhase.ACTING, changedAtWall = now, wait = null, saidWaiting = false, ownerHasPhone = event.leavesPhone))
+        val acting = state.copy(goal = goal.copy(phase = GoalPhase.ACTING, changedAtWall = now, wait = null, saidWaiting = false, ownerHasPhone = true))
         return when {
             !state.phone.away -> MachineStep(acting)
             state.phone.locked -> pause(acting, GoalHold.LOCK, now)
