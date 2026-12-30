@@ -106,7 +106,7 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 - **G61** (1.5.1) The smaller signed build still needs a real arm64 phone test, including reading screens, web pages and speech.
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
 - **G63** (1.7.0) Kestrel updated itself from 1.7.0 to 1.7.1 on an emulator. A real phone, mobile data, Android 13, updates by voice and Samsung's installer haven't been tried.
-- **G75** (1.8.0) A task's wait for a time was tried only on an Android 17 emulator with scripted replies. A real AI model, a phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late.
+- **G75** (1.8.0) A task's wait for a time was tried only on Android 17 emulators, with one AI model (GPT-6 Luna). A phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late.
 
 </details>
 
