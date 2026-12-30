@@ -15,6 +15,7 @@ import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.port.WaitEnd
@@ -124,6 +125,26 @@ class RoutineReplayTest {
         assertEquals(harness.model.requests.first().context, input.context)
         assertEquals(harness.model.requests.first().messages, input.messages)
         assertEquals(1, events.filterIsInstance<TurnEvent.RequestSent>().single().step)
+    }
+
+    // What the routine did before it failed is a part of the task, which the audit of the agent's finish must know.
+    @Test
+    fun theAuditOfTheAgentsFinishReadsWhatTheFailedRoutineDid() = runTest {
+        val request = "set a timer for 5 minutes and pause the music"
+        val steps = listOf(
+            RoutineStep(Tools.SET_TIMER, arguments = buildJsonObject { put("seconds", 300) }),
+            RoutineStep(Tools.MEDIA_CONTROL, arguments = buildJsonObject { put("action", "pause") }),
+        )
+        val finish = call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "John Smith"))))
+        val harness = Harness(chats, listOf(finish)).apply {
+            guidance.routines += FakeGuidance.pinned(Routine(name = "Tea", phrasings = listOf(request), slots = emptyList(), steps = steps))
+            data.answer(Tools.SET_TIMER, DataResult.Opens(IntentSpec("android.intent.action.SET_TIMER", packageName = "com.example.clock"), "Kestrel set a timer.", front = false))
+        }
+
+        harness.run(request)
+
+        val audit = harness.text(harness.model.audits.single())
+        assertTrue(audit, "What Kestrel did for this task before these steps: \"set a timer\"" in audit)
     }
 
     // Spec 22.2.2: a routine that replays whole is one run, with no input and no request; its send's question is a

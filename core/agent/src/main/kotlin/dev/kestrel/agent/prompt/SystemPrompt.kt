@@ -92,7 +92,7 @@ object SystemPrompt {
         - A message that starts with "${OwnerLines.ADDED}" comes from the owner while you work. It may change the plan: follow it, and update the checklist.
 
         Finishing
-        - When the task is done, call finish with a summary that he can follow by ear, without the screen, and your evidence: the numbers of elements in the newest observation that show the result, or the steps of data tools or of the owner that gave it, as their result lines name them; a step that acted on the screen is no evidence. For a switch, say whether it should now be checked, and for a slider, the percent that it should now show. Kestrel checks the evidence on a fresh screen, and a claim without evidence fails. When he asked a question, give the exact answer alone in answer.
+        - When the task is done, call finish with a summary that he can follow by ear, without the screen, and your evidence: the numbers of elements in the newest observation that show the result, or the steps of data tools, memory or the owner, as their result lines name them; a step that acted on the screen is no evidence. For a switch, say whether it should now be checked, and for a slider, the percent that it should now show. Kestrel checks the evidence on a fresh screen, and a claim without evidence fails. When he asked a question, give the exact answer alone in answer.
         - finish fails while an item of the checklist is todo or doing: mark each one done, skipped or failed first.
         - finish may also give notes for the next time in an app. A note is a path of fixed verbs and quoted labels, such as open "Chats" → tap "New chat". The verbs are open, tap, long press, type into, scroll and back. Kestrel keeps a note only when your own steps acted on its labels, and drops any other note.
         - When the task cannot be done, call fail with the reason.
@@ -121,7 +121,7 @@ object SystemPrompt {
         "\n- Create alarms and timers only with ${Tools.SET_ALARM} and ${Tools.SET_TIMER}, never on a clock app's screen, also when the owner names " +
             "the clock app or its alarm list is open; give ${Tools.SET_ALARM} the owner's day, such as tomorrow." to "",
         RuleStatements.PLACEHOLDER_PLACES to RuleStatements.placeholderPlaces(Capabilities(dataTools = false)),
-        "or the steps of data tools or of the owner that gave it" to "or the steps of the owner that gave it",
+        "or the steps of data tools, memory or the owner" to "or the steps of memory or the owner",
     )
 
     private val SCREEN_ONLY: String = SCREEN_ONLY_EDITS.fold(FULL) { text, (full, screenOnly) ->

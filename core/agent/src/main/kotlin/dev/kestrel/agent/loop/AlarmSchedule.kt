@@ -83,7 +83,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
      * What the tool did: [Set] with its result and the app in [front] afterwards; or [NotSet] with the step's outcome.
      */
     sealed interface Result {
-        /** [stop] is the fixed word of where a move to the alarm's date stopped, null when it did not stop (plan 9C, Task 16). */
+        /** [stop] is the fixed word of where a move to the alarm's date stopped, or [UNVERIFIED], and null when nothing went wrong (plan 9C, Task 16). */
         class Set(val ok: DataResult.Ok, val front: String?, val stop: String? = null) : Result
 
         class NotSet(val outcome: Outcome) : Result
@@ -185,14 +185,16 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         val shown = run.fresh()
         if (!run.launches.open(launch, operation).done) return notSet(DataSteps.NOT_OPENED)
         if (plan is AlarmPlan.Intent) {
+            var stop: String? = null
             val result = if (app.verifyIntent) {
-                if (run.gate()) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
+                if (run.gate()) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null, UNVERIFIED)
                 val after = read(at.toLocalDate())
-                if (after == Read.Paused) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
+                if (after == Read.Paused) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null, UNVERIFIED)
                 val added = addedCards(listed.cards, after)?.singleOrNull()
                 if (added == null || !added.on || added.time != firing.time || added.label != firing.label ||
                     added.days != firing.days || added.rings != plan.rings
                 ) {
+                    stop = UNVERIFIED
                     line("Kestrel could not verify the alarm after the intent. Check the clock's alarm list before trying again.")
                 } else {
                     line(asked.line(plan, at), firing.label)
@@ -200,7 +202,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             } else {
                 line(asked.line(plan, at), firing.label)
             }
-            return finish(result, front, launch.target)
+            return finish(result, front, launch.target, stop)
         }
         run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, shown)
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
@@ -347,7 +349,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                         if (control != ClockControl.MONTH && !pressed.add(control)) return Move(stopped(alarm, UNCHANGED), stop = "repeated")
                     }
                     press(screen, step)?.let { return Move(stopped(alarm, it), stop = "press") }
-                    if (step.saves && !advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."), stop = "unverified")
+                    if (step.saves && !advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."), stop = UNVERIFIED)
                     val next = settled(before, settles = 1)
                     if (step.saves) {
                         val saved = scan(alarm.today, next)
@@ -383,7 +385,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                     "Kestrel could not verify the alarm after Save: $why. Check the time and date in the clock app.",
                 )
             }
-            return Move(result, paused = read == Read.Paused, stop = if (expected == alarm.next) stop else "unverified")
+            return Move(result, paused = read == Read.Paused, stop = if (expected == alarm.next) stop else UNVERIFIED)
         }
         if (read == Read.Paused) return problem(PAUSED, "paused")
         if (read is Read.Unread) return problem(read.words, "unread-${read.why.wire}")
@@ -473,6 +475,9 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
 
         // Back from the move's editor, its list and the list's own task, with room to spare.
         private const val MAX_BACKS = 3
+
+        /** The fixed word of an alarm that the clock got and that its list did not show as asked, so that nothing proves it. */
+        const val UNVERIFIED = "unverified"
 
         /** `list_alarms`' result for a clock app whose screens Kestrel does not know. */
         const val NOT_READABLE = "Kestrel cannot read the alarms of this clock app"

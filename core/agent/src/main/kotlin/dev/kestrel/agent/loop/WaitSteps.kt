@@ -79,12 +79,13 @@ internal class WaitSteps(private val run: TaskRun) {
         run.gate()
         if (typing || (end == WaitEnd.TIME && muchTooLate(time))) askFirst(time, typing)
         val back = if (held) null else back(front)
+        val missed = end != WaitEnd.GO_ON && time.missed()
         val how = when {
             end == WaitEnd.GO_ON -> "the owner ended the wait early: go on now"
-            time.missed() -> "the phone's clock was set back during the wait, so it ended before that time; ask the owner before you act"
+            missed -> "the phone's clock was set back during the wait, so it ended before that time; ask the owner before you act"
             else -> "waited ${time.until()}; go on now"
         }
-        return done(call, listOfNotNull(how, back).joinToString(". "), screen = true)
+        return done(call, listOfNotNull(how, back).joinToString(". "), screen = true, kept = !missed)
     }
 
     /**
@@ -100,9 +101,10 @@ internal class WaitSteps(private val run: TaskRun) {
         return Done(call.tool, Outcome.Refused(why, rule = null), after = run.fresh(), counted = false)
     }
 
-    private suspend fun done(call: AgentCall, how: String, screen: Boolean = false): Done {
+    // [kept]: the wait went on as long as the owner wanted, which Kestrel's clock proves (spec 11.8).
+    private suspend fun done(call: AgentCall, how: String, screen: Boolean = false, kept: Boolean = false): Done {
         val words = "$how. It is ${shown(run.ports.clock.now())} now."
-        return Done(call.tool, result = words, summary = "Step ${run.replies}: $words", last = how, after = if (screen) run.fresh() else null, counted = false)
+        return Done(call.tool, result = words, summary = "Step ${run.replies}: $words", last = how, after = if (screen) run.fresh() else null, counted = false, proves = kept)
     }
 
     // Whether the owner has stopped typing, which Kestrel gives him a minute for.

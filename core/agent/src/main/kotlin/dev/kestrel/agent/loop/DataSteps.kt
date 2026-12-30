@@ -155,11 +155,15 @@ internal class DataSteps(private val run: TaskRun) {
                 null
             }
             val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size, stop)
-            // add_contact adds nothing when the contact already has that number, and the report must not say it did.
-            val unchanged = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
-            return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, unchanged = unchanged)
+            return Done(
+                call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after,
+                unchanged = unchanged(call, ok), unconfirmed = stop == AlarmSchedule.UNVERIFIED,
+            )
         }
     }
+
+    // add_contact adds nothing when the contact already has that number, and the report must not say it did.
+    private fun unchanged(call: AgentCall, ok: DataResult.Ok): Boolean = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
 
     // The page of a long text that [call] asks for. Each page is a step of its own, so that `finish` can name it. The
     // redaction of a long text takes up to seconds, so it never runs on the round's own thread.
@@ -287,7 +291,8 @@ internal class DataSteps(private val run: TaskRun) {
             Tools.NAVIGATE -> "opened the route in ${if (done.detail == "waze") "Waze" else "Google Maps"}"
             Tools.CREATE_EVENT -> "opened a new calendar event"
             Tools.ADD_CONTACT -> "added the contact ${done.detail}"
-            Tools.SET_ALARM -> done.detail?.let { "set an alarm for ${run.ports.clock.form.time(LocalTime.parse(it))}" }
+            Tools.SET_ALARM -> done.detail?.let { run.ports.clock.form.time(LocalTime.parse(it)) }
+                ?.let { if (done.unconfirmed) "tried to set an alarm for $it, but I couldn't check it" else "set an alarm for $it" }
             Tools.SET_TIMER -> "set a timer"
             Tools.MEDIA_CONTROL -> "pressed ${done.detail}"
             else -> null

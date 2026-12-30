@@ -14,6 +14,7 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.Part
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -21,7 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A task whose work is a change of the owner's memory (spec 22.5.2): it reads the change back at once. */
+/** A task whose work is a change of the owner's memory (spec 11.8 and 22.5.2): it reads the change back and finishes by it. */
 class OwnMemoryTest {
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
 
@@ -30,6 +31,9 @@ class OwnMemoryTest {
     private fun add(entry: String) = memory("action" to "add", "entry" to entry)
 
     private fun recall(query: String) = memory("action" to "recall", "query" to query)
+
+    private fun finish(step: Int, summary: String = "I'll remember it.") =
+        call("finish", null, null, null, "summary" to summary, "evidence" to listOf(mapOf("step" to step)))
 
     // The command's own entries have no place in the pinned revision.
     private fun owner(pinned: List<MemoryEntry>, entries: List<MemoryEntry>, applies: Applies) =
@@ -57,6 +61,50 @@ class OwnMemoryTest {
     }
 
     private fun result(harness: Harness, request: Int): String = harness.model.requests[request].messages.filterIsInstance<ChatMessage.ToolResult>().last().text
+
+    private fun audit(harness: Harness): String =
+        harness.model.audits.last().messages.filterIsInstance<ChatMessage.User>().single().parts.filterIsInstance<Part.Text>().single().text
+
+    @Test
+    fun aTaskThatOnlySavedANoteFinishesByCitingItAndTheAuditReadsWhatWasSaved() = runTest {
+        val note = "The lamp's blue mode: hold the left key, then turn the wheel."
+        val harness = harness(add(note), finish(1), stop)
+
+        val report = harness.run("Without switching anything on, remember how the lamp's blue mode works")
+
+        assertEquals(harness.requestText(harness.model.requests.lastIndex), EndReason.FINISHED, report.end)
+        assertTrue(audit(harness), note in audit(harness))
+    }
+
+    @Test
+    fun aRecallThatFoundSomethingIsEvidenceAndTheAuditReadsIt() = runTest {
+        val harness = harness(recall("gate colour"), finish(1, "The gate is blue."), stop, pinned = listOf(MemoryEntry.Fact("gate colour", "blue")))
+
+        val report = harness.run("What colour is the gate?")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertTrue(audit(harness), "gate colour = blue" in audit(harness))
+    }
+
+    @Test
+    fun aRecallWithoutAMatchIsNoEvidence() = runTest {
+        val harness = harness(recall("passport"), finish(1), stop)
+
+        assertEquals(EndReason.FAILED_BY_MODEL, harness.run("Where is my passport?").end)
+    }
+
+    @Test
+    fun theOwnersNoIsNoEvidenceAndNoChange() = runTest {
+        val harness = harness(add("The lamp has a blue mode."), finish(1), stop)
+        harness.owner.answers.clear()
+        harness.owner.answers += Answer.No
+
+        val report = harness.run("Remember the lamp's blue mode")
+
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertEquals(emptyList<String>(), report.ledger)
+        assertFalse(report.acted)
+    }
 
     @Test
     fun aCommandRecallsWhatItAddedChangedAndRemoved() = runTest {
@@ -104,5 +152,15 @@ class OwnMemoryTest {
 
         assertTrue(result(harness, 2), "sticker = the blue one" in result(harness, 2))
         assertFalse(result(harness, 2), "the red one" in result(harness, 2))
+    }
+
+    // Spec 22.8.2: a use of an entry in the very task that wrote it is no sign that it helps.
+    @Test
+    fun theLearningLoopCountsNoEntryThatTheCommandItselfWrote() = runTest {
+        val harness = harness(add("lamp = blue"), recall("lamp gate"), finish(1), pinned = listOf(MemoryEntry.Fact("gate", "green")))
+
+        harness.run("Remember the lamp")
+
+        assertEquals(listOf(0), harness.guidance.uses.recorded.single().entries.map { it.index })
     }
 }

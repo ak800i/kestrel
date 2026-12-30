@@ -50,6 +50,7 @@ internal class MemorySteps(private val run: TaskRun) {
         val text = Redacted.of(run.redactor, MemoryRecall.text(matches, shown))
         // Plan 8H: the entries that the result shows are present from the request after this step.
         run.memory.recalled(matches.take(shown))
+        run.auditNote(call.tool, text.text)
         return Done(
             call.tool,
             result = "found $shown ${if (shown == 1) "entry" else "entries"} of the owner's memory.",
@@ -57,6 +58,7 @@ internal class MemorySteps(private val run: TaskRun) {
             last = "memory recall → $shown",
             progress = true,
             extra = text,
+            proves = true,
         )
     }
 
@@ -78,13 +80,14 @@ internal class MemorySteps(private val run: TaskRun) {
         }
     }
 
-    // The command reads its own change from here on (spec 22.5.2).
+    // The command reads its own change from here on (spec 22.5.2), and the change proves itself (spec 11.8).
     private suspend fun written(call: AgentCall.Memory, outcome: MemoryOutcome.Written): Done {
         run.advisory("guidance", null) { run.ports.guidance.memory() }?.let(run::memoryChanged)
         val entries = Redacted.of(run.redactor, MemoryTexts.entries(outcome.ready))
+        run.auditNote(call.tool, entries.text)
         val words = MemoryTexts.written(outcome.write)
         val last = "memory → ${words.removeSuffix(".")}"
-        return Done(call.tool, result = words, summary = "Step ${run.replies}: $last.", last = last, progress = true, extra = entries)
+        return Done(call.tool, result = words, summary = "Step ${run.replies}: $last.", last = last, progress = true, extra = entries, proves = true)
     }
 
     private fun done(call: AgentCall.Memory, words: String, progress: Boolean, last: String = "memory → ${words.removeSuffix(".")}"): Done =

@@ -139,7 +139,9 @@ internal class Ended(
  * nothing; whether the step counts for progress ([counted]); a checklist [repair] counts against progress, not as an
  * invalid action (spec 11.7); the gate that [held] the call before its kind's first
  * run (spec 22.5.3; plan 8C), when the call did not run for that; and whether its result is pages of a list that it read
- * without changing anything ([read], plan 9B's fix round 4), which is evidence as a data tool's result is.
+ * without changing anything ([read], plan 9B's fix round 4), which is evidence as a data tool's result is. A result of
+ * Kestrel's own code that is no data tool's, such as a change of the memory that it made and confirmed, [proves] itself in the
+ * same way, and a data tool's change that it could not confirm is [unconfirmed] and proves nothing ([evidence]; spec 11.8).
  */
 internal class Done(
     val tool: String,
@@ -164,6 +166,8 @@ internal class Done(
     val counted: Boolean = true,
     val held: Held? = null,
     val read: Boolean = false,
+    val proves: Boolean = false,
+    val unconfirmed: Boolean = false,
     /**
      * Whether a step that acted may complete a checklist item: a loop that stopped before it finished its work acted on the
      * screen, which the completion check counts, but proves no item done (spec 11.4).
@@ -183,6 +187,9 @@ internal class Done(
 
     /** Whether its call was not valid after all, which counts as an invalid tool call. */
     val invalid: Boolean get() = fault != null
+
+    /** Whether a `finish` may cite the step as Kestrel's own evidence (spec 11.8). */
+    val evidence: Boolean get() = read || proves || (outcome is Outcome.DataOk && !unconfirmed)
 
     /** How many items the [data] held, as its outcome counted them; the data's note is none. */
     val items: Int get() = (outcome as? Outcome.DataOk)?.count ?: 0
@@ -340,8 +347,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** What is in front when the run looks at the screen (D16, D24; design 10.2 of sub-project 7). */
     val frontCheck = FrontCheck(this)
 
-    // The steps whose result is what Kestrel read, which a finish may cite: data steps that gave a result, and list reads
-    // (plan 9B's fix round 4), which moved the list but changed nothing in it.
+    // The steps whose result is evidence, which a finish may cite ([Done.evidence]): data steps that gave a result, list reads
+    // (plan 9B's fix round 4), which moved the list but changed nothing in it, and what Kestrel's own code did and confirmed.
     private val resultSteps = mutableSetOf<Int>()
     private val ownerSteps = mutableSetOf<Int>()
 
@@ -499,6 +506,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, RunCourse.OUTSIDE, it) }
         gating = true
+        audits.began(task.resume?.done.orEmpty() + ledger.lines)
         val model = ports.model.model
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
         val front = frontApp()
@@ -664,7 +672,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return
         }
         val failed = done.failed
-        if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
+        if (done.evidence) resultSteps += replies
         if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) {
             actedSteps += replies

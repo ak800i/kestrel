@@ -48,8 +48,8 @@ object MemoryTexts {
     fun written(write: MemoryWrite.Done): String = "Changed with the owner's yes: ${write.path}."
 
     /**
-     * What the change [ready] did to the memory, entry by entry, which the model reads below [written]:
-     * the owner may have edited the entry in his answer.
+     * What the change [ready] did to the memory, entry by entry, which the model and the completion audit read below
+     * [written]: the owner may have edited the entry in his answer.
      */
     fun entries(ready: MemoryCheck.Ready): String = when (val effect = ready.effect) {
         MemoryEffect.Add -> "Added: ${ScreenText.quoteWhole(ready.shown)}"
