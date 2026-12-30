@@ -79,7 +79,9 @@ The agent asks Android for a permission the first time that a task needs it: the
 
 ## Asking Kestrel to remember
 
-"Kestrel, remember that the gate colour is blue" saves a fact. You can also ask for more in a task: "Remember how to do what you just did, for next time". Kestrel shows or reads the whole entry and saves it only after your yes. The task can use it at once, and later tasks find it. If you stop such a task, Kestrel says that it saved something, but not what. The Memory tab of [the Customizations screen](customizations.md#memory) shows, changes and deletes your entries.
+"Kestrel, remember that the gate colour is blue" saves a fact. After a task, you can say "Remember how you did that and call it evening lights." In a new conversation, say "Kestrel, do evening lights."
+
+Kestrel shows or reads the whole entry and saves it only after your yes. The task can use it at once. If you stop the task after the save, Kestrel says that it saved something, but not what. On the Memory tab of [the Customizations screen](customizations.md#memory), you can see, change and delete your entries.
 
 ## Waiting inside a task
 

@@ -298,7 +298,7 @@ internal class DataSteps(private val run: TaskRun) {
             Tools.ADD_CONTACT -> "added the contact ${done.detail}"
             Tools.SET_ALARM -> done.detail?.let { run.ports.clock.form.time(LocalTime.parse(it)) }
                 ?.let { if (done.unconfirmed) "tried to set an alarm for $it, but I couldn't check it" else "set an alarm for $it" }
-            Tools.SET_TIMER -> "set a timer"
+            Tools.SET_TIMER -> "asked the clock to set a timer"
             Tools.MEDIA_CONTROL -> "pressed ${done.detail}"
             else -> null
         }

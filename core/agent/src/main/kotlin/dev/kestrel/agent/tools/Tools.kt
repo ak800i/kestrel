@@ -455,13 +455,13 @@ object Tools {
         // Spec 22.5.5 (plan 8E): one tool for the owner's memory, in place of remember and forget.
         tool(
             MEMORY,
-            "The owner's memory: recall the entries that match a query, or ask the owner to add, change or remove one. Kestrel changes nothing without his yes.",
+            "Recall aliases, facts or notes. This tool asks the owner before any change.",
             listOf(
                 "action" to string("recall, add, change or remove.", MemoryAction.entries.map { it.wire }),
                 "query" to string("For recall: the words to look for; at most $QUERY_LIMIT characters."),
                 "entry" to string(
                     "For add: the new entry, one line of at most $ENTRY_LIMIT characters: an alias (name → what it names), a fact (key = value) or a " +
-                        "note. For change and remove: the entry, or an alias's or fact's key.",
+                        "note. Save named instructions as name = steps, using the exact name. For change or remove: the entry or its key.",
                 ),
                 "replacement" to string("For change: the new entry, one line."),
                 "file" to string("For add: the name of the memory file, such as travel; owner when left out."),

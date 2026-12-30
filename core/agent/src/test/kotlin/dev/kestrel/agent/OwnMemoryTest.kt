@@ -93,6 +93,22 @@ class OwnMemoryTest {
     }
 
     @Test
+    fun theAuditCanInterpretASavedNameWithoutSeeingUnrelatedFacts() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Ana Petrović"))))
+        val harness = harness(
+            finish,
+            pinned = listOf(MemoryEntry.Fact("morning rounds", "show Ana in Chats"), MemoryEntry.Fact("gate colour", "green")),
+        )
+
+        harness.run("Do morning rounds")
+
+        val facts = harness.requestText(0).lineSequence().single { "show Ana in Chats" in it }
+        val evidence = audit(harness)
+        assertTrue("the audit lacks the saved meaning of the task", facts in evidence)
+        assertFalse("the audit includes an unrelated fact", "gate colour" in evidence)
+    }
+
+    @Test
     fun aRecallWithoutAMatchIsNoEvidence() = runTest {
         val harness = harness(recall("passport"), finish(1), stop)
 

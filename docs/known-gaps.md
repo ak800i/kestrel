@@ -48,7 +48,7 @@ For [Kestrel 1.8.2](release-notes/1.8.2.md), prepared 30 December 2026. Each num
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
 - **G74** (1.8.0) A task can wait for a time, at most an hour, but not for something to appear on the screen. Say “wait 5 minutes and check again”, or use an alarm for a later time.
-- **G82** (1.8.2) Kestrel can start a timer but can't see it afterwards, so a task that continues after a restart can't tell whether it still runs. Look in the clock app.
+- **G82** (1.8.2) Kestrel can ask the clock to set a timer but can't check whether it started or still runs. Look in the clock app.
 - **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
 
 ## Web and files

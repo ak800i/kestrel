@@ -262,7 +262,8 @@ class CustomizationStore(
      */
     suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = rows.read { tables ->
         val read = Decoded(tables, clock())
-        val own = read.openPins().getOrNull(read.openPin(pin))?.own.orEmpty()
+        val pins = read.openPins()
+        val own = pins.getOrNull(pins.indexOfPin(pin))?.own.orEmpty()
         OwnChanges.on(pinnedIn(read, pin), own.mapNotNull { write -> read.revision(write.revision)?.let { OwnChanges.Made(write.base?.let(read::revision), it) } })
     }
 
@@ -346,8 +347,9 @@ class CustomizationStore(
     suspend fun commandEnded(pin: GuidancePin): Int = rows.write { tables ->
         require(pin.context == context) { "A pin is released in its own context" }
         val read = Decoded(tables, clock())
-        val ended = read.openPin(pin)
-        val open = read.openPins().filterIndexed { index, _ -> index != ended }
+        val pins = read.openPins()
+        val ended = pins.indexOfPin(pin)
+        val open = pins.filterIndexed { index, _ -> index != ended }
         read.keepPins(open)
         val held = open.flatMap { it.held }.toSet()
         val revisions = tables.revisionHeads().groupBy({ it.item }, { it.id })
@@ -660,9 +662,6 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
     fun openPins(): List<OpenPin> = tables.usage(UsageIds.PINS)?.payload?.let(RowCodec::pins)
         ?.let { row -> row.pins.mapIndexed { index, revisions -> OpenPin(revisions, row.own.getOrNull(index).orEmpty()) } }.orEmpty()
 
-    /** Where [pin] is among [openPins], or -1: the newest of its revisions, because an equal older one is a lost command's. */
-    fun openPin(pin: GuidancePin): Int = openPins().indexOfLast { it.revisions == pin.revisions }
-
     /** Keeps [pins], at most [CustomizationStore.MAX_OPEN_PINS], the oldest going first. */
     fun keepPins(pins: List<OpenPin>) {
         val kept = pins.takeLast(CustomizationStore.MAX_OPEN_PINS)
@@ -672,7 +671,7 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
     /** The command of [pin] made [write], which it reads from now on and the store keeps until it ends (spec 22.5.2). */
     fun wrote(pin: GuidancePin, write: OwnWrite) {
         val pins = openPins()
-        val at = openPin(pin)
+        val at = pins.indexOfPin(pin)
         val open = pins.getOrNull(at) ?: OpenPin(pin.revisions)
         keepPins(pins.filterIndexed { index, _ -> index != at } + OpenPin(open.revisions, open.own + write))
     }

@@ -506,7 +506,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, RunCourse.OUTSIDE, it) }
         gating = true
-        audits.began(task.resume?.done.orEmpty() + ledger.lines)
         val model = ports.model.model
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
         val front = frontApp()
@@ -517,6 +516,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
+        audits.began(task.resume?.done.orEmpty() + ledger.lines, shared?.parts?.firstOrNull { it.kind == InputPartKind.FACTS }?.text)
         val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.waitsUntil?.let { WaitSteps.resumed(it, ports.clock.now()) })
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
@@ -1320,25 +1320,24 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * goal's record. A stop can cancel the wait for the app's reaction to an action that Android already has, so the action
      * counts from its start until its outcome says that Android did not take it.
      */
-    suspend fun acting(changes: Boolean, act: suspend () -> ActionOutcome): ActionOutcome {
-        if (!changes || acted) return act()
-        acted = true
-        val outcome = act()
-        if (outcome.done) trace.changed() else acted = false
-        return outcome
-    }
+    suspend fun acting(changes: Boolean, act: suspend () -> ActionOutcome): ActionOutcome =
+        if (changes) changing(null, ActionOutcome::done, act) else act()
 
     /**
-     * Runs [change], which Kestrel's own code makes without a tap on the screen (spec 14.5): the run [acted] from its start,
+     * Runs [change] (spec 14.5): the run [acted] from its start,
      * because a stop can cut the wait for its answer, and once [made] says that it was made, the ledger has its [line].
      */
     suspend fun <T> changing(line: String?, made: (T) -> Boolean, change: suspend () -> T): T {
-        val results = mutableListOf<T>()
-        acting(changes = true) {
-            results += change()
-            ActionOutcome(done = made(results.single()))
+        val alreadyActed = acted
+        acted = true
+        val result = change()
+        if (made(result)) {
+            line?.let(ledger::add)
+            if (!alreadyActed) trace.changed()
+        } else {
+            acted = alreadyActed
         }
-        return results.single().also { if (made(it)) line?.let(ledger::add) }
+        return result
     }
 
     /** The command reads its [memory] so from now on, after its own change of it (spec 22.5.2), also what of it enters later. */

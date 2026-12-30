@@ -1,5 +1,6 @@
 package dev.kestrel.customization.store
 
+import dev.kestrel.agent.guidance.GuidancePin
 import kotlinx.serialization.Serializable
 
 /**
@@ -19,3 +20,6 @@ internal class OpenPin(val revisions: List<String>, val own: List<OwnWrite> = em
 
     override fun toString(): String = "OpenPin(revisions=${revisions.size}, own=${own.size})"
 }
+
+/** The newest match belongs to this command; an equal older pin may remain after a restart. */
+internal fun List<OpenPin>.indexOfPin(pin: GuidancePin): Int = indexOfLast { it.revisions == pin.revisions }

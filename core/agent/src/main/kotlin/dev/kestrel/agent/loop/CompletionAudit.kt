@@ -47,7 +47,8 @@ data class ResultScreen(val app: String, val step: Int, val text: String) {
  * screenshot of the newest screen ([image]) only where Kestrel may take one, and the result lines of the run's [steps], as
  * the model read them, which prove an action whose result no screen shows any more, such as a delete or a photo taken.
  * [earlier] is what Kestrel did for the task before them, in an earlier round of its goal or a routine that failed, in the
- * ledger's words. The agent's checklist is none of it: it is the agent's own reading of the owner's words, which can widen them, and the
+ * ledger's words. [facts] holds only the redacted facts and aliases that matched this command in the agent's context.
+ * The agent's checklist is none of it: it is the agent's own reading of the owner's words, which can widen them, and the
  * items that a `finish` closes still show open while the audit runs.
  */
 data class AuditEvidence(
@@ -61,6 +62,7 @@ data class AuditEvidence(
     val steps: List<String> = emptyList(),
     val today: String? = null,
     val earlier: String? = null,
+    val facts: String? = null,
 ) {
     override fun toString(): String =
         "AuditEvidence(words=${words.length} chars, screens=${screens.size}, data=${data.size}, " +
@@ -153,6 +155,7 @@ object CompletionAudits {
     fun request(evidence: AuditEvidence): ChatRequest {
         val text = buildString {
             appendLine("The owner's words: ${evidence.words}")
+            evidence.facts?.let { appendLine("Use these saved meanings to interpret the task, not as proof of an action:\n$it") }
             evidence.today?.let { appendLine("Today is $it.") }
             evidence.earlier?.let { appendLine("What Kestrel did for this task before these steps: $it") }
             if (evidence.steps.isNotEmpty()) appendLine("The steps that the agent did, as Kestrel recorded them:\n${evidence.steps.joinToString("\n")}")
@@ -220,6 +223,7 @@ internal class AuditSteps(private val run: TaskRun) {
     private val data = mutableListOf<String>()
     private val steps = ArrayDeque<String>()
     private var earlier: String? = null
+    private var facts: String? = null
     var rejections = 0
         private set
 
@@ -227,7 +231,8 @@ internal class AuditSteps(private val run: TaskRun) {
         private set
 
     /** What Kestrel did for the task before the agent's first step, by the ledger's [lines] (spec 14.5). */
-    fun began(lines: List<String>) {
+    fun began(lines: List<String>, facts: String?) {
+        this.facts = facts
         earlier = lines.takeIf { it.isNotEmpty() }?.joinToString(" · ") { run.quoting.quoteWritten(it, null, WrittenBy.KESTREL) }
     }
 
@@ -275,6 +280,7 @@ internal class AuditSteps(private val run: TaskRun) {
             steps = steps.toList(),
             today = run.today,
             earlier = earlier,
+            facts = facts,
         )
         val audit = run.audited(evidence)
         run.log(TaskLog.Kind.REPLY, "audit: ${audit::class.simpleName}")

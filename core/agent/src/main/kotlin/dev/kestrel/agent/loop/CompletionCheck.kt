@@ -89,7 +89,7 @@ internal object CompletionCheck {
                 if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; $SHOWN_RESULT", CallRule.FINISH_STEP, step)
                 if (step !in steps) {
                     val again = if (fromRecords && recorded.isNotEmpty()) "; ${RuleStatements.CITE_EARLIER}" else ""
-                    return Verdict.Missing("step $step is no evidence: it is $NO_EVIDENCE; cite ${citable(steps)}$again", CallRule.FINISH_STEP, step)
+                    return Verdict.Missing("step $step has no result that you can cite; cite ${citable(steps)}$again", CallRule.FINISH_STEP, step)
                 }
                 checkable = true
             }
@@ -163,13 +163,15 @@ internal object CompletionCheck {
 
     // What a finish can cite in place of a step that is no evidence: the newest of [steps], and always the screen.
     private fun citable(steps: Set<Int>): String {
-        val newest = steps.sorted().takeLast(STEPS_NAMED).map(Int::toString)
-        val named = if (newest.size < 2) newest.joinToString("") else "${newest.dropLast(1).joinToString(", ")} or ${newest.last()}"
-        return if (named.isEmpty()) SHOWS else "step $named, or $SHOWS"
+        val newest = steps.sorted().takeLast(STEPS_NAMED)
+        return when (newest.size) {
+            0 -> SHOWS
+            1 -> "step ${newest.single()} or $SHOWS"
+            else -> "one of steps ${newest.joinToString()} or $SHOWS"
+        }
     }
 
     private const val STEPS_NAMED = 5
-    private const val NO_EVIDENCE = "no result of a data tool, of memory or of a wait, no list that repeat read and no step that the owner did"
     private const val SHOWS = "an element of the newest observation that shows the result"
     private const val SHOWN_RESULT = "cite the element of the newest observation that shows its result"
 

@@ -144,7 +144,7 @@ class RoutineReplayTest {
         harness.run(request)
 
         val audit = harness.text(harness.model.audits.single())
-        assertTrue(audit, "What Kestrel did for this task before these steps: \"set a timer\"" in audit)
+        assertTrue(audit, "What Kestrel did for this task before these steps: \"asked the clock to set a timer\"" in audit)
     }
 
     // Spec 22.2.2: a routine that replays whole is one run, with no input and no request; its send's question is a

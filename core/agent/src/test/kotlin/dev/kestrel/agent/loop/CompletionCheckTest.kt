@@ -136,12 +136,12 @@ class CompletionCheckTest {
     }
 
     @Test
-    fun aCitedStepMustBeADataStepWithAResultAndAScreenStepIsRefusedWithWhatToCite() {
+    fun aRefusalNamesTheNewestStepsOrScreenElementThatCanProveTheResult() {
         val chat = Screens.chat("Ana Petrović", "See you")
 
-        assertEquals(Verdict.Missing("$NO_EVIDENCE; cite step 2, or $SHOWS", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
+        assertEquals(Verdict.Missing("step 3 $NO_EVIDENCE; cite step 2 or $SHOWS", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
         // The refusal names what can be cited, at most the newest five steps.
-        assertEquals(Verdict.Missing("$NO_EVIDENCE; cite step 5, 6, 7, 8 or 9, or $SHOWS", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(9, 2, 5, 7, 6, 8)))
+        assertEquals(Verdict.Missing("step 3 $NO_EVIDENCE; cite one of steps 5, 6, 7, 8, 9 or $SHOWS", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(9, 2, 5, 7, 6, 8)))
         // A step that acted on the screen is refused with what to cite instead, as the system prompt says.
         assertEquals(
             Verdict.Missing("step 4 acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step = 4),
@@ -233,7 +233,7 @@ class CompletionCheckTest {
     fun aCitedStepOfAnEarlierCommandMustBeADataNoteThatTheRecordsShow() {
         val home = Screens.app("com.android.launcher3", "Home")
         val shown = setOf(RecordedStep(command = 1, step = 1))
-        val refused = "${NO_EVIDENCE.replace('3', '1')}; cite $SHOWS"
+        val refused = "step 1 $NO_EVIDENCE; cite $SHOWS"
 
         assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null, command = 1)), home, recorded = shown, command = 2))
         assertEquals(
@@ -267,13 +267,13 @@ class CompletionCheckTest {
         val send = ConfirmedSend(listOf("Ana Petrović"), "I'm late", share = false)
         assertEquals(acted, check(earlier, home, sends = listOf(send), recorded = shown, command = 2))
         assertEquals(
-            Verdict.Missing("${NO_EVIDENCE.replace('3', '2')}; cite $SHOWS", CallRule.FINISH_STEP, step = 2),
+            Verdict.Missing("step 2 $NO_EVIDENCE; cite $SHOWS", CallRule.FINISH_STEP, step = 2),
             check(finish(Evidence(null, 2, null)), home, actedSteps = setOf(1), recorded = shown, command = 2),
         )
     }
 
     private companion object {
-        const val NO_EVIDENCE = "step 3 is no evidence: it is no result of a data tool, of memory or of a wait, no list that repeat read and no step that the owner did"
+        const val NO_EVIDENCE = "has no result that you can cite"
         const val SHOWS = "an element of the newest observation that shows the result"
     }
 }
