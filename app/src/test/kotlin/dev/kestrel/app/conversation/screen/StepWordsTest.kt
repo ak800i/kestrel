@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
+import dev.kestrel.agent.loop.StepResult
 import dev.kestrel.agent.tools.Tools
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -32,6 +33,22 @@ class StepWordsTest {
         assertEquals("Tapped \"Save\"" to "didn't work", step("tap", "tapped \"Save\" (Button) → failed: the button is disabled.", RowStatus.FAILED).run { what to failed })
         assertEquals(null, step("tap", "tapped \"Save\" (Button) → nothing changed.").failed)
         assertEquals("not allowed by the safety check", step("open_app", "opened Banka → refused: it is protected.", RowStatus.REFUSED).failed)
+    }
+
+    @Test
+    fun aStepOfTheOwnerIsNotTakenForKestrels() {
+        assertEquals("You did this step", step("tap", StepResult.OWNER_DID_IT).what)
+    }
+
+    @Test
+    fun aStepThatWasNotAllowedIsNotSaidAsDone() {
+        assertEquals("Didn't tap \"Pay\"", StepWords.undone("Tapped \"Pay\""))
+        assertEquals("Didn't open Banka", StepWords.undone("Opened Banka"))
+        assertEquals("Tried to read a web page: mav.hu", StepWords.tried("Read a web page: mav.hu"))
+        for (tool in Tools.ALL.map { it.name }) {
+            val said = StepWords.undone(StepWords.of(tool, null, RowStatus.DONE).what)
+            assertTrue("$tool: $said", said.startsWith("Didn't ") && !said.substringAfter("Didn't ").substringBefore(' ').endsWith("ed"))
+        }
     }
 
     // Each tool that the model may call has its own words, so that no tool's name reaches the screen.

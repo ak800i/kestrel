@@ -149,12 +149,13 @@ class ConversationActivity : ComponentActivity() {
          * Android gives each conversation's notification a PendingIntent of its own; a conversation that was deleted since then
          * opens as one that is no longer kept.
          */
-        internal fun outcome(context: Context, conversation: ConversationId): PendingIntent {
-            val intent = Intent(context, ConversationActivity::class.java)
-                .setAction(ACTION_OUTCOME)
-                .setData(Uri.fromParts(OUTCOME_SCHEME, conversation.value, null))
-            return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-        }
+        internal fun outcome(context: Context, conversation: ConversationId): PendingIntent =
+            PendingIntent.getActivity(context, 0, at(context, conversation), PendingIntent.FLAG_IMMUTABLE)
+
+        /** The screen at [conversation], as [outcome]'s tap opens it; the activity log's link starts it too. */
+        internal fun at(context: Context, conversation: ConversationId): Intent = Intent(context, ConversationActivity::class.java)
+            .setAction(ACTION_OUTCOME)
+            .setData(Uri.fromParts(OUTCOME_SCHEME, conversation.value, null))
 
         /** The conversation that [outcome]'s [intent] names; null for any other intent. */
         internal fun outcomeOf(intent: Intent): ConversationId? = intent.data

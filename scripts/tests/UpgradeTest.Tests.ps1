@@ -136,6 +136,14 @@ Describe 'The upgrade test' {
         Test-UpgradeLogEntry @($first, 'not a dump') | Should -BeFalse
     }
 
+    It 'finds the row of the network log that hides the profile check''s entry' {
+        $page = { param($Text) "<hierarchy><node text=""Your AI provider: 3 requests"" bounds=""[0,0][100,40]"" /><node text=""$Text"" bounds=""[0,40][100,80]"" /></hierarchy>" }
+
+        Find-UpgradeModelsRow (& $page 'Your AI provider&apos;s list of models: 2 requests') | Should -BeExactly "Your AI provider's list of models: 2 requests"
+        Find-UpgradeModelsRow (& $page 'GET 127.0.0.1/v1/models') | Should -BeNullOrEmpty
+        Find-UpgradeModelsRow 'not a dump' | Should -BeNullOrEmpty
+    }
+
     It 'reads test mode from the home page' {
         $page = '<hierarchy><node text="Kestrel" bounds="[0,0][100,40]" /><node text="Test mode is off" bounds="[0,40][100,80]" /></hierarchy>'
 

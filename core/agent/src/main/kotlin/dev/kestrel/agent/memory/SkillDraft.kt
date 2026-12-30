@@ -17,6 +17,11 @@ class SkillDraft(val name: String, val description: String, val instructions: St
         const val INSTRUCTIONS_LIMIT = 4_000
 
         /** The draft's request's `RequestMeta.taskId` for offer [offer]. */
-        fun taskId(offer: String): String = "skill-draft-$offer"
+        fun taskId(offer: String): String = TASK_PREFIX + offer
+
+        /** Whether [taskId] is a draft's, for the pages of the logs. */
+        fun isDraft(taskId: String): Boolean = taskId.startsWith(TASK_PREFIX)
+
+        private const val TASK_PREFIX = "skill-draft-"
     }
 }

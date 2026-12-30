@@ -100,14 +100,14 @@ internal fun WorkRow(work: TranscriptItem.Work, onToggle: (String) -> Unit, modi
 }
 
 @Composable
-private fun stateColor(state: TaskState): Color = when (state) {
+internal fun stateColor(state: TaskState): Color = when (state) {
     TaskState.WORKING, TaskState.WAITING_FOR_YOU, TaskState.PAUSED, TaskState.DONE -> MaterialTheme.colorScheme.primary
     TaskState.NOT_CHECKED -> MaterialTheme.colorScheme.tertiary
     TaskState.COULD_NOT -> MaterialTheme.colorScheme.error
     TaskState.STOPPED, TaskState.ANSWERED -> ConversationLook.muted
 }
 
-private fun stateGlyph(state: TaskState): ImageVector = when (state) {
+internal fun stateGlyph(state: TaskState): ImageVector = when (state) {
     TaskState.WORKING, TaskState.DONE -> Glyphs.CHECK
     TaskState.WAITING_FOR_YOU, TaskState.ANSWERED -> Glyphs.BUBBLE
     TaskState.PAUSED -> Glyphs.PAUSE
@@ -175,10 +175,14 @@ private fun BlockTitle(block: TranscriptItem.Block, onCopy: (String) -> Unit, mo
 
 // The chunks of one block touch each other, so that they read as one.
 @Composable
-private fun ChunkText(chunk: TranscriptItem.Chunk, modifier: Modifier) = Text(
-    chunk.text,
+private fun ChunkText(chunk: TranscriptItem.Chunk, modifier: Modifier) = StoredText(chunk.text, modifier, chunk.mono)
+
+/** A piece of a stored text as it is, such as what was sent to the model, on this screen and on the activity log's page. */
+@Composable
+internal fun StoredText(text: String, modifier: Modifier, mono: Boolean = false) = Text(
+    text,
     modifier.background(MaterialTheme.colorScheme.surfaceContainer).fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-    fontFamily = if (chunk.mono) FontFamily.Monospace else null,
+    fontFamily = if (mono) FontFamily.Monospace else null,
     style = ConversationLook.small,
 )
 

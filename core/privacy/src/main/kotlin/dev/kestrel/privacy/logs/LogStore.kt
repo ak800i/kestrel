@@ -172,6 +172,26 @@ class LogStore(
     }
 
     /**
+     * Gives [visit] the activity log's entries from [atMillis] back, newest first, until it answers false, for a reader
+     * that looks for one entry near a known time, such as the request of the task that made a network request. It reads a few
+     * entries at a time and leaves out one that cannot be read.
+     */
+    suspend fun activityBack(atMillis: Long, visit: (LogEntry<ActivityEvent>) -> Boolean): Unit = withContext(dispatcher) {
+        var beforeMillis = atMillis
+        var beforeId = Long.MAX_VALUE
+        while (true) {
+            val rows = dao.newestBefore(ACTIVITY, beforeMillis, beforeId, BACK_PAGE)
+            for (row in rows) {
+                val event = decodeOrNull(ACTIVITY, ActivityEvent.serializer(), row) ?: continue
+                if (!visit(LogEntry(row.id, row.timestampMillis, event))) return@withContext
+            }
+            if (rows.size < BACK_PAGE) return@withContext
+            beforeMillis = rows.last().timestampMillis
+            beforeId = rows.last().id
+        }
+    }
+
+    /**
      * Deletes the entries of both logs that are older than 7 days. It also deletes entries dated more than a
      * day ahead, which were written while the clock was wrong and would otherwise outlive the 7 days.
      */
@@ -363,6 +383,7 @@ class LogStore(
 
         /** How many entries each paged read of the logs, the export's too, reads at a time (design D32 item 47 of sub-project 5). */
         const val PAGE = 100
+        internal const val BACK_PAGE = 10
         private const val ACTIVITY = "activity"
         private const val NETWORK = "network"
 

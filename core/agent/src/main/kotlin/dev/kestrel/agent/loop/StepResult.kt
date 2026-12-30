@@ -230,6 +230,9 @@ data class StepResult(
         const val SUMMARY_LIMIT = 160
         const val LABEL_CUT = 40
 
+        /** The result of a step that Kestrel handed over and the owner did. */
+        const val OWNER_DID_IT = "The owner did this step by hand."
+
         /**
          * Step [step]'s result line with Kestrel's [words]: every step's line names its step, so that the model cites
          * the number of the step that did a checklist item, never the number of the observation that shows it, which is

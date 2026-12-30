@@ -458,7 +458,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val standing = guidance.standing()
         checklists.start(task.checklist)
         request = TaskText.request(task, redactor)
-        log(TaskLog.Kind.START, "request: ${request.text}")
+        log(TaskLog.Kind.START, TaskLogLines.request(request.text))
         // A resumed goal's request is in its record already (design 7.6 of sub-project 7).
         if (task.resume == null) trace.requested(request)
         val first = frontCheck.checked(fresh())
@@ -472,7 +472,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (task.resume == null) {
             val routines = advisory("guidance", emptyList()) { ports.guidance.routines() }
             RoutineMatcher.match(task.text, routines.map { it.routine }, memory.aliasKeys, task.knownNames)?.let { match ->
-                log(TaskLog.Kind.START, "routine matched")
+                log(TaskLog.Kind.START, TaskLogLines.ROUTINE_MATCHED)
                 events.started(RunKind.ROUTINE, RunCause.COMMAND, ports.model.model, routine = redactor.redact(match.routine.name))
                 // Spec 22.8.2 (plan 8H): the routine's outcome is its replay's; an end or a cancellation during it counts nothing.
                 val pinned = routines.first { it.routine === match.routine }
@@ -665,7 +665,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         val failed = done.failed
         if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
-        if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
+        if (done.result == StepResult.OWNER_DID_IT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) {
             actedSteps += replies
             if (done.completes) workSteps += replies
@@ -726,7 +726,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         events.resultSent(done.status(), sentLine, data?.text, done.screenshot, ports.clock.elapsedMillis() - started, next)
         arrival?.let { arrived(it, step = replies) }
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
-        log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
+        log(TaskLog.Kind.ACTION, TaskLogLines.step(done.tool, quoting.unmarked(line), ports.clock.elapsedMillis() - started))
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
         done.data?.let { audits.data(replies, done.tool, it.text) }
         // Spec 22.8.2 (plan 8H, "Changes to the design" 8): the app in whose window a step acted on the screen; opening an
@@ -850,7 +850,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val line = done.result?.let { StepResult.line(step, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         // A routine's step goes to no model, so its body is the observation that Kestrel read after it.
         events.resultSent(done.status(), line, done.data?.text, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started, observation = next)
-        log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
+        log(TaskLog.Kind.ACTION, TaskLogLines.step(done.tool, quoting.unmarked(line), ports.clock.elapsedMillis() - started, routine = true))
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }
         if (done.executed) ledger(done, outcome)
@@ -910,7 +910,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             } catch (e: ProviderException) {
                 val error = e.error
                 events.requestFailed(RequestFailure.of(error))
-                log(TaskLog.Kind.ERROR, "provider: $error")
+                log(TaskLog.Kind.ERROR, TaskLogLines.providerFailed(error))
                 when {
                     choices.fallBack(current.id, choice, error) -> continue
                     error is ProviderError.BadRequest && current.signedThinking && !conversation.growsOnly && !conversation.forgotThinking -> conversation.growOnly()
@@ -1080,7 +1080,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private suspend fun handle(escalate: Escalate) {
         when (escalate) {
             Escalate.NOTHING -> Unit
-            Escalate.SWITCHED -> log(TaskLog.Kind.ACTION, "switched to the versatile model")
+            Escalate.SWITCHED -> log(TaskLog.Kind.ACTION, TaskLogLines.SWITCHED)
             Escalate.ASK_STUCK -> if (talk.yes(Limits.STUCK_QUESTION)) escalation.keepTrying(progress) else throw Ended(EndReason.STUCK, RunCourse.AGENT_FAILED)
             Escalate.END_INVALID -> throw Ended(EndReason.INVALID_CALLS, RunCourse.OUTSIDE)
             Escalate.END_STUCK -> throw Ended(EndReason.STUCK, RunCourse.AGENT_FAILED, detail = ports.model.model.versatile.unusable)
@@ -1247,7 +1247,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         events.asking(confirmation.category, confirmation.question, rule)
         val end = limits.waiting { ports.owner.confirm(confirmation) }
         events.decided(confirmation.category, DecisionKind.CONFIRM, confirmation.question, DecisionAnswer.of(end), rule)
-        log(TaskLog.Kind.SAFETY, "question: ${redactor.redact(confirmation.question)} answer: $end")
+        log(TaskLog.Kind.SAFETY, TaskLogLines.question(redactor.redact(confirmation.question), end))
         if (end == ConfirmEnd.NO || end == ConfirmEnd.TIMEOUT) {
             declined = true
             throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
@@ -1261,7 +1261,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      */
     suspend fun handOver(handOver: HandOver, tool: String, category: Category?, rule: SafetyRule): Done {
         handOverStep(handOver, category, rule)
-        return Done(tool, result = OWNER_DID_IT_RESULT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
+        return Done(tool, result = StepResult.OWNER_DID_IT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
     }
 
     /** A hand-over inside a step, which the transcript shows as [handOver] of the step itself does. */
@@ -1343,8 +1343,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (before == Decision.Run && assessment.category in WATCHED) beforeTestMode++
         log(
             TaskLog.Kind.SAFETY,
-            "${proposal.tool}: category=${assessment.category.wire} sources=${assessment.sources.sorted()} " +
-                "beforeTestMode=${kind(before)} decision=${kind(assessment.decision)}",
+            TaskLogLines.decision(proposal.tool, assessment.category.wire, assessment.sources.sorted(), kind(before), kind(assessment.decision)),
         )
     }
 
@@ -1647,12 +1646,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun recordEnd(report: TaskReport) = events.ended(report)
 
     suspend fun logEnd(report: TaskReport) {
-        log(
-            TaskLog.Kind.END,
-            "end=${report.end} steps=${report.steps} workMs=${report.workMillis} credits=${report.credits} " +
-                "in=${report.inputTokens} out=${report.outputTokens} cacheRead=${report.cacheRead} cacheWrite=${report.cacheWrite} " +
-                "summary: ${report.summary?.let(redactor::redact).orEmpty()} ledger: ${report.ledger.joinToString("; ") { redactor.redact(it) }}",
-        )
+        log(TaskLog.Kind.END, TaskLogLines.end(report, redactor::redact))
     }
 
     fun close() {
@@ -1663,7 +1657,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private fun kind(decision: Decision): String = when (decision) {
         Decision.Run -> "Run"
         is Decision.Confirm -> "Confirm"
-        is Decision.HandOver -> "HandOver(${decision.handOver.kind})"
+        is Decision.HandOver -> TaskLogLines.handOver(decision.handOver.kind)
         is Decision.Block -> "Block"
     }
 
@@ -1675,7 +1669,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         const val RESUMED = "The task was paused and has resumed; this is the screen now. Check it before you act."
         const val APP_STOPPED = "The app stopped; Kestrel went back."
         const val OWNER_DID_IT = "the owner did this step by hand"
-        const val OWNER_DID_IT_RESULT = "The owner did this step by hand."
         const val ROUTINE_TOOL_OFF = "Your saved routine needs a tool that you turned off in Kestrel's settings, so I'll do it step by step."
         const val CALL_PLACED = "You placed the call."
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)

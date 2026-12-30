@@ -47,6 +47,9 @@ internal object AgentTexts {
         else -> "${reason(report, provider)} ${done(report)}"
     }
 
+    /** Why a task ended with [end], for a page that knows no more of it. */
+    fun why(end: EndReason, provider: String): String = reason(TaskReport(end), provider)
+
     /** A failed task's [answer] without "I couldn't do it: ", for the screen, which says it as the task's state. */
     fun withoutCouldNot(answer: String): String = if (answer.startsWith("$COULD_NOT: ")) answer.removePrefix("$COULD_NOT: ").replaceFirstChar(Char::titlecase) else answer
 

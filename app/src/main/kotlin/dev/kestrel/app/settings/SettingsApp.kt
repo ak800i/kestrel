@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.VoiceOptionsSetting
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
@@ -71,7 +72,8 @@ enum class SetupAction {
  * Kestrel's settings app. Every page has a Back button, because a voice user cannot easily use the back gesture.
  * [onCheckModels] checks the model files again, which happens whenever the checklist, the About page or the voice page
  * opens, and when the About page shows again after a licence text (design spec, 8.10). [request] names a page to show,
- * at the start and whenever a new request arrives. [onExportLogs] asks the owner for a file to export both logs to.
+ * at the start and whenever a new request arrives. [onExportLogs] asks the owner for a file to export both logs to,
+ * and [onConversation] opens the conversation of one of the activity log's tasks.
  */
 @Composable
 fun SettingsApp(
@@ -80,6 +82,7 @@ fun SettingsApp(
     onAction: (SetupAction) -> Unit,
     onCheckModels: () -> Unit,
     request: PageRequest? = null,
+    onConversation: (ConversationId) -> Unit = {},
     onExportLogs: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf(request?.page ?: SettingsPage.HOME) }
@@ -153,7 +156,7 @@ fun SettingsApp(
             SettingsPage.ADVANCED -> ScrollingPage { AdvancedPage(data, home) }
             SettingsPage.NETWORK_ACCESS -> ScrollingPage { NetworkAccessPage(data, home) }
             SettingsPage.FILES -> ScrollingPage { FilesPage(status, onAction, home) }
-            SettingsPage.ACTIVITY_LOG -> ActivityLogPage(data, onExportLogs, home)
+            SettingsPage.ACTIVITY_LOG -> ActivityLogPage(data, onExportLogs, onConversation, home)
             SettingsPage.NETWORK_LOG -> NetworkLogPage(data, onExportLogs, home)
             SettingsPage.ABOUT -> when (val shown = licence) {
                 null -> if (briefing) {

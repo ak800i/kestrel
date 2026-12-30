@@ -787,6 +787,14 @@ function Test-UpgradeLogEntry([string[]]$Dumps) {
     @(Get-UiDumpNodes $Dumps | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestLogEntry }).Count -gt 0
 }
 
+# The text of the first row of the network log's page in a 'uiautomator dump' that stands for the requests for a
+# profile's models, whose single requests show only after a tap on it; $null when the dump shows none, as an older
+# release's page never does, which lists every request.
+function Find-UpgradeModelsRow([string]$Dump) {
+    @(Get-UiDumpNodes @($Dump) | ForEach-Object { $_.GetAttribute('text') } |
+        Where-Object { $_ -cmatch '^Your AI provider''s list of models: \d+ requests?$' }) | Select-Object -First 1
+}
+
 # Whether a node in any screen of the page has a text that holds $Text, as a card's or a transcript's text holds Kestrel's
 # sentence among others. A dump can hold the owner's notifications, so this only searches it and never prints it.
 function Test-UiTextHeld([string[]]$Dump, [string]$Text) {
