@@ -2,6 +2,7 @@ package dev.kestrel.conversation.machine
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
+import dev.kestrel.agent.goal.OpenWait
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.WaitEnd
@@ -25,7 +26,7 @@ sealed interface ConversationEffect {
     /**
      * Runs a held goal's next round as [command], after [cause], with [steer] as its first steering. [input] is the owner's
      * input that resumed it, whose options the round takes; null when he answered "Continue the task?" on its card, and
-     * [tap] is then the number of his tap (plan 7F). [waitsUntil] is when the wait ends that the goal was in, on the wall clock.
+     * [tap] is then the number of his tap (plan 7F). [wait] is the wait that the goal was in.
      */
     data class ResumeGoal(
         val command: Int,
@@ -33,7 +34,7 @@ sealed interface ConversationEffect {
         val steer: Steering?,
         val input: OwnerInput?,
         val tap: Long? = null,
-        val waitsUntil: Long? = null,
+        val wait: OpenWait? = null,
     ) : ConversationEffect
 
     /**

@@ -81,8 +81,10 @@ The agent asks Android for a permission the first time that a task needs it: the
 
 A task can wait for a time that you name, at most an hour: "Kestrel, wait 20 seconds, then turn on dark mode", "Kestrel, at 14:33 open the Wi-Fi settings", or "Kestrel, wait 5 minutes and check again". Kestrel keeps the time itself, also when the screen changes or turns off.
 
-- **Your phone is yours meanwhile.** During a wait of more than 10 seconds you can touch the screen and use other apps. When the time comes, Kestrel says so, opens the task's app again and goes on. If you are typing, it gives you a minute to finish and then asks.
-- **You see it and can end it.** Kestrel's screen, the bar and the notification say "Waiting until 14:33". "Kestrel, go on now", the notification's **Go on now** or the screen's **Continue** goes on at once, and "Kestrel, stop" ends the task.
+A task can also wait for a notification, at most an hour: "Kestrel, when Ana writes, tell me", "Kestrel, when Mila answers on Viber, open the chat", or "Kestrel, wait until the download in Chrome is finished, then open Files". This needs notification access (setup checklist, step 9), which Kestrel asks for the first time. It works while the screen is off, and only what arrives after you asked counts. It waits once: Kestrel has no standing rules such as "whenever Ana writes", and says so. It can't watch an app's screen for you; say "check every 5 minutes" for that.
+
+- **Your phone is yours meanwhile.** During a wait of more than 10 seconds you can touch the screen and use other apps. When the time comes, Kestrel says so, opens the task's app again and goes on. If you are typing, it gives you a minute to finish and then asks. After a notification, it leaves you your phone if you only wanted to know.
+- **You see it and can end it.** Kestrel's screen, the bar and the notification say "Waiting until 14:33" or what Kestrel waits for. "Kestrel, go on now", the notification's **Go on now** or the screen's **Continue** goes on at once, and "Kestrel, stop" ends the task.
 - **A locked phone.** Kestrel can't act on a locked phone or during a call. It then goes on when you are back, and says how late it is. More than 5 minutes late, it asks first.
 - **A step that needs your yes**, such as sending a message, still asks for it after the wait, so be there at that time.
 - **A time that has passed or is more than an hour away.** Kestrel says so and asks, or offers an alarm, a reminder or a calendar event.

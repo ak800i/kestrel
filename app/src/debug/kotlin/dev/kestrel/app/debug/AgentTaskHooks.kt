@@ -348,6 +348,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
             is DataResult.NeedsAccess -> "result=access items=0"
             is DataResult.Failed -> "result=failed items=0"
             is DataResult.Opens -> "result=opens items=0"
+            is DataResult.Watches -> "result=watches items=0"
             is DataResult.Text -> "result=text items=${result.items.size}"
         }
     }

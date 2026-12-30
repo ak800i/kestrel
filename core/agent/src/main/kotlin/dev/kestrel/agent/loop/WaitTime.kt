@@ -67,6 +67,9 @@ internal class WaitTime private constructor(private val clock: AgentClock, priva
             return if (length > MAX) Plan.Refused(tooLong("${words(length)} is longer")) else Plan.Waits(WaitTime(clock, length.toMillis(), null))
         }
 
+        /** The longest that something else is waited for: [length], at most [MAX]. */
+        fun lasting(length: Duration, clock: AgentClock): WaitTime = WaitTime(clock, minOf(length, MAX).toMillis(), null)
+
         /**
          * The next time that the phone's clock shows [time], which it may show now. A time that has passed today is not
          * waited for until tomorrow, and a time that means the owner's other half of the day is named.

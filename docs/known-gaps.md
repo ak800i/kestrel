@@ -6,7 +6,7 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
 | [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
-| [Tasks and apps](#tasks-and-apps) | 12 | Use Standard (G13). Check important results yourself (G17). |
+| [Tasks and apps](#tasks-and-apps) | 13 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
@@ -14,7 +14,7 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **74** | Includes seven marked **To check**. |
+| **Total** | **75** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -47,7 +47,7 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 - **G20** (1.3.0) A slow route in OsmAnd can look stuck before it can be saved. Wait for the route to appear and check the order of stops.
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
-- **G74** (1.8.0) A task can wait for a time, at most an hour, but not for something to appear on the screen. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+wait“wait 5 minutes and check again”, or use an alarm for a later time.
 - **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
 
 ## Web and files
@@ -107,7 +107,7 @@ For [Kestrel 1.8.1](release-notes/1.8.1.md), tagged 30 December 2026. Each numbe
 - **G61** (1.5.1) The smaller signed build still needs a real arm64 phone test, including reading screens, web pages and speech.
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
 - **G63** (1.7.0) Kestrel updated itself from 1.7.0 to 1.7.1 on an emulator. A real phone, mobile data, Android 13, updates by voice and Samsung's installer haven't been tried.
-- **G75** (1.8.0) A task's wait for a time was tried only on Android 17 emulators, with one AI model (GPT-6 Luna). A phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late.
+- **G75** (1.8.0) A task's wait for a time was tried only on Android 17 emulators, with one AI model (GPT-6 Luna). A phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late. A wait for a notification has run only with a test app's notifications on an emulator, with no AI model, no real messenger and no browser's download.
 - **G80** (1.8.0) Only computer voices tried Kestrel's other names, none of them Serbian and none on a real phone. The three suggestions were chosen and tuned with the same voices, so expect less in daily use. Compare the counts of a lesson before you rely on a name.
 
 </details>

@@ -73,6 +73,7 @@ object Tools {
     const val DELETE_FILE = "delete_file"
     const val INSTALL_APK = "install_apk"
     const val WAIT_FOR_TIME = "wait_for_time"
+    const val WAIT_FOR_NOTIFICATION = "wait_for_notification"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
@@ -90,11 +91,14 @@ object Tools {
      */
     val ACTING: Set<String> = WITH_CATEGORY + setOf(BACK, HOME, OPEN_APP, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS)
 
-    /** The tools that act on the screen or read it, as `finish` does to check its evidence: they need the task's own screen (section 11.7). */
-    val NEEDS_SCREEN: Set<String> = ACTING + setOf(WAIT, LOOK_CLOSER, FINISH)
+    /** The data tools that show an app: what they open takes the screen, as an action does. */
+    private val SHOWS_AN_APP: Set<String> = setOf(SHARE_MEDIA, CREATE_EVENT, SET_ALARM, SET_TIMER, LIST_ALARMS, COMPOSE_SMS, NAVIGATE, OPEN_FILE, INSTALL_APK)
 
-    /** The tools that only let time pass: [WAIT] until the screen changes, [WAIT_FOR_TIME] for a time of the owner's. */
-    val WAITS: Set<String> = setOf(WAIT, WAIT_FOR_TIME)
+    /** The tools that act on the screen, show an app or read the screen, as `finish` does to check its evidence: they need the task's own screen (section 11.7). */
+    val NEEDS_SCREEN: Set<String> = ACTING + SHOWS_AN_APP + setOf(WAIT, LOOK_CLOSER, FINISH)
+
+    /** The tools that only let time pass: [WAIT] until the screen changes, [WAIT_FOR_TIME] for a time of the owner's, [WAIT_FOR_NOTIFICATION] until one arrives. */
+    val WAITS: Set<String> = setOf(WAIT, WAIT_FOR_TIME, WAIT_FOR_NOTIFICATION)
 
     /** The argument of a checklist's update that rides along with another call of the same reply. */
     const val RIDE = "checklist"
@@ -183,12 +187,12 @@ object Tools {
     /**
      * The checklist's fields that ride along with [name]'s call (plan 9B, A72). The system prompt defines them once, and
      * [UPDATE_CHECKLIST] describes their items, so each tool carries only their types (A83: their descriptions in every
-     * tool took a local Ollama model's room for a task); finish's `completes` keeps the rule that only it has. The file tools
-     * leave out [RIDE] for the same reason: its items' schema is most of what a tool of theirs would cost, and a plan can ride on
-     * another call or go to [UPDATE_CHECKLIST].
+     * tool took a local Ollama model's room for a task); finish's `completes` keeps the rule that only it has. The tools of
+     * [WITHOUT_RIDE] leave out [RIDE] for the same reason: its items' schema is most of what such a tool would cost, and a plan
+     * can ride on another call or go to [UPDATE_CHECKLIST].
      */
     private fun ride(name: String): List<Pair<String, JsonObject>> = listOfNotNull(
-        (RIDE to array(null, ridingItem)).takeIf { name !in FILES },
+        (RIDE to array(null, ridingItem)).takeIf { name !in WITHOUT_RIDE },
         FOCUS to JsonObject(mapOf("type" to JsonPrimitive("string"))),
         "completes" to array(if (name == FINISH) RuleStatements.ANSWER else null, JsonObject(mapOf("type" to JsonPrimitive("string")))),
     )
@@ -203,7 +207,7 @@ object Tools {
     val DATA_AND_INTENT: Set<String> = setOf(
         FIND_CONTACT, FIND_MEDIA, SHARE_MEDIA, LIST_EVENTS, CREATE_EVENT, SET_ALARM, SET_TIMER, LIST_NOTIFICATIONS, LIST_SMS, COMPOSE_SMS,
         LIST_CALLS, GET_LOCATION, MEDIA_CONTROL, NAVIGATE, ADD_CONTACT, DELETE_CONTACT, SEARCH_CONVERSATIONS, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS,
-        LIST_ALARMS,
+        LIST_ALARMS, WAIT_FOR_NOTIFICATION,
     )
 
     /** The tools that reach the web without the screen, which only a round with web access has, and never a routine (D55). */
@@ -212,10 +216,14 @@ object Tools {
     /** The tools of the phone's shared storage, which only a round with All-files access has (D56). */
     val FILES: Set<String> = setOf(LIST_FILES, READ_FILE, OPEN_FILE, MOVE_FILE, DELETE_FILE, INSTALL_APK)
 
+    // The file tools, and the tools whose call is seldom the start of a plan.
+    private val WITHOUT_RIDE: Set<String> = FILES + setOf(GET_LOCATION, MEDIA_CONTROL, LIST_CALLS)
+
     /** The tools that no routine may hold: what they name, such as `w1` or `f1`, means nothing in a later task. */
     val NOT_IN_ROUTINES: Set<String> = WEB + FILES
 
-    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + WEB + FILES + FINISH
+    // A wait does no work of a plan, so its call carries none.
+    val RIDES: Set<String> = ACTING + (DATA_AND_INTENT - WAITS) + WEB + FILES + FINISH
 
     // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
     private fun specs(capabilities: Capabilities): List<ToolSpec> = listOf(
@@ -586,8 +594,23 @@ object Tools {
             WAIT_FOR_TIME,
             "Keep every wait and time of day that the owner asked for, even seconds, whatever the screen does. Call it before you do what comes after it. " +
                 "If it has passed today, call this too and do not act. If it is over ${WaitTime.MAX_MINUTES} minutes away, do not wait, nor in parts: " +
-                "ask him if an alarm or a reminder will do.",
+                "ask him if an alarm or a reminder will do." +
+                if (capabilities.dataTools) " For a message or a download: $WAIT_FOR_NOTIFICATION." else "",
             listOf("seconds" to integer("How long."), "clock" to string("Or until this time: HH:MM, 24-hour.")),
+            emptyList(),
+        ),
+        // Spec 11.4: Kestrel's notification listener ends the wait, so that no model looks again and again.
+        tool(
+            WAIT_FOR_NOTIFICATION,
+            "Wait for one new notification, such as a person's message or a finished download, and get its text, before you do what comes after it. " +
+                "Never for every time or always: tell the owner that you can't, and offer to wait once. " +
+                "For what only a screen shows: $WAIT_FOR_TIME, then look.",
+            listOf(
+                "from" to string("Who writes."),
+                "app" to string("Its app, if known."),
+                "words" to string("Words in it, if he gives any."),
+                "minutes" to integer("At most ${WaitTime.MAX_MINUTES}, the default."),
+            ),
             emptyList(),
         ),
         // D55: the web without the screen. A result's number stands for its address, which the model never copies.

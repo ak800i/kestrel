@@ -474,6 +474,13 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused("web_browse", Capabilities(dataTools = true)) as ParsedCall.Invalid).fault)
     }
 
+    @Test
+    fun aWaitForANotificationSaysForWhichAndAtMostHowLong() {
+        assertEquals(AgentCall.WaitForNotification("Ana", null, null, null), valid("wait_for_notification", """{"from": "Ana", "app": "", "minutes": 0}"""))
+        assertEquals(AgentCall.WaitForNotification(null, "Chrome", "invoice", 10), valid("wait_for_notification", """{"app": "Chrome", "words": "invoice", "minutes": 10}"""))
+        assertEquals(CallFault(CallRule.MISSING_ARGUMENT, "from"), fault("wait_for_notification", """{"minutes": 10}"""))
+    }
+
     // D56: a file is named by its number, never by a path; only a folder may be a path.
     @Test
     fun theFileToolsTakeAListedFilesNumber() {
@@ -521,7 +528,7 @@ class ToolArgumentsTest {
     }
 
     private companion object {
-        // A valid call of each tool that carries a checklist's update ([Tools.RIDES]; plan 9B's fix round 1), without the update.
+        // A valid call of each tool whose schema offers a checklist's update (plan 9B's fix round 1), without the update.
         val RIDING = mapOf(
             "tap" to """"target": 1, "reason": "r", "category": "reading"""",
             "long_press" to """"target": 1, "reason": "r", "category": "reading"""",
@@ -547,9 +554,6 @@ class ToolArgumentsTest {
             "list_notifications" to """"limit": 1""",
             "list_sms" to """"limit": 1""",
             "compose_sms" to """"number": "1234", "text": "Hi"""",
-            "list_calls" to """"limit": 1""",
-            "get_location" to """"unused": 1""",
-            "media_control" to """"action": "play"""",
             "navigate" to """"app": "waze", "to": "home"""",
             "add_contact" to """"name": "Ana", "number": "1234"""",
             "delete_contact" to """"contact": 1""",

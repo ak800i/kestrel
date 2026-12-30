@@ -6,6 +6,8 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.NotificationWanted
+import dev.kestrel.agent.port.NotificationWatch
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
@@ -176,6 +178,42 @@ internal class DataSteps(private val run: TaskRun) {
     // A result line's values as the request would show them now: redacted by a copy of the run's vault, which the trial
     // leaves as it is (plan 9A: list_events' calendar is matched against the calendars' line as the model saw it).
     private fun shown(line: DataLine): List<String> = DataResultText.values(line, Redactor(run.redactor.vault.copy()), run.quoting)
+
+    /** What [watch] gives: a watch, with the name of the app that it looks at, or the step that says why there is none. */
+    sealed interface Watching {
+        class Began(val watch: NotificationWatch, val app: String?) : Watching
+
+        class Not(val done: Done) : Watching
+    }
+
+    /** Begins to watch for [call]'s notification, by the same safety check and with the same access as `list_notifications`. */
+    suspend fun watch(call: AgentCall.WaitForNotification): Watching {
+        fun not(outcome: Outcome) = Watching.Not(Done(call.tool, outcome))
+        val app = call.app?.let { name ->
+            when (val pick = AppNames.resolve(name, run.ports.apps.launcherApps())) {
+                is AppPick.One -> pick.app
+                is AppPick.Several -> return not(Outcome.Failed(AppNames.several(pick.candidates, ::quoted)))
+                AppPick.None -> return not(Outcome.Failed(AppNames.none(name, ::quoted)))
+            }
+        }
+        if (app != null && run.settings.closed(app.packageName)) return not(Outcome.Refused("${quoted(app.label)} is agent-free", SafetyRule.closedApp(app.packageName), app.packageName))
+        // "When mom writes": the memory's name for her comes first, as in find_contact.
+        val wanted = NotificationWanted(app?.packageName, call.from?.let { run.memory.alias(it) ?: it }, call.words)
+        while (true) {
+            if (run.gate()) return Watching.Not(run.paused(call.tool))
+            val before = run.fresh()
+            when (val clearance = run.decide(ActionMapper.proposal(call, run.observation.table, run.observation.appLabel), before, call.tool, null)) {
+                Clearance.Again -> continue
+                is Clearance.Stop -> return Watching.Not(clearance.done)
+                is Clearance.Go -> Unit
+            }
+            return when (val result = runAllowed(call, ScreenTree.frontWindow(before)?.packageName) { run.ports.data.watchNotifications(wanted) }) {
+                is DataResult.Watches -> Watching.Began(result.watch, app?.label)
+                is DataResult.Failed -> not(Outcome.Failed(result.reason))
+                else -> not(Outcome.PermissionRefused)
+            }
+        }
+    }
 
     // Runs [call]'s [tool]; asks for a missing permission or access once and runs it again. Null: the owner refused (D12).
     private suspend fun runAllowed(call: AgentCall, front: String?, tool: suspend () -> DataResult?): DataResult? {

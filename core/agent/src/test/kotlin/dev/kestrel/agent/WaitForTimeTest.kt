@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.OpenWait
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
@@ -328,7 +329,7 @@ class WaitForTimeTest {
         suspend fun resumed(minutes: Long): String {
             val harness = Harness(chats, listOf(stop))
             val end = harness.clock.time.plusMinutes(minutes).toInstant().toEpochMilli()
-            harness.run(TaskRequest(Harness.ID, "At 10:33 open Ana's chat", resume = ResumeNote(ResumeCause.RESTART, emptyList(), waitsUntil = end)))
+            harness.run(TaskRequest(Harness.ID, "At 10:33 open Ana's chat", resume = ResumeNote(ResumeCause.RESTART, emptyList(), wait = OpenWait(end))))
             return harness.requestText(0)
         }
 

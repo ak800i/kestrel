@@ -256,7 +256,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     var clockRun: String? = null
         private set
     private val screenSteps = ScreenSteps(this)
-    private val dataSteps = DataSteps(this)
+    internal val dataSteps = DataSteps(this)
     private val fileSteps = FileSteps(this)
     private val looks = LookCloser(this)
     private val audits = AuditSteps(this)
@@ -509,7 +509,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.waitsUntil?.let { WaitSteps.resumed(it, ports.clock.now()) })
+        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.wait?.let { WaitSteps.resumed(it, ports.clock.now()) })
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }
@@ -676,7 +676,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         path.ended()
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         // Plan 9B, Task 10: a screen that the tree cannot show gets the vision parse's lines, unless look_closer read it.
-        val next = done.after?.let {
+        // While the owner has his phone, no step shows the model his app (spec 11.7).
+        val next = done.after?.takeUnless { ownerKeepsPhone }?.let {
             observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr.ifEmpty { vision(it) }, done.maskedOcr, done.ocrCopies, done.formatting)
         }
         if (next != null && replies in actedSteps) actedResult = ActedResult(replies, next)
@@ -865,6 +866,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.OpenSettings -> screenSteps.openSettings(call)
         is AgentCall.Wait -> screenSteps.wait(call)
         is AgentCall.WaitForTime -> waits.forTime(call)
+        is AgentCall.WaitForNotification -> waits.forNotification(call)
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
@@ -1031,7 +1033,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private fun roleModel(role: ModelRole): RoleModel = if (role == ModelRole.LIGHTWEIGHT) ports.model.model.lightweight else ports.model.model.versatile
 
     /** A screenshot of the newest screen for the audit, only where Kestrel may take one without asking (spec 11.6). */
-    suspend fun auditImage(): Part.Image? = looks.approvedShot(ports.model.model.lightweight)
+    suspend fun auditImage(): Part.Image? = if (ownerKeepsPhone) null else looks.approvedShot(ports.model.model.lightweight)
 
     // [priced] came from the model that the task uses now, which a switch changes only before the next call.
     private suspend fun account(priced: PricedResponse) {
@@ -1120,7 +1122,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         observation = next
         front?.let { audits.read(label(it) ?: it, replies, next.text, next.fingerprint) }
         resumePending = false
-        ownerKeepsPhone = false
+        takePhone()
         return next
     }
 
@@ -1218,10 +1220,18 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /**
-     * Whether the owner still has his phone since his words ended a wait (spec 11.7). The newest observation is the old one
-     * then, no turn observes his app, and [WaitSteps.takenBack] brings the task's app back once a step needs the screen.
+     * Whether the owner still has his phone since a wait ended (spec 11.7): his words ended it, or it was for a notification.
+     * The newest observation is the old one then, no turn observes his app, his touches interrupt nothing, and
+     * [WaitSteps.takenBack] brings the task's app back once a step needs the screen.
      */
     var ownerKeepsPhone = false
+
+    /** The task has the screen again, if the owner still had his phone. */
+    suspend fun takePhone() {
+        if (!ownerKeepsPhone) return
+        ownerKeepsPhone = false
+        ports.owner.takePhone()
+    }
 
     // How many of the goal's screen turns waited for an instant command, so that a gate can tell whether its own did.
     private var turnsWaited = 0
@@ -1423,10 +1433,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return Done(call.tool, result = line, summary = "Step $replies: $line", last = line, repair = CallFault(CallRule.FINISH_OPEN_ITEMS))
         }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
-        if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = told, claim = Claim.COMPLETE)
+        // Evidence that is only steps needs no screen, and while the owner has his phone none is read (spec 11.7).
+        if (gate() && !ownerKeepsPhone) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = told, claim = Claim.COMPLETE)
         // Kestrel's own screen in front is waited for as before every observation; when it stays, the task ends as
         // interrupted (design 10.2 of sub-project 7).
-        val fresh = frontCheck.pastKestrel(ports.screen.snapshot()) { ports.screen.snapshot() }
+        val fresh = if (ownerKeepsPhone) snapshot else frontCheck.pastKestrel(ports.screen.snapshot()) { ports.screen.snapshot() }
         val front = fresh?.let { ScreenTree.frontWindow(it)?.packageName }
         if (fresh == null || settings.agentFree.isAgentFree(front) || PlayServices.handsOver(fresh)) {
             throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = told, claim = Claim.COMPLETE)

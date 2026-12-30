@@ -50,6 +50,8 @@ internal class TracingOwner(private val owner: OwnerPort, private val trace: Run
 
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = owner.whileWaiting(wait, block)
 
+    override suspend fun takePhone() = owner.takePhone()
+
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd {
         trace.said(why)
         return owner.askPermission(permissions, why)

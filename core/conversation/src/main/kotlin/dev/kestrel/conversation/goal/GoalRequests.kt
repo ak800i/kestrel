@@ -2,6 +2,7 @@ package dev.kestrel.conversation.goal
 
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.goal.OpenWait
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
@@ -25,7 +26,7 @@ import java.time.ZoneId
  * the goal's inbox ([waiting]), which the run takes before its first step, and [stored], which returns once the store
  * holds every write of the conversation queued before the call (the engine's writer), so that each search of the round
  * sees them. [model] is the conversation's model choice when the round starts (spec 22.2.6; plan 8B). toString prints no
- * words. [waitsUntil] is when the wait for a time ends that a resumed goal was in, on the wall clock (main spec 11.7).
+ * words. [wait] is the wait that a resumed goal was in (main spec 11.7).
  */
 class RoundPlan(
     val record: CommandRecord,
@@ -41,7 +42,7 @@ class RoundPlan(
     val waiting: Int,
     val stored: suspend () -> Unit,
     val model: ModelChoice,
-    val waitsUntil: Long? = null,
+    val wait: OpenWait? = null,
 ) {
     override fun toString(): String = "RoundPlan(record=${record.number}, earlier=${earlier.size}, resume=$resume, testMode=$testMode, waiting=$waiting)"
 }
@@ -99,7 +100,7 @@ object GoalRequests {
             carried = carried,
             goalAllowance = categories(plan.record.allowance),
             checklist = plan.record.checklist,
-            resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting), plan.record.loaded, plan.waitsUntil),
+            resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting), plan.record.loaded, plan.wait),
             limits = limits,
             conversationQuoted = blockQuoted,
             skill = plan.record.skill,

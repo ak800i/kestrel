@@ -3,7 +3,9 @@ package dev.kestrel.conversation.machine
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.goal.OpenWait
 import dev.kestrel.agent.port.WaitEnd
+import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.DialogueEvent
 import dev.kestrel.conversation.model.ConversationSnapshot
@@ -18,7 +20,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A goal that waits for a time that the owner named (main spec 11.7): he has his phone, and a lock or a call only delays it. */
+/** A goal that waits for a time that the owner named or for a notification (main spec 11.7): he has his phone, and a lock or a call only delays it. */
 class WaitRulesTest : MachineTesting() {
     private val words = "Waiting until 14:33"
 
@@ -137,7 +139,7 @@ class WaitRulesTest : MachineTesting() {
         assertEquals(GoalRules.HOLD_MILLIS + 2_400_000, restored.effects.filterIsInstance<ConversationEffect.StartTimer>().single { it.timer == Timer.HOLD }.millis)
 
         val resumed = step(restored.state, spoken(InputIntent.Continue))
-        assertEquals(now + 2_400_000, resumed.effect<ConversationEffect.ResumeGoal>().waitsUntil)
+        assertEquals(OpenWait(now + 2_400_000), resumed.effect<ConversationEffect.ResumeGoal>().wait)
         assertNull(resumed.state.goal!!.wait)
 
         now += 2_400_000 + GoalRules.HOLD_MILLIS
@@ -149,7 +151,55 @@ class WaitRulesTest : MachineTesting() {
         val refused = step(waiting().state, ConversationEvent.BackgroundRefused(1)).state
         val closed = step(refused, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7))).state
         val held = ended(closed, TaskReport(EndReason.INTERRUPTED, interruption = Interruption.BACKGROUND_REFUSED), null).state
-        assertEquals(now + FIVE_MINUTES, step(held, spoken(InputIntent.Continue)).effect<ConversationEffect.ResumeGoal>().waitsUntil)
+        assertEquals(OpenWait(now + FIVE_MINUTES), step(held, spoken(InputIntent.Continue)).effect<ConversationEffect.ResumeGoal>().wait)
+    }
+
+    private fun forNotification(): ConversationState =
+        step(acting(), ConversationEvent.Dialogue(DialogueEvent.Waits(7, "Waiting for a message from Ana, until 14:33 at most", FIVE_MINUTES, WaitFor.NOTIFICATION))).state
+
+    private fun came(state: ConversationState): MachineStep = step(state, ConversationEvent.Dialogue(DialogueEvent.WaitCame(7)))
+
+    @Test
+    fun whatCameEndsTheWaitBeforeItsTimeAndHisTouchesInterruptNothingUntilTheTaskTakesHisPhone() {
+        val up = came(forNotification())
+        assertEquals(ConversationEffect.EndWait(7, WaitEnd.CAME), up.effect<ConversationEffect.EndWait>())
+
+        val told = step(up.state, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7, leavesPhone = true))).state
+        assertEquals(GoalPhase.ACTING, told.goal!!.phase)
+        assertTrue(step(told, ConversationEvent.Touched).effects.isEmpty())
+        assertTrue("a lock pauses it as ever", signal(told, PhoneSignal.LOCKED).has<ConversationEffect.PauseGoal>())
+
+        val taken = step(told, ConversationEvent.Dialogue(DialogueEvent.PhoneTaken)).state
+        assertTrue(step(taken, ConversationEvent.Touched).has<ConversationEffect.InterruptGoal>())
+    }
+
+    // The message comes while the phone is locked: the task can't go on, so it waits for the unlock and then goes on by itself.
+    @Test
+    fun whatComesOnALockedPhoneOrDuringACallWaitsForTheOwner() {
+        val locked = came(signal(forNotification(), PhoneSignal.LOCKED).state)
+        assertFalse(locked.has<ConversationEffect.EndWait>())
+        assertEquals("the lock screen says no name", listOf(ChannelOutput.WhileLocked(outcome = null)), locked.outputs())
+        assertTrue("the time that comes meanwhile changes nothing", timeUp(locked.state).effects.isEmpty())
+        val back = signal(locked.state, PhoneSignal.UNLOCKED)
+        assertEquals(ConversationEffect.EndWait(7, WaitEnd.CAME), back.effect<ConversationEffect.EndWait>())
+        assertFalse(back.has<ConversationEffect.AskContinueGoal>())
+
+        val calling = came(signal(signal(forNotification(), PhoneSignal.RINGING).state, PhoneSignal.CALL_ACTIVE).state)
+        assertTrue(calling.outputs().isEmpty() && !calling.has<ConversationEffect.EndWait>())
+        assertTrue(signal(calling.state, PhoneSignal.CALL_IDLE).has<ConversationEffect.EndWait>())
+    }
+
+    @Test
+    fun whatAnOlderWaitWaitedForChangesNothing() {
+        assertTrue(step(waiting().state, ConversationEvent.Dialogue(DialogueEvent.WaitCame(6))).effects.isEmpty())
+        assertTrue(came(acting()).effects.isEmpty())
+    }
+
+    @Test
+    fun aRestartKeepsWhatTheGoalWaitedFor() {
+        val stored = ConversationSnapshot(id, now, now, open = true, testMode = false, goal = forNotification().goal, records = listOf(record()))
+        val restored = step(idle, ConversationEvent.Restored(stored)).state
+        assertEquals(OpenWait(now + FIVE_MINUTES, WaitFor.NOTIFICATION), step(restored, spoken(InputIntent.Continue)).effect<ConversationEffect.ResumeGoal>().wait)
     }
 
     private fun record() = dev.kestrel.conversation.context.RecordBuilder.started(1, now, dev.kestrel.conversation.model.InputChannel.TEXT, "Wait")

@@ -6,6 +6,9 @@ import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.WaitEnd
+import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -16,9 +19,12 @@ import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -50,6 +56,37 @@ class ConversationOwnerTest {
 
     private fun typed(speak: Boolean = false) {
         route = ConversationOwner.Routing(InputChannel.TEXT, speak)
+    }
+
+    // Main spec 11.7: only the machine ends a wait, because it knows whether the owner is there.
+    @Test
+    fun whatAWaitWaitsForReachesTheMachineAndOnlyItsEndEndsTheWait() = runTest {
+        val came = CompletableDeferred<Unit>()
+        var ended: WaitEnd? = null
+        val waits = launch { owner.whileWaiting(TimedWait("Waiting for a message", { 60_000 }, WaitFor.NOTIFICATION) { came.await() }) { ended = it.await() } }
+        runCurrent()
+        came.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(DialogueEvent.Waits(1, "Waiting for a message", 60_000, WaitFor.NOTIFICATION), DialogueEvent.WaitCame(1)), events)
+        assertNull(ended)
+
+        owner.endWait(1, WaitEnd.CAME)
+        waits.join()
+        assertEquals(WaitEnd.CAME, ended)
+        assertEquals(DialogueEvent.WaitDone(1, leavesPhone = true), events.last())
+    }
+
+    @Test
+    fun aWaitThatEndsAtItsTimeStopsLookingAndTakesThePhone() = runTest {
+        var stopped = false
+        val waits = launch {
+            owner.whileWaiting(TimedWait("Waiting until 14:33", { 60_000 }) { try { awaitCancellation() } finally { stopped = true } }) { it.await() }
+        }
+        runCurrent()
+        owner.endWait(1, WaitEnd.TIME)
+        waits.join()
+        assertTrue(stopped)
+        assertEquals(DialogueEvent.WaitDone(1, leavesPhone = false), events.last())
     }
 
     @Test

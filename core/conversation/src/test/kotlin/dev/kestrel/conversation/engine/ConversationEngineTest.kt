@@ -29,6 +29,7 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.testing.FakeLog
+import dev.kestrel.agent.testing.FakeWatch
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunCause
@@ -341,6 +342,69 @@ class ConversationEngineTest {
 
         val request = next.model.requests.single().text()
         assertTrue(request, "The goal was waiting until 10:25, which is 120 seconds away; wait for the rest first." in request)
+    }
+
+    private val waitForMila = ScriptedModel.call("wait_for_notification", null, null, null, "from" to "Mila")
+    private val milaWrote = DataLine("notification", listOf(DataField("title", "Mila"), DataField("message", "Mila: Ambar at 8")))
+
+    // Main spec 11.7: "when Mila writes, tell me". The message ends the wait, and he may touch his phone while Kestrel tells him.
+    @Test
+    fun aMessageEndsTheWaitAndHisTouchesDoNotInterruptWhatKestrelTellsHim() = scope.runTest {
+        val watch = FakeWatch()
+        val environment = environment(waitForMila, finish(1)).apply { data.answer("wait_for_notification", DataResult.Watches(watch)) }
+        environment.afterCall = { if (it == 2) environment.touches.tryEmit(Unit) }
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(spoken("When Mila writes, tell me"))
+        runCurrent()
+        assertEquals(GoalPhase.WAITING to "Waiting for a message from Mila, until 11:20 at most", engine.view.value.goal to engine.view.value.waiting)
+        pass(environment, 60_000)
+        assertEquals(1, environment.model.requests.size)
+
+        watch.come.complete(milaWrote)
+        runCurrent()
+
+        val record = engine.view.value.records.single()
+        assertEquals(EndReason.FINISHED, record.end)
+        assertEquals(LineKind.NOTE to "Waited for a message from Mila", record.lines.first().let { it.kind to it.text })
+        assertTrue(watch.closed)
+    }
+
+    @Test
+    fun aMessageOnALockedPhoneIsToldAfterTheUnlock() = scope.runTest {
+        val watch = FakeWatch()
+        val environment = environment(waitForMila, finish(1)).apply { data.answer("wait_for_notification", DataResult.Watches(watch)) }
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(spoken("When Mila writes, tell me"))
+        runCurrent()
+        engine.signal(PhoneSignal.LOCKED)
+        runCurrent()
+
+        watch.come.complete(milaWrote)
+        runCurrent()
+        assertEquals(ChannelOutput.WhileLocked(outcome = null), voice.shown.last())
+        assertEquals("the model is not asked on a locked phone", 1, environment.model.requests.size)
+
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+        assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+    }
+
+    @Test
+    fun aRestartDuringAWaitForAMessageTellsTheRunToLookForIt() = scope.runTest {
+        val engine = engine(environment(waitForMila).apply { data.answer("wait_for_notification", DataResult.Watches(FakeWatch())) })
+        engine.restore()
+        engine.submit(typed("When Mila writes, tell me"))
+        runCurrent()
+
+        val next = environment(fail)
+        val restarted = engine(next, ArchivedConversationStore(archive, backgroundScope) {})
+        assertEquals(RestoreResult.GOAL_HELD, restarted.restore())
+        restarted.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+
+        assertTrue("look with list_notifications first" in next.model.requests.single().text())
     }
 
     // Spec 8.9: silence after a spoken command would read as "not heard", so Kestrel answers before its model does.

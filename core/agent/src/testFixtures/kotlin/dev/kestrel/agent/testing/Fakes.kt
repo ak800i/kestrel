@@ -69,6 +69,8 @@ import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
+import dev.kestrel.agent.port.NotificationWanted
+import dev.kestrel.agent.port.NotificationWatch
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
@@ -90,6 +92,7 @@ import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -341,6 +344,14 @@ class FakeOwner : OwnerPort {
         }
     }
 
+    /** How often the task took the phone back that a wait's end left with the owner. */
+    var taken = 0
+        private set
+
+    override suspend fun takePhone() {
+        taken++
+    }
+
     override suspend fun askPermission(permissions: List<String>, why: String): PermissionEnd {
         this.permissions += permissions
         return permissionEnds.removeFirstOrNull() ?: PermissionEnd.REFUSED
@@ -415,6 +426,10 @@ class FakeData : DataPort {
     override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
     override suspend fun setTimer(seconds: Int, label: String?) = next("set_timer")
     override suspend fun listNotifications() = next("list_notifications")
+
+    /** What each `wait_for_notification` watched for, in order. */
+    val wanted = mutableListOf<NotificationWanted>()
+    override suspend fun watchNotifications(wanted: NotificationWanted) = next("wait_for_notification").also { this.wanted += wanted }
     override suspend fun listSms(from: String?, limit: Int) = next("list_sms")
     override suspend fun composeSms(number: String, text: String) = next("compose_sms")
     override suspend fun listCalls(limit: Int) = next("list_calls")
@@ -436,6 +451,22 @@ class FakeData : DataPort {
     }
 
     override fun toString(): String = "FakeData(calls=${calls.size})"
+}
+
+/** A watch for a notification as a test scripts it: [come] is what arrives, and null what a lost access gives. */
+class FakeWatch(override val there: Boolean = false) : NotificationWatch {
+    val come = CompletableDeferred<DataLine?>()
+    override var lost = false
+    var closed = false
+        private set
+
+    override suspend fun arrives(): DataLine? = come.await()
+
+    override fun close() {
+        closed = true
+    }
+
+    override fun toString(): String = "FakeWatch(there=$there, closed=$closed)"
 }
 
 /** The file tools as the tests script them. */

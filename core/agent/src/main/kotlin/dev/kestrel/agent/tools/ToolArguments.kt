@@ -223,6 +223,7 @@ object ToolArguments {
         Tools.OPEN_SETTINGS -> AgentCall.OpenSettings(r.choice("page", PAGES), reason(r))
         Tools.WAIT -> AgentCall.Wait(r.int("seconds", 1..Tools.WAIT_MAX), reason(r))
         Tools.WAIT_FOR_TIME -> waitForTime(r)
+        Tools.WAIT_FOR_NOTIFICATION -> waitForNotification(r)
         Tools.LOOK_CLOSER -> AgentCall.LookCloser(r.optionalTarget(), reason(r))
         Tools.FIND_CONTACT -> AgentCall.FindContact(r.string("name"))
         Tools.FIND_MEDIA -> AgentCall.FindMedia(day(r, "day")!!, day(r, "until"), r.optionalChoice("kinds", KINDS) ?: MediaKinds.BOTH)
@@ -363,6 +364,15 @@ object ToolArguments {
             LocalTime.of(hour.toInt(), minute.toInt())
         }
         return AgentCall.WaitForTime(seconds, time)
+    }
+
+    // Without a name, an app or words, the next notification of any app would end the wait. 0 minutes are left out, as above.
+    private fun waitForNotification(r: Reader): AgentCall.WaitForNotification {
+        val from = r.optionalString("from", Tools.NAME_LIMIT)
+        val app = r.optionalString("app")
+        val words = r.optionalString("words", Tools.NAME_LIMIT)
+        if (from == null && app == null && words == null) r.bad("Say which notification: give from, app or words.", CallRule.MISSING_ARGUMENT, "from")
+        return AgentCall.WaitForNotification(from, app, words, r.optionalInt("minutes", 0..Int.MAX_VALUE)?.takeIf { it > 0 })
     }
 
     private val CLOCK = Regex("([01]?[0-9]|2[0-3]):([0-5][0-9])")

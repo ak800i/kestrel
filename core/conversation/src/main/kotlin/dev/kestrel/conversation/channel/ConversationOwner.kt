@@ -186,14 +186,25 @@ class ConversationOwner(
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = inTurnAfterPause {
         val waiting = Waiting<WaitEnd>(numbers.incrementAndGet(), goal = true)
         synchronized(lock) { openWait = waiting to wait }
-        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left()))
+        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left(), wait.waitsFor))
+        var leaves = false
         try {
-            block(waiting.done)
+            coroutineScope {
+                // The conversation ends the wait for what came, as for its time, since the task can't go on while he is away.
+                val comes = launch {
+                    wait.comes()
+                    events(DialogueEvent.WaitCame(waiting.number))
+                }
+                waiting.done.invokeOnCompletion { comes.cancel() }
+                block(waiting.done).also { leaves = wait.leavesPhone(waiting.done.await()) }
+            }
         } finally {
             synchronized(lock) { openWait = null }
-            events(DialogueEvent.WaitDone(waiting.number))
+            events(DialogueEvent.WaitDone(waiting.number, leaves))
         }
     }
+
+    override suspend fun takePhone() = events(DialogueEvent.PhoneTaken)
 
     // Android's dialog is shown once, by the owner's channel. The card that a spoken conversation gets once Kestrel is off
     // is a hand-over's card, whose Continue checks what Android granted, so the dialog never shows a second time.
@@ -260,7 +271,7 @@ class ConversationOwner(
     /** The phone's clock changed during wait [number]: how long it still lasts goes out anew. */
     fun retimeWait(number: Int) {
         val (waiting, wait) = synchronized(lock) { openWait?.takeIf { it.first.number == number } } ?: return
-        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left()))
+        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left(), wait.waitsFor))
     }
 
     /** A lock or a call paused the goal: its open question is withdrawn, and the gate closes. */
