@@ -50,11 +50,12 @@ object TaskLogLines {
     private const val HAND_OVER = "HandOver("
     private const val BLOCK = "Block"
 
+    // Android's regular expressions, unlike the JVM's, need every closing brace and bracket escaped.
     private val STEP = Regex("^(?:routine )?([a-z_]+): (Result \\(step \\d+\\): .*) \\(\\d+ ms\\)$", RegexOption.DOT_MATCHES_ALL)
     private val QUESTION = Regex("^question: (.*) answer: ([A-Z]+)$", RegexOption.DOT_MATCHES_ALL)
-    private val DECISION = Regex("^[a-z_]+: category=\\S+ sources=\\[.*] beforeTestMode=(\\S+) decision=(\\S+)$")
+    private val DECISION = Regex("^[a-z_]+: category=\\S+ sources=\\[.*\\] beforeTestMode=(\\S+) decision=(\\S+)$")
     private val END = Regex("^end=([A-Z_]+) steps=(\\d+) workMs=(\\d+) .*? summary: (.*) ledger: .*$", RegexOption.DOT_MATCHES_ALL)
-    private val FAIL = Regex("(?:^|; )fail (\\{.*})(?:; |$)", RegexOption.DOT_MATCHES_ALL)
+    private val FAIL = Regex("(?:^|; )fail (\\{.*\\})(?:; |$)", RegexOption.DOT_MATCHES_ALL)
 
     fun request(text: String): String = REQUEST + text
 
