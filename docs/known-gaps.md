@@ -1,10 +1,10 @@
 # Known gaps
 
-For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+For [Kestrel 1.8.0](release-notes/1.8.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
-| [Voice and talking](#voice-and-talking) | 7 | Try Speak if Kestrel misses its name (G1). Background speech can trigger commands (G3). |
+| [Voice and talking](#voice-and-talking) | 11 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
 | [Conversations](#conversations) | 4 | Tap Stop rather than correcting a send in progress (G8). |
 | [Tasks and apps](#tasks-and-apps) | 12 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
@@ -12,19 +12,23 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 | [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
 | [Updates and setup](#updates-and-setup) | 6 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
-| [Not yet tried](#not-yet-tried) | 12 | Check where replies play before relying on a headset (G54). |
+| [Not yet tried](#not-yet-tried) | 13 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **72** | Includes seven marked **To check**. |
+| **Total** | **77** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
-- **G1** (1.0.0) Kestrel still misses its name, especially with an accent or while paused. Since 1.7.0 it can also mistake “Castro” for its name. Try **Teach Kestrel your voice**, or tap **Speak**.
+- **G1** (1.0.0) Kestrel still misses its name, especially with an accent or while paused. Since 1.7.0 it can also mistake “Castro” for its name. Since 1.8.0 you can [call it “Montana”](setup.md#if-kestrel-misses-its-name), which it heard far more often in tests, but not always. You can also teach it your voice or tap **Speak**.
 - **G2** (1.0.0) Speech is English only. There's no built-in Serbian voice or recognition. Type Serbian names, and use digits for times and numbers in Serbian routines (1.4.1).
 - **G3** (1.0.0) Noise, a TV or someone else can trigger instant commands without the agent's checks. Require verbs in settings or pause listening.
 - **G4** (1.2.0) Overheard speech can bring up “Ask Kestrel?” too often. Only test conversations measured how often. Ignore it for eight seconds or turn off the offer.
 - **G5** (1.0.0) Kokoro can speak too slowly on the A71. Choose Piper, then turn Kestrel off and on. Changing voice still needs a restart.
 - **G6** (1.3.2) Spoken requests get spoken replies even on silent. Some earbuds count as a car kit, not a headset. Allow Nearby devices and check the sound before asking anything private.
 - **G7** (1.6.0) Locking again just after unlocking may let a full report start aloud. Locking doesn't stop one already playing. Stop speech before locking.
+- **G76** (1.8.0) Serbian near the phone can sound like Kestrel's other name. “Mi kad odemo” can start “Mikado”, and “Montaža” can start “Montana”. Each did so with three of six computer voices. Pause listening while you talk to others.
+- **G77** (1.8.0) If you call Kestrel “Columbo”, a sentence that starts with “Colombia” or “Call Umberto” can start it. Choose “Montana” or “Mikado” instead.
+- **G78** (1.8.0) A name that's also a place counts as a call at the start of a sentence, so “Montana weather” only asks for “weather”. Say “the weather in Montana”. While dictating, “Montana, which …” also calls Kestrel.
+- **G79** (1.8.0) Kestrel may misspell a name that you made up, and then miss it. Teach it that name, or choose one of the suggestions.
 
 ## Conversations
 
@@ -93,7 +97,7 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 
 <a name="not-yet-tried"></a>
 <details>
-<summary>Not yet tried (12)</summary>
+<summary>Not yet tried (13)</summary>
 
 - **G53** (1.0.0) No phone test of a real ringing call on the A71 (no SIM), hotspot sharing or navigation to the Waze test location. The dial pad was inspected without placing a call.
 - **G54** (1.0.0) The earbud microphone still needs a real test. It can lower music quality. Headsets, cars and speakers need reply checks (1.3.2), including locking and disconnecting (1.6.0).
@@ -107,6 +111,7 @@ For [Kestrel 1.7.1](release-notes/1.7.1.md), tagged 29 December 2026. Each numbe
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
 - **G63** (1.7.0) Kestrel updated itself from 1.7.0 to 1.7.1 on an emulator. A real phone, mobile data, Android 13, updates by voice and Samsung's installer haven't been tried.
 - **G75** (1.8.0) A task's wait for a time was tried only on an Android 17 emulator with scripted replies. A real AI model, a phone that sleeps for long, a call during the wait, Android 13 and the A71 are outstanding. A phone left unused for about an hour may wake late.
+- **G80** (1.8.0) Only computer voices tried Kestrel's other names, none of them Serbian and none on a real phone. The three suggestions were chosen and tuned with the same voices, so expect less in daily use. Compare the counts of a lesson before you rely on a name.
 
 </details>
 

@@ -15,8 +15,8 @@ android {
     defaultConfig {
         applicationId = "dev.kestrel"
         // Design spec, section 17: the tag of a release is v and the version name; each release raises the code.
-        versionCode = 171
-        versionName = "1.7.1"
+        versionCode = 180
+        versionName = "1.8.0"
         // The digest of the release key's certificate, by which Kestrel knows a build that a release updates (D57).
         val releaseSigner = providers.fileContents(layout.projectDirectory.file("release-signer.txt")).asText.get().trim()
         buildConfigField("String", "RELEASE_SIGNER", "\"$releaseSigner\"")
