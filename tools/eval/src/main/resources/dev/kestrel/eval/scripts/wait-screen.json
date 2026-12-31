@@ -1,0 +1,4 @@
+[
+  {"tool": "wait_for_screen", "arguments": {"condition": "appears", "text": "Done", "minutes": 1}},
+  {"tool": "finish", "arguments": {"summary": "The result is {marker}.", "evidence": [{"step": 1}]}}
+]

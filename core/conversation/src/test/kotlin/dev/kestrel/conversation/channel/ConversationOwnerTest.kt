@@ -81,7 +81,24 @@ class ConversationOwnerTest {
         owner.endWait(1, WaitEnd.CAME)
         waits.join()
         assertEquals(WaitEnd.CAME, ended)
-        assertEquals(DialogueEvent.WaitDone(1), events.last())
+        assertEquals(DialogueEvent.WaitDone(1, WaitEnd.CAME), events.last())
+    }
+
+    @Test
+    fun noScreenReadBeforeTheConversationHasTakenTheWatchAndEarlierPhoneSignals() = runTest {
+        takes = false
+        var read = false
+        val task = launch {
+            owner.whileWaiting(TimedWait("Watching this page", { 60_000 }, WaitFor.SCREEN) { read = true }) { it.await() }
+        }
+        runCurrent()
+        assertFalse("registration is still pending", read)
+        takes = true
+        owner.heard(events.single())
+        runCurrent()
+        assertTrue(read)
+        owner.endWait(1, WaitEnd.CAME)
+        task.join()
     }
 
     @Test
@@ -94,7 +111,7 @@ class ConversationOwnerTest {
         owner.endWait(1, WaitEnd.TIME)
         waits.join()
         assertTrue(stopped)
-        assertEquals(DialogueEvent.WaitDone(1), events.last())
+        assertEquals(DialogueEvent.WaitDone(1, WaitEnd.TIME), events.last())
     }
 
     // Main spec 11.7: a call that came before the task took the phone has closed the gate once takePhone returns.
@@ -108,9 +125,9 @@ class ConversationOwnerTest {
         runCurrent()
         owner.endWait(1, WaitEnd.TIME)
         runCurrent()
-        assertEquals("the end first", DialogueEvent.WaitDone(1), events.last())
+        assertEquals("the end first", DialogueEvent.WaitDone(1, WaitEnd.TIME), events.last())
 
-        owner.heard(DialogueEvent.WaitDone(1))
+        owner.heard(DialogueEvent.WaitDone(1, WaitEnd.TIME))
         runCurrent()
         assertTrue(events.last() == DialogueEvent.PhoneTaken && task.isActive)
 

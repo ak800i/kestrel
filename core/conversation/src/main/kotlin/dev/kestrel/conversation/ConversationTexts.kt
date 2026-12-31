@@ -74,6 +74,7 @@ object ConversationTexts {
     /** How the owner goes on with a goal that [hold] holds (design 6.5, 10.2 and 10.6); the goal notification shows it too. */
     fun held(hold: GoalHold): String = when (hold) {
         GoalHold.KESTREL_SCREEN -> LEAVE_KESTREL
+        GoalHold.SCREEN_LOST -> "Return to the page. $GO_ON"
         GoalHold.BACKGROUND_REFUSED -> OPEN_AND_CONTINUE
         GoalHold.LOCK, GoalHold.INCOMING_CALL, GoalHold.OUTGOING_CALL, GoalHold.LIMIT, GoalHold.TOUCH, GoalHold.RESTART -> GO_ON
     }

@@ -26,6 +26,7 @@ import dev.kestrel.screen.act.ScrollDirection
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -55,6 +56,11 @@ internal class AppScreenPort private constructor(
     }
 
     override suspend fun reread(): ScreenSnapshot? = session()?.snapshots?.reread()?.snapshot
+
+    override suspend fun watchScreen(block: suspend (StateFlow<Long>) -> Unit): Boolean {
+        val screen = session() ?: return false
+        return screen.watchScreen(block) && session() === screen
+    }
 
     override suspend fun act(action: ScreenAction): ActionOutcome {
         val screen = session() ?: return ActionOutcome(done = false, reason = AgentTexts.NO_SERVICE)

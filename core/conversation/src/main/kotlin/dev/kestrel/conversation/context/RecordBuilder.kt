@@ -51,6 +51,7 @@ object RecordBuilder {
         TraceEntry.Acted -> record.copy(acted = true)
         TraceEntry.SecretTyped -> record.copy(secretTyped = true)
         TraceEntry.WebUsed -> record.copy(webUsed = true)
+        TraceEntry.ScreenWaitUsed -> record.copy(screenWaitUsed = true)
         is TraceEntry.Loaded -> loaded(record, cut(entry.name))
         TraceEntry.SkillStarted -> record.copy(skillStarted = true)
     }

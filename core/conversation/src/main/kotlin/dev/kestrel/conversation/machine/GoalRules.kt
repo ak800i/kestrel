@@ -4,6 +4,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.WaitEnd
+import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.DialogueEvent
@@ -118,7 +119,7 @@ internal object GoalRules {
     fun touched(state: ConversationState): MachineStep {
         val goal = state.goal ?: return MachineStep(state)
         if (goal.ending != null || goal.ownerHasPhone) return MachineStep(state)
-        val interrupts = goal.phase == GoalPhase.ACTING || (goal.phase == GoalPhase.ASKING && state.question?.replyOpen != true)
+        val interrupts = goal.phase == GoalPhase.ACTING || waiting(state)?.waitsFor == WaitFor.SCREEN || (goal.phase == GoalPhase.ASKING && state.question?.replyOpen != true)
         if (!interrupts) return MachineStep(state)
         return MachineStep(ending(state, goal, GoalEnding.INTERRUPTING), listOf(ConversationEffect.InterruptGoal(Interruption.TOUCH)))
     }
@@ -346,11 +347,15 @@ internal object GoalRules {
     // The wait that the goal is in, unless the goal is ending.
     private fun waiting(state: ConversationState): GoalWait? = state.goal?.takeIf { it.phase == GoalPhase.WAITING && it.ending == null }?.wait
 
+    private fun lostScreen(state: ConversationState, goal: GoalState) =
+        MachineStep(ending(state, goal, GoalEnding.INTERRUPTING), listOf(ConversationEffect.InterruptGoal(Interruption.SCREEN_LOST))).then(::withdrawContinue)
+
     // A wait began, or the phone's clock changed how long it lasts. A lock that met it as it began does not pause it.
     private fun waits(state: ConversationState, event: DialogueEvent.Waits, now: Long): MachineStep {
         val goal = state.goal?.takeIf { it.ending == null && it.wait?.due == null } ?: return MachineStep(state)
         val number = state.timers.wait + 1
         val paused = goal.phase == GoalPhase.PAUSED
+        if (event.waitsFor == WaitFor.SCREEN && (paused || state.phone.away)) return lostScreen(state, goal)
         val waiting = goal.copy(phase = GoalPhase.WAITING, hold = null, changedAtWall = now, saidWaiting = false, ownerHasPhone = false, wait = GoalWait(event.words, now + event.millis, event.number, waitsFor = event.waitsFor))
         return MachineStep(
             state.copy(goal = waiting, timers = state.timers.copy(wait = number, hold = if (paused) state.timers.hold + 1 else state.timers.hold)),
@@ -363,7 +368,8 @@ internal object GoalRules {
     private fun waitDone(state: ConversationState, event: DialogueEvent.WaitDone, now: Long): MachineStep {
         if (waiting(state)?.number != event.number) return MachineStep(state)
         val goal = checkNotNull(state.goal)
-        val acting = state.copy(goal = goal.copy(phase = GoalPhase.ACTING, changedAtWall = now, wait = null, saidWaiting = false, ownerHasPhone = true))
+        val ownerHasPhone = goal.wait?.waitsFor != WaitFor.SCREEN || event.end == WaitEnd.SPOKE
+        val acting = state.copy(goal = goal.copy(phase = GoalPhase.ACTING, changedAtWall = now, wait = null, saidWaiting = false, ownerHasPhone = ownerHasPhone))
         return when {
             !state.phone.away -> MachineStep(acting)
             state.phone.locked -> pause(acting, GoalHold.LOCK, now)
@@ -386,6 +392,7 @@ internal object GoalRules {
     private fun pause(state: ConversationState, hold: GoalHold, now: Long): MachineStep {
         val goal = state.goal
         if (goal == null || goal.ending != null) return MachineStep(state)
+        if (waiting(state)?.waitsFor == WaitFor.SCREEN) return lostScreen(state, goal)
         if (goal.phase != GoalPhase.ACTING && goal.phase != GoalPhase.ASKING) return withdrawContinue(state)
         val number = state.timers.hold + 1
         val says = state.phone.onLockScreen

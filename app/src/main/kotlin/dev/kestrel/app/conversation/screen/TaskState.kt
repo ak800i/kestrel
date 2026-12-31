@@ -81,6 +81,7 @@ internal object TaskWords {
     /** Why the task is paused, in words that the owner can check against what he did. */
     fun paused(hold: GoalHold?): String = when (hold) {
         GoalHold.TOUCH -> "Paused because you touched the screen."
+        GoalHold.SCREEN_LOST -> "Paused because Kestrel could no longer watch that page. Return to the page before continuing."
         GoalHold.KESTREL_SCREEN -> "Paused because Kestrel can't work while its own screen is open. Continue brings the app back."
         GoalHold.LOCK -> "Paused because the phone was locked."
         GoalHold.INCOMING_CALL, GoalHold.OUTGOING_CALL -> "Paused because of a phone call."

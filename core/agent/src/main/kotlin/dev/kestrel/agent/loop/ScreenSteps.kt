@@ -549,6 +549,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             now = run.fresh()
             outcome = Changes.outcome(before, now, null, run.settings::closed)
         }
+        run.forgetScreenEvidence()
         return Done(call.tool, outcome, after = now)
     }
 

@@ -224,6 +224,11 @@ object ToolArguments {
         Tools.WAIT -> AgentCall.Wait(r.int("seconds", 1..Tools.WAIT_MAX), reason(r))
         Tools.WAIT_FOR_TIME -> waitForTime(r)
         Tools.WAIT_FOR_NOTIFICATION -> waitForNotification(r)
+        Tools.WAIT_FOR_SCREEN -> AgentCall.WaitForScreen(
+            r.choice("condition", ScreenCondition.byName),
+            r.string("text", Tools.NAME_LIMIT),
+            r.optionalInt("minutes", 1..Int.MAX_VALUE) ?: Tools.SCREEN_MINUTES,
+        )
         Tools.LOOK_CLOSER -> AgentCall.LookCloser(r.optionalTarget(), reason(r))
         Tools.FIND_CONTACT -> AgentCall.FindContact(r.string("name"))
         Tools.FIND_MEDIA -> AgentCall.FindMedia(day(r, "day")!!, day(r, "until"), r.optionalChoice("kinds", KINDS) ?: MediaKinds.BOTH)

@@ -31,6 +31,22 @@ class WaitRulesTest : MachineTesting() {
 
     private fun timeUp(state: ConversationState): MachineStep = step(state, ConversationEvent.TimerEnded(Timer.WAIT, state.timers.wait))
 
+    private fun watching(state: ConversationState = acting()): MachineStep =
+        step(state, ConversationEvent.Dialogue(DialogueEvent.Waits(7, words, FIVE_MINUTES, WaitFor.SCREEN)))
+
+    @Test
+    fun onlyAScreenWaitIsInterruptedByATouchLockOrCallEvenAsItRegisters() {
+        val watch = watching().state
+        assertEquals(Interruption.TOUCH, step(watch, ConversationEvent.Touched).effect<ConversationEffect.InterruptGoal>().cause)
+        for (away in listOf(PhoneSignal.LOCKED, PhoneSignal.RINGING, PhoneSignal.CALL_ACTIVE)) {
+            for (interrupted in listOf(signal(watch, away), watching(signal(acting(), away).state))) {
+                assertTrue(interrupted.has<ConversationEffect.InterruptGoal>())
+                assertFalse(timeUp(interrupted.state).has<ConversationEffect.EndWait>())
+                assertTrue(step(interrupted.state, spoken(InputIntent.Stop)).has<ConversationEffect.CancelGoal>())
+            }
+        }
+    }
+
     @Test
     fun theOwnerUsesHisPhoneWhileTheGoalWaitsAndItGoesOnAtItsTime() {
         val began = waiting()
@@ -43,7 +59,7 @@ class WaitRulesTest : MachineTesting() {
         val up = timeUp(began.state)
         assertEquals(ConversationEffect.EndWait(7, WaitEnd.TIME), up.effect<ConversationEffect.EndWait>())
         assertEquals("while Kestrel says that it goes on, his touches still interrupt nothing", GoalPhase.WAITING, up.state.goal!!.phase)
-        val done = step(up.state, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7))).state.goal!!
+        val done = step(up.state, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7, WaitEnd.TIME))).state.goal!!
         assertEquals(GoalPhase.ACTING to null, done.phase to done.wait)
     }
 
@@ -110,7 +126,7 @@ class WaitRulesTest : MachineTesting() {
     @Test
     fun aLockWhileKestrelSaysThatItGoesOnPausesTheGoal() {
         val locked = signal(timeUp(waiting().state).state, PhoneSignal.LOCKED).state
-        val done = step(locked, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7)))
+        val done = step(locked, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7, WaitEnd.TIME)))
         assertEquals(GoalHold.LOCK, done.state.goal!!.hold)
         assertTrue(done.has<ConversationEffect.PauseGoal>())
         assertTrue(signal(done.state, PhoneSignal.UNLOCKED).has<ConversationEffect.AskContinueGoal>())
@@ -149,7 +165,7 @@ class WaitRulesTest : MachineTesting() {
     @Test
     fun aRefusalOfTheGoalServiceDuringTheWaitKeepsItsEndToo() {
         val refused = step(waiting().state, ConversationEvent.BackgroundRefused(1)).state
-        val closed = step(refused, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7))).state
+        val closed = step(refused, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7, null))).state
         val held = ended(closed, TaskReport(EndReason.INTERRUPTED, interruption = Interruption.BACKGROUND_REFUSED), null).state
         assertEquals(OpenWait(now + FIVE_MINUTES), step(held, spoken(InputIntent.Continue)).effect<ConversationEffect.ResumeGoal>().wait)
     }
@@ -164,7 +180,7 @@ class WaitRulesTest : MachineTesting() {
         val up = came(forNotification())
         assertEquals(ConversationEffect.EndWait(7, WaitEnd.CAME), up.effect<ConversationEffect.EndWait>())
 
-        val told = step(up.state, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7))).state
+        val told = step(up.state, ConversationEvent.Dialogue(DialogueEvent.WaitDone(7, WaitEnd.CAME))).state
         assertEquals(GoalPhase.ACTING, told.goal!!.phase)
         assertTrue(step(told, ConversationEvent.Touched).effects.isEmpty())
         assertTrue("a lock pauses it as ever", signal(told, PhoneSignal.LOCKED).has<ConversationEffect.PauseGoal>())

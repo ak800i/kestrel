@@ -6,7 +6,7 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
 | [Conversations](#conversations) | 2 | Tap Stop rather than correcting a send in progress (G8). |
-| [Tasks and apps](#tasks-and-apps) | 13 | Use Standard (G13). Check important results yourself (G17). |
+| [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 3 | Save old routines again if they stop working (G35). |
@@ -14,7 +14,7 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 14 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **72** | Includes two marked **Still unknown**. |
+| **Total** | **73** | Includes two marked **Still unknown**. |
 
 ## Voice and talking
 
@@ -45,7 +45,8 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 - **G20** (1.3.0) A slow route in OsmAnd can look stuck before it can be saved. Wait for the route to appear and check the order of stops.
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
-- **G74** (1.8.0) A task can wait for a time or, since 1.9.0, for one notification, at most an hour each. It can't watch an app's screen, a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+- **G74** (1.8.0) A task can [wait once](setup.md#waiting-inside-a-task) for a time, a notification or a change on the current screen, for at most an hour. It can't watch a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+- **G86** (1.10.0) A screen wait keeps the display on and uses battery. It can miss a brief change, a drawing or text that the app hides from accessibility. A large change of layout can interrupt it. A lock or call just before the watch starts, or an accessibility service that reconnects during it, can delay the interruption. A similar page or an incomplete list of controls can fool it, especially when a label disappears. Prefer a distinct label that appears, and check the result before you confirm a step.
 - **G82** (1.9.0) Kestrel can [check a new timer](superpowers/specs/2026-11-12-kestrel-design.md#115-data-tools-and-permissions) only with notification access and a separate countdown it can read. Google Clock can group timers together. A running Samsung Clock timer hasn't been tested. If Kestrel can't check, look in the clock app before asking again. A second request could start another timer. Kestrel doesn't watch the timer after it replies.
 - **G85** (1.9.0) A wait for a notification sees only what the app shows. Android 15 and later hide codes and other sensitive texts. Some apps put “Ana: hello” in the text without naming the sender separately. Kestrel then says only that something came. A silenced chat may post nothing. Check what Kestrel says it is waiting for: if it mistakes an app for a person, stop and say “the next notification from the app …”. Check the app if Kestrel says that none came.
 - **G24** (1.4.0) **Still unknown:** one of 37 flashlight taps once failed. On the Android 17 emulator, the test couldn’t find the ninth tile. With the flashlight first, all 40 taps changed its state. We still need a missed tap on a visible tile to find the cause. Check whether the light came on.

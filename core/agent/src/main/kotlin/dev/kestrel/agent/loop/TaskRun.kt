@@ -349,7 +349,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // The steps whose result is evidence, which a finish may cite ([Done.evidence]): data steps that gave a result, list reads
     // (plan 9B's fix round 4), which moved the list but changed nothing in it, and what Kestrel's own code did and confirmed.
-    private val resultSteps = mutableSetOf<Int>()
+    private val durableResults = mutableSetOf<Int>()
+    private val screenResults = mutableSetOf<Int>()
+    private val resultSteps: Set<Int> get() = durableResults + screenResults
     private val ownerSteps = mutableSetOf<Int>()
 
     // The steps that acted on the screen without failing, other than list reads, which the completion check counts as the
@@ -677,7 +679,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return
         }
         val failed = done.failed
-        if (done.evidence) resultSteps += replies
+        if (done.evidence) {
+            if (done.tool in SCREEN_READS) screenResults += replies else durableResults += replies
+        }
         if (done.result == StepResult.OWNER_DID_IT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) {
             actedSteps += replies
@@ -880,6 +884,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.Wait -> screenSteps.wait(call)
         is AgentCall.WaitForTime -> waits.forTime(call)
         is AgentCall.WaitForNotification -> waits.forNotification(call)
+        is AgentCall.WaitForScreen -> waits.forScreen(call)
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
@@ -1055,7 +1060,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The model's fields by ModelOutput's one rule, whose vault gives a value its one placeholder (spec 22.2.2).
         val parts = priced.response.message.parts.joinToString("; ") { part ->
             when (part) {
-                is AssistantPart.ToolCall -> "${part.name} ${ModelOutput.arguments(part.arguments, redactor)}"
+                is AssistantPart.ToolCall -> "${part.name} ${ModelOutput.arguments(part, redactor)}"
                 is AssistantPart.Text -> "text ${ModelOutput.text(part.text, redactor)}"
                 is AssistantPart.Reasoning -> "reasoning"
             }
@@ -1230,6 +1235,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         resumePending = true
         sends.forgetConfirmedFlow()
         expanded.clear()
+        forgetScreenEvidence()
+    }
+
+    /** Keep what was done, but neither a citation nor the audit may prove the current state from an old screen. */
+    fun forgetScreenEvidence() {
+        audits.forgetScreenEvidence(screenResults)
+        screenResults.clear()
+        actedResult = null
+        lastChecked.clear()
+        lastSlider.clear()
     }
 
     /**
@@ -1547,13 +1562,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /**
      * The task's steps for "Kestrel, save that as <name>" and the skill offer, or null when its goal typed a vault value
-     * ([learnsFromGoal]) or used a web tool ([GoalPort.webUsed]), or it did nothing (D23; note 8 of plan 8F). What the web
+     * ([learnsFromGoal]), used a web tool ([GoalPort.webUsed]), watched a page ([GoalPort.screenWaitUsed]) or did nothing (D23; note 8 of plan 8F). What the web
      * said is in the steps after it, such as an alarm at today's sunrise, and a replay would take it for right on any day. The
      * same holds for the data tools that read ([RoutineRequest.UNREPEATABLE]), and a goal that pressed
      * a switch without a state that Kestrel could read could not be repeated.
      */
     private fun recording(signature: String?): Recording? =
-        if (!learnsFromGoal() || ports.goal.webUsed || recorded.isEmpty() || switchUnclear || recorded.any { it.tool in RoutineRequest.UNREPEATABLE }) {
+        if (!learnsFromGoal() || ports.goal.webUsed || ports.goal.screenWaitUsed || recorded.isEmpty() || switchUnclear || recorded.any { it.tool in RoutineRequest.UNREPEATABLE }) {
             null
         } else {
             Recording(request.text, recorded.toList(), signature)
@@ -1712,6 +1727,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A vision parse that disagrees with OCR is requested once more (plan 9B, Task 10).
         private const val PARSES = 2
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
+        private val SCREEN_READS = setOf(Tools.LOOK_CLOSER, Tools.REPEAT, Tools.WAIT_FOR_SCREEN, Tools.LIST_ALARMS)
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.MEMORY, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,
             Tools.SEARCH_CONVERSATIONS, Tools.SKILL,

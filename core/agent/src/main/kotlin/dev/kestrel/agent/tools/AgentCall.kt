@@ -149,6 +149,12 @@ sealed interface AgentCall {
         override fun toString(): String = "WaitForNotification(from=${from?.length ?: 0} chars, app=${app?.length ?: 0} chars, words=${words?.length ?: 0} chars, minutes=$minutes)"
     }
 
+    data class WaitForScreen(val condition: ScreenCondition, val text: String, val minutes: Int) : AgentCall {
+        override val tool: String get() = Tools.WAIT_FOR_SCREEN
+
+        override fun toString(): String = "WaitForScreen(condition=$condition, text=${text.length} chars, minutes=$minutes)"
+    }
+
     data class LookCloser(val target: Int?, override val reason: String) : AgentCall {
         override val tool: String get() = Tools.LOOK_CLOSER
 

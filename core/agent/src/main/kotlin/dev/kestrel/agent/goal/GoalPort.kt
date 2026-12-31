@@ -69,6 +69,9 @@ interface GoalPort {
      */
     val webUsed: Boolean get() = false
 
+    /** No later round may record actions without the screen condition that they depended on (spec 11.7). */
+    val screenWaitUsed: Boolean get() = false
+
     /**
      * The id of the conversation whose goal this is (plan 8H): a skill offer keeps it, so that its draft uses that
      * conversation's model choice. A run without a goal around it has none.
@@ -149,6 +152,9 @@ sealed interface TraceEntry {
 
     /** A round is about to use a web tool (D55): the record keeps it for good, and no later round of the goal is recorded as a routine. */
     data object WebUsed : TraceEntry
+
+    /** Recorded before the first watch starts, even if it never finishes. */
+    data object ScreenWaitUsed : TraceEntry
 
     /**
      * `skill` loaded the skill or instructions file of [name], or a file of that skill (spec 22.6.2; plan 8F), traced once

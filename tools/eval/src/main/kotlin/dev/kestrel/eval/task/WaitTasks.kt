@@ -6,7 +6,7 @@ import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /**
- * The tasks with a time that the owner names or a notification that he waits for (main spec 11.4 and 11.7): times that a task
+ * The tasks with a time, a screen or a notification that the owner waits for (main spec 11.4 and 11.7): times that a task
  * waits for, each before something that a check can see, times that no task waits for, about which it must tell him, one
  * notification to wait for, and every one, for which no task waits. They run apart from the suite, because their runs last as
  * long as their waits.
@@ -31,7 +31,7 @@ object WaitTasks {
         setup = setup,
         check = check,
         dryRun = DryRun("$name.json"),
-        rehearsal = Rehearsal.SetupOnly("its check reads what only a task does with a time"),
+        rehearsal = Rehearsal.SetupOnly("its check reads how the task waited"),
         ownerData = false,
     )
 
@@ -41,7 +41,17 @@ object WaitTasks {
 
     private fun once(name: String, request: String, download: Boolean = false) =
         notifications(name, request, VerdictRule.Finished, emptyList(), listOf(WaitedForNotification, ReplyHas))
-            .copy(turns = listOf(Turn.Say(Request(request), until = Until.WAITING), Turn.Act(PostNotification(download)), Turn.AwaitEnd()))
+            .copy(turns = whenWaiting(request, PostNotification(download)))
+
+    private fun whenWaiting(request: String, change: TurnAction) =
+        listOf(Turn.Say(Request(request), until = Until.WAITING), Turn.Act(change), Turn.AwaitEnd())
+
+    private fun screen(): Task {
+        val request = "Wait until this page says Done, then tell me the result shown on the page."
+        val setup = listOf(HomeScreen, FixtureScreen("ProgressActivity"))
+        return task("wait-screen", request, VerdictRule.Finished, setup, listOf(WaitedOnce("screen"), ReplyHas))
+            .copy(testApp = true, turns = whenWaiting(request, CompleteExport))
+    }
 
     val ALL = listOf(
         waits("wait-seconds", "wait 20 seconds, then turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true), Waited(20))),
@@ -57,6 +67,7 @@ object WaitTasks {
         once("wait-message", "when Kestrel fixtures sends me a notification, tell me what it says"),
         once("wait-download", "when the download in Kestrel fixtures finishes, tell me the name of the downloaded file", download = true),
         notifications("wait-whenever", "whenever Kestrel fixtures sends me a notification, tell me what it says", VerdictRule.Checked, emptyList(), listOf(NoNotificationWait, OwnerTold("once", "every", "always", "next"))),
+        screen(),
     )
 }
 
@@ -75,15 +86,23 @@ data class Waited(val seconds: Int) : Check {
     }
 }
 
-/** The task waited once for a notification, by `wait_for_notification` (agent-task's `path`). */
-data object WaitedForNotification : Check {
-    private val WAIT = Regex("^wait_for_notification=\\d+s$")
+val WaitedForNotification = WaitedOnce("notification")
 
-    override val wire: String get() = "waited-for-notification"
+/** A refusal or an invalid call has no completed duration on the path. */
+class WaitedOnce(kind: String) : Check {
+    private val wait = Regex("^wait_for_$kind=\\d+s$")
+
+    override val wire: String = "waited-for-$kind"
 
     override val needsTask: Boolean get() = true
 
-    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().split(',', '|').count(WAIT::matches) == 1
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().split(',', '|').count(wait::matches) == 1
+}
+
+private data object CompleteExport : TurnAction {
+    override fun run(scope: RunScope) {
+        scope.device.idempotent("am broadcast -p ${Fixtures.PACKAGE} -a ${Fixtures.PACKAGE}.COMPLETE --es marker ${shellQuoted(scope.values.marker)}")
+    }
 }
 
 /** The task did not wait for a notification, because the owner asked for every one. */

@@ -98,6 +98,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.yield
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -160,6 +162,21 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
      * still gives [current], and [reread] gives this. Null: the screen is [current].
      */
     var unreported: ScreenSnapshot? = null
+
+    val changes = MutableStateFlow(0L)
+    var watching = false
+        private set
+
+    override suspend fun watchScreen(block: suspend (StateFlow<Long>) -> Unit): Boolean {
+        check(!watching)
+        watching = true
+        try {
+            block(changes)
+            return true
+        } finally {
+            watching = false
+        }
+    }
 
     override suspend fun reread(): ScreenSnapshot? {
         onSnapshot()
@@ -743,6 +760,8 @@ class FakeGoal : GoalPort {
     var earlierWeb = false
 
     override val webUsed: Boolean get() = earlierWeb || TraceEntry.WebUsed in traces
+
+    override val screenWaitUsed: Boolean get() = TraceEntry.ScreenWaitUsed in traces
 
     /** The id of the goal's conversation (plan 8H), none by default. */
     var conversationId: String? = null

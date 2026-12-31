@@ -22,7 +22,8 @@ import kotlinx.serialization.Serializable
  * set once a run of the command held that skill in its context; a `/name` of no skill that the owner could start never sets
  * it, and a record stored before the field (an earlier plan 8F build) reads as not started. [acted] is set once a round did
  * something that can change the phone, also when no line of the [ledger] names it, so that the goal's end never says that
- * Kestrel changed nothing (spec 14.5). [webUsed] is set, for good, before a round uses a web tool (D55):
+ * Kestrel changed nothing (spec 14.5). [webUsed] and [screenWaitUsed] are set, for good, before a round uses
+ * a web tool (D55) or watches a page (spec 11.7):
  * no round of the goal is recorded as a routine from then on. toString prints only counts.
  */
 @Serializable
@@ -49,6 +50,7 @@ data class CommandRecord(
     val skillStarted: Boolean = false,
     val acted: Boolean = false,
     val webUsed: Boolean = false,
+    val screenWaitUsed: Boolean = false,
 ) {
     /**
      * The command as the owner typed it, for the screens and the search only (spec 22.6.3; plan 8F, fix 93): `/<skill>`
@@ -61,7 +63,7 @@ data class CommandRecord(
         "CommandRecord(number=$number, channel=$channel, request=${request.length} chars, lines=${lines.size}, " +
             "answer=${answer?.length}, end=$end, data=${data.size}, apps=${apps.size}, ledger=${ledger.size}, " +
             "checklist=$checklist, allowance=${allowance.sorted()}, dropped=$droppedLines/$droppedData, condensed=$condensed, pin=$pin, secretTyped=$secretTyped, loaded=${loaded.size}, " +
-            "skill=${skill?.length}, skillStarted=$skillStarted, acted=$acted, webUsed=$webUsed)"
+            "skill=${skill?.length}, skillStarted=$skillStarted, acted=$acted, webUsed=$webUsed, screenWaitUsed=$screenWaitUsed)"
 }
 
 /**

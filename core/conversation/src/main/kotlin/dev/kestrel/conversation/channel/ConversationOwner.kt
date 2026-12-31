@@ -9,6 +9,7 @@ import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.port.TimedWait
 import dev.kestrel.agent.port.WaitEnd
+import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -187,9 +188,18 @@ class ConversationOwner(
     override suspend fun <T> whileWaiting(wait: TimedWait, block: suspend (Deferred<WaitEnd>) -> T): T = inTurnAfterPause {
         val waiting = Waiting<WaitEnd>(numbers.incrementAndGet(), goal = true)
         synchronized(lock) { openWait = waiting to wait }
-        events(DialogueEvent.Waits(waiting.number, wait.words, wait.left(), wait.waitsFor))
+        val began = DialogueEvent.Waits(waiting.number, wait.words, wait.left(), wait.waitsFor)
         val heard = CompletableDeferred<Unit>()
+        var end: WaitEnd? = null
         val result = try {
+            if (wait.waitsFor == WaitFor.SCREEN) {
+                // Process earlier lock and call signals before the first screen read or display request.
+                val registered = CompletableDeferred<Unit>()
+                tell(began, registered)
+                registered.await()
+            } else {
+                events(began)
+            }
             coroutineScope {
                 // The conversation ends the wait for what came, as for its time, since the task can't go on while he is away.
                 val comes = launch {
@@ -197,11 +207,11 @@ class ConversationOwner(
                     events(DialogueEvent.WaitCame(waiting.number))
                 }
                 waiting.done.invokeOnCompletion { comes.cancel() }
-                block(waiting.done)
+                block(waiting.done).also { end = waiting.done.await() }
             }
         } finally {
             synchronized(lock) { openWait = null }
-            tell(DialogueEvent.WaitDone(waiting.number), heard)
+            tell(DialogueEvent.WaitDone(waiting.number, end), heard)
         }
         heard.await()
         result

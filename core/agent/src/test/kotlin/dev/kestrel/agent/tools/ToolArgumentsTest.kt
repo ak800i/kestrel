@@ -363,6 +363,7 @@ class ToolArgumentsTest {
             "update_checklist" to "items.state" to checklistError("""{"items": [{"text": "A"}]}"""),
             "repeat" to "effect" to parse("repeat", """{"list": 1, "reason": "r", "category": "deleting"}"""),
             "repeat" to "category" to parse("repeat", """{"list": 1, "effect": "remove", "reason": "r"}"""),
+            "wait_for_screen" to "condition" to parse("wait_for_screen", """{"text":"Next"}"""),
         ) + RIDING.map { (tool, arguments) ->
             val parsed = parse(tool, """{$arguments, "checklist": [{"text": "A"}]}""", if (tool == "set_slider") sliders else table)
             tool to "checklist.state" to (parsed as ParsedCall.Valid).ride!!.errors.single()
@@ -472,6 +473,13 @@ class ToolArgumentsTest {
         )
         assertTrue(refused("web_fetch", Capabilities.of(dataTools = true, NetworkAccess.FULL)) is ParsedCall.Valid)
         assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused("web_browse", Capabilities(dataTools = true)) as ParsedCall.Invalid).fault)
+    }
+
+    @Test
+    fun aScreenWaitNeedsALiteralLabelAndOneCondition() {
+        assertEquals(CallFault(CallRule.MISSING_ARGUMENT, "text"), fault("wait_for_screen", """{"condition":"enabled"}"""))
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "condition"), fault("wait_for_screen", """{"condition":"tap","text":"Save"}"""))
+        assertEquals(CallFault(CallRule.OUT_OF_RANGE, "minutes"), fault("wait_for_screen", """{"condition":"disabled","text":"Save","minutes":-1}"""))
     }
 
     @Test
