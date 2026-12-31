@@ -139,6 +139,7 @@ class RoutineReplayTest {
         val harness = Harness(chats, listOf(finish)).apply {
             guidance.routines += FakeGuidance.pinned(Routine(name = "Tea", phrasings = listOf(request), slots = emptyList(), steps = steps))
             data.answer(Tools.SET_TIMER, DataResult.Opens(IntentSpec("android.intent.action.SET_TIMER", packageName = "com.example.clock"), "Kestrel set a timer.", front = false))
+            runningTimer(300)
         }
 
         harness.run(request)

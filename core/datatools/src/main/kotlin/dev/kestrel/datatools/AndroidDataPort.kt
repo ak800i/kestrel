@@ -21,6 +21,7 @@ import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.NoFiles
 import dev.kestrel.agent.port.NotificationWanted
 import dev.kestrel.agent.port.NotificationWatch
+import dev.kestrel.agent.port.TimerNotice
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.commands.phone.Contact
 import dev.kestrel.datatools.calendar.AndroidCalendar
@@ -110,6 +111,11 @@ class AndroidDataPort(
 
     override suspend fun setTimer(seconds: Int, label: String?): DataResult =
         DataResult.Opens(ClockIntents.timer(seconds, label), "Kestrel asked the clock app to set a timer of $seconds s.", front = false)
+
+    override suspend fun timerNotices(packageName: String): List<TimerNotice>? = withContext(Dispatchers.IO) {
+        if (isAgentFree(packageName) || !KestrelNotificationListener.hasAccess(app)) return@withContext null
+        KestrelNotificationListener.instance?.timerNotices(packageName)
+    }
 
     override suspend fun listNotifications(): DataResult = listening { listener ->
         DataResult.Ok(NotificationLines.lines(listener.facts(), app.packageName, isAgentFree, Build.VERSION.SDK_INT, zone()))

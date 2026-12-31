@@ -65,7 +65,10 @@ class LastingChangesTest {
     private val cases: Map<String, Case> = mapOf(
         Tools.MEMORY to Case(listOf("action" to "add", "entry" to "The lamp has a blue mode."), "saved a note to your memory", "The lamp has a blue mode.") { owner.answers += Answer.Yes },
         Tools.SET_ALARM to Case(listOf("hour" to 7, "minute" to 30), "set an alarm for 07:30", "07:30", opens("set_alarm", IntentSpec("android.intent.action.SET_ALARM", packageName = "com.example.clock"))),
-        Tools.SET_TIMER to Case(listOf("seconds" to 300), "asked the clock to set a timer", "set_timer 300 s", opens("set_timer", IntentSpec("android.intent.action.SET_TIMER", packageName = "com.example.clock"))),
+        Tools.SET_TIMER to Case(listOf("seconds" to 300), "asked the clock to set a timer", "set_timer 300 s") {
+            opens("set_timer", IntentSpec("android.intent.action.SET_TIMER", packageName = "com.example.clock"))(this)
+            runningTimer(300)
+        },
         Tools.MEDIA_CONTROL to Case(listOf("action" to "pause"), "pressed pause", "media_control pause", ok("media_control", "sent pause")),
         Tools.ADD_CONTACT to Case(listOf("name" to "Vera Testova", "number" to "+1 202 555 0143"), "added the contact Vera Testova", "Vera Testova", ok("add_contact", "added", DataField("name", "Vera Testova"))),
         Tools.DELETE_CONTACT to Case(listOf("contact" to 1), "deleted Vera Testova", "delete_contact contact 1", ok("delete_contact", "deleted the contact")),

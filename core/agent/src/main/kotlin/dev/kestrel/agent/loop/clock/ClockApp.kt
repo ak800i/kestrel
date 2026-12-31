@@ -11,6 +11,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 
 internal interface ClockApp {
     val packageName: String
@@ -18,6 +19,7 @@ internal interface ClockApp {
     val maxAlarms: Int?
     val maxSteps: Int
     val verifyIntent: Boolean get() = false
+    fun timerDeadline(sortKey: String, posted: ZonedDateTime, seconds: Int): Long? = null
     fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow?
     fun alarmList(screen: ScreenSnapshot): ScreenElement?
     fun storedLabel(label: String?): String?

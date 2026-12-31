@@ -42,7 +42,7 @@ internal object AgentTexts {
      */
     fun sentence(report: TaskReport, provider: String, gone: String? = null): String = when (report.end) {
         EndReason.FINISHED -> (report.sends + (report.summary ?: DONE)).joinToString(" ")
-        EndReason.UNVERIFIED -> (report.sends + unverified(report.summary)).joinToString(" ")
+        EndReason.UNVERIFIED -> (report.sends + (report.detail ?: unverified(report.summary))).joinToString(" ")
         EndReason.PROVIDER -> "${gone.takeIf { report.error == ProviderError.ModelUnavailable } ?: reason(report, provider)} ${done(report)}"
         else -> "${reason(report, provider)} ${done(report)}"
     }

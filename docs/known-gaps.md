@@ -47,7 +47,7 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Fixes ma
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
 - **G74** (1.8.0) A task can wait for a time or, since 1.9.0, for one notification, at most an hour each. It can't watch an app's screen, a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
-- **G82** (1.9.0) Kestrel can ask the clock to set a timer but can't check whether it started or still runs. Look in the clock app.
+- **G82** (1.9.0) Kestrel can [check a new timer](superpowers/specs/2026-11-12-kestrel-design.md#115-data-tools-and-permissions) only with notification access and a separate countdown it can read. Google Clock can group timers together. A running Samsung Clock timer hasn't been tested. If Kestrel can't check, look in the clock app before asking again. A second request could start another timer. Kestrel doesn't watch the timer after it replies.
 - **G85** (1.9.0) A wait for a notification sees only what the app shows. Android 15 and later hide codes and other sensitive texts. Some apps put “Ana: hello” in the text without naming the sender separately. Kestrel then says only that something came. A silenced chat may post nothing. Check what Kestrel says it is waiting for: if it mistakes an app for a person, stop and say “the next notification from the app …”. Check the app if Kestrel says that none came.
 - **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
 

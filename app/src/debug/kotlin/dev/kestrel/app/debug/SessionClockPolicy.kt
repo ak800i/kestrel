@@ -146,7 +146,7 @@ internal class SessionClockPolicy(private val store: SettingsStore, private val 
             val skipUi = (intent.extras[AlarmClock.EXTRA_SKIP_UI] as? IntentExtra.Flag)?.value == true
             val label = (intent.extras[AlarmClock.EXTRA_MESSAGE] as? IntentExtra.Text)?.value
             store.set(KEY, state.copy(timers = state.timers + RecordedTimer(run, seconds, skipUi, label)))
-            return ActionOutcome(true)
+            return ActionOutcome(true, untouched = true)
         }
         val grant = state.grants.singleOrNull { it.run == run && it.id == operation && it.state == OperationState.LAUNCHING.name }
         if (grant == null || !grant.usable(now) || intent.action != "android.intent.action.SET_ALARM") return null

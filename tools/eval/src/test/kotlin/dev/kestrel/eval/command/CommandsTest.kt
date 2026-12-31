@@ -49,7 +49,7 @@ class CommandsTest {
     @Test
     fun aDryCommandNeedsTheOwnersAvdOnlyWhenEveryTaskThatItNamesNeedsHisData() {
         val suite = Catalogue.suite(DeviceKind.EMULATOR, live = false).associateBy { it.name }
-        val tasks = listOf("brightness", "two-settings", "calendar-add", "maps-place", "photo-latest", "font-size").map(suite::getValue)
+        val tasks = listOf("brightness", "two-settings", "calendar-add", "maps-place", "photo-latest", "font-size", "timer").map(suite::getValue)
         assertEquals(listOf("photo-latest"), tasks.filter { it.ownerData }.map { it.name })
         assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks))
         assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks + suite.getValue("calendar-read")))

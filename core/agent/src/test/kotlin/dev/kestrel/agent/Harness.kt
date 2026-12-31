@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.FormattingTrace
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.RequestRecorder
+import dev.kestrel.agent.port.TimerNotice
 import dev.kestrel.agent.replay.RequestRecord
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
@@ -58,6 +59,11 @@ class Harness(
     val guidance = FakeGuidance(learning = learning)
     val model = ScriptedModel(replies, model)
     val reports = mutableListOf<TaskReport>()
+
+    fun runningTimer(seconds: Int) {
+        val now = clock.time.toInstant().toEpochMilli()
+        data.timerNotices = { if (screen.sent.isEmpty()) emptyList() else listOf(TimerNotice("timer", now, now + seconds * 1000L)) }
+    }
 
     /** The formatting traces that a debug build's record would keep. */
     val traces = mutableListOf<FormattingTrace>()

@@ -81,6 +81,7 @@ import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.TimerNotice
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.transcript.TurnEvent
@@ -361,6 +362,7 @@ class FakeOwner : OwnerPort {
 
 /** The data tools as the tests script them: one answer per tool, the next answer first when a queue holds one. */
 class FakeData : DataPort {
+    var timerNotices: (String) -> List<TimerNotice>? = { null }
     val results = mutableMapOf<String, ArrayDeque<DataResult>>()
     val calls = mutableListOf<String>()
 
@@ -421,6 +423,7 @@ class FakeData : DataPort {
     override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean) = next("set_alarm").also { alarmShowsClock += showClock }
     override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
     override suspend fun setTimer(seconds: Int, label: String?) = next("set_timer")
+    override suspend fun timerNotices(packageName: String): List<TimerNotice>? = timerNotices.invoke(packageName)
     override suspend fun listNotifications() = next("list_notifications")
 
     /** What each `wait_for_notification` watched for, in order. */

@@ -34,6 +34,8 @@ import java.util.Locale
  * redacted with their neighbours and quoted by `DataResultText` (review A3-I1).
  */
 internal class DataSteps(private val run: TaskRun) {
+    val timers = TimerChecks(run)
+
     // find_media's items: true for a video. 5B writes each item's fixed text as "<id> · photo · …" or "<id> · video · …".
     private val videos = mutableMapOf<String, Boolean>()
 
@@ -119,6 +121,7 @@ internal class DataSteps(private val run: TaskRun) {
                     is Launches.Launch.Stop -> return Done(call.tool, checked.outcome, detail = detail(call))
                     is Launches.Launch.Go -> checked.launch
                 }
+                if (call is AgentCall.SetTimer) return timers.start(call, launch)
                 // An alarm is set once the clock's list shows none that its intent would take, and moved to its date there; the
                 // clock's alarms are read on its list; both show the app in front again afterwards (plan 9A).
                 var shown = launch.target.takeIf { opens.front }
@@ -336,7 +339,6 @@ internal class DataSteps(private val run: TaskRun) {
             Tools.ADD_CONTACT -> "added the contact ${done.detail}"
             Tools.SET_ALARM -> done.detail?.let { run.ports.clock.form.time(LocalTime.parse(it)) }
                 ?.let { if (done.unconfirmed) "tried to set an alarm for $it, but I couldn't check it" else "set an alarm for $it" }
-            Tools.SET_TIMER -> "asked the clock to set a timer"
             Tools.MEDIA_CONTROL -> "pressed ${done.detail}"
             else -> null
         }

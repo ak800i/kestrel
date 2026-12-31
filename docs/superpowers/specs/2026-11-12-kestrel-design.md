@@ -821,6 +821,14 @@ Every action on an element (`tap`, `long_press`, `type_text`, `scroll`, `swipe`,
 
 ### 11.5 Data tools and permissions
 
+**Checking a timer (G82).** A spoken request goes to the agent, not to a separate instant command (9.5). A saved routine uses the same `set_timer` tool. Android reports that it opened the intent, not that a clock started a timer. Its next-alarm API does not list timers. Opening the clock would take the owner away from the current app, and a time on that screen can be a preset or an older timer.
+
+Kestrel uses notification access if the owner has already given it. It reads only metadata, not notification text, from the clock that the launch check chose, in the current Android user. It takes the clock's active notification keys and countdown deadlines before the one send. For up to three seconds afterwards it looks for one new countdown. Its start (deadline minus requested duration) must fall between dispatch and the post, less than one second before the post. A whole second could admit a different length. A reused key or deadline, a group summary or an ongoing flag alone proves nothing.
+
+For an Android countdown the deadline is `Notification.when` with both chronometer and countdown enabled. Google Clock 9.3 uses a custom view instead and sets `when` near the start, not the end. Its entry in the clock registry reads its notification's sort key: a running timer, its start time, the exact requested duration, no elapsed seconds and the full duration remaining. Several timers can share that notification, so adding another may not give proof. A different format is not guessed. The A71's evaluation only records the request (section 16.5), not a real timer.
+
+Kestrel keeps the proof only for the run. Before reporting success it checks that the same notification, post time and countdown are still present and that neither wall time nor elapsed time has reached the deadline. This check runs after the model's audit and at the end of a routine. If Kestrel cannot verify the timer, it stops without trying again and asks the owner to check the clock. It never cancels a timer. Alarms have a separate check against the clock's list: they have no such countdown.
+
 | Tool | What it does | Permission |
 |---|---|---|
 | `find_contact` | Returns up to four contacts with their names, numbers and e-mail addresses, and the messaging apps (Telegram, WhatsApp, Viber, Signal) whose rows the contact has in Android's contacts, read by mimetype in one query and matched on the phone with the contact matcher of "call [name]" (never with SQL `LIKE`). A Telegram row on a contact of its own joins the contact that its name finds. A missing row proves nothing, so a contact without one is "no app link found". Memory's aliases resolve first (section 11.9) | `READ_CONTACTS` |
@@ -915,7 +923,7 @@ From Android 14 Kestrel captures only the app's window, and a secure window give
 | `add_contact`, `delete_contact` | `find_contact` reads the phone's contacts again | The result of the operation | The contact added or deleted; no addition for an existing number |
 | `move_file`, `delete_file` | `list_files` reads the folder again | The successful step | The move, rename or deletion |
 | `set_alarm` | `list_alarms` where the clock supports it | The result, except when verification failed | Set the alarm, or tried but couldn't check it |
-| `set_timer` | No timer reader (G82) | The request to the clock, not proof that the timer still runs | Asked the clock to set a timer |
+| `set_timer` | Recheck the same countdown (11.5) | A new running timer of the requested length, never the intent alone or a previous command's timer note | Asked the clock to set a timer |
 | `media_control` | The player's screen, if it shows the state | The key press, not proof that playback changed | The key pressed |
 | `share_media`, `compose_sms`, `create_event`, `navigate`, `open_file` | The app's screen | Opening the screen; sending or saving needs its own evidence | What opened, not a send or a save |
 | `install_apk` | Android's installed version after the hand-over | The result of that check | Opened the installer; names the installation only when checked |
