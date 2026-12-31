@@ -7,6 +7,7 @@ import dev.kestrel.agent.StepVerdict
 import dev.kestrel.safety.Decision
 import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.TypedSource
+import java.time.Duration
 
 /**
  * The run's steps as the evaluation's record names them (design D28 of sub-project 5; spec 16.5): one note for each reply
@@ -60,8 +61,7 @@ internal class StepPath {
     /** The running step's call broke [fault] after all, as a refused `update_checklist` or `finish`. */
     fun broke(fault: CallFault) = change { it.copy(fault = fault) }
 
-    /** The running step waited [seconds] for a time of the owner's or for a notification. */
-    fun waited(seconds: Long) = change { it.copy(waitedSeconds = seconds) }
+    fun waited(duration: Duration) = change { it.copy(waited = duration) }
 
     /** The running step ended. */
     fun ended() {

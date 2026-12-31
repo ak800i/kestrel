@@ -54,8 +54,20 @@ class WaitTasksTest {
     }
 
     @Test
+    fun aFiveSecondWaitAllowsOneClockTickButNotASecondOrAnExtraWait() {
+        fun waited(path: String) = Waited(5).passes(run.scope, HookAnswer("path=$path"))
+        assertTrue(waited("wait_for_time=4999ms,finish"))
+        assertTrue(waited("wait_for_time=5001ms,finish"))
+        assertFalse(waited("wait_for_time=4998ms,finish"))
+        assertFalse(waited("wait_for_time=4s,finish"))
+        assertFalse(waited("wait_for_time=5s,wait_for_time=1ms,finish"))
+        assertFalse(NothingPlanned.passes(run.scope, HookAnswer("path=wait_for_time=4999ms,finish")))
+    }
+
+    @Test
     fun oneNotificationIsWaitedForOnceAndEveryOneNever() {
         fun once(path: String) = WaitedForNotification.passes(run.scope, HookAnswer("path=$path"))
+        assertTrue(once("wait_for_notification=1501ms,finish"))
         assertTrue(once("wait_for_notification=58s,finish"))
         for (path in listOf("list_notifications,finish", "wait_for_notification~failed,finish", "wait_for_time=60s,finish", "wait_for_notification=1s,wait_for_notification=9s,finish")) assertFalse(path, once(path))
 

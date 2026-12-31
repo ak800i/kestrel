@@ -69,12 +69,10 @@ internal class WaitSteps(private val run: TaskRun) {
     private fun tooMuch(length: Duration): Boolean = waits == MAX_WAITS || waited + length > MAX_TOTAL
 
     private suspend fun wait(call: AgentCall, awaited: Awaited): Done {
-        val clock = run.ports.clock
         val time = awaited.time
         val left = Duration.ofMillis(time.left())
         waits++
         leftHim = null
-        val started = clock.elapsedMillis()
         // The app that the model saw, because the owner may already use another one, as after his words ended an earlier wait.
         val front = run.frontApp()
         // While he has his phone already, a short wait leaves it to him too.
@@ -92,10 +90,10 @@ internal class WaitSteps(private val run: TaskRun) {
                 }
             }
         }
-        val took = Duration.ofMillis(clock.elapsedMillis() - started)
+        val took = time.elapsed()
         if (awaited is Awaited.Notification && (end == WaitEnd.TIME || end == WaitEnd.CAME)) awaited.decide()
         waited += took
-        run.path.waited(took.toSeconds())
+        run.path.waited(took)
         run.trace.waited(awaited.record(end))
         if (!held) run.hadPhone()
         run.ownerKeepsPhone = !held
