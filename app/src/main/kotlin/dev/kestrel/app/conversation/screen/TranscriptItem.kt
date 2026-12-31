@@ -73,8 +73,9 @@ internal sealed interface TranscriptItem {
      * One stretch of a task's work, where it happened (spec 22.2.1): in brief ([text], such as "14 steps, 2 min 4 s"), and it
      * opens into its steps right under it. The task's last stretch before its answer also says how the task stands
      * ([state]); without a [text] it says only that, and opens nothing. [description] is TalkBack's and Voice Access's.
+     * [loadAfter] names the preceding line when the beginning of the work is outside the window.
      */
-    data class Work(override val key: String, val state: TaskState?, val text: String?, val expanded: Boolean, val description: String) : TranscriptItem
+    data class Work(override val key: String, val state: TaskState?, val text: String?, val expanded: Boolean, val description: String, val loadAfter: Long? = null) : TranscriptItem
 
     /** The end of the open steps of [work], whose tap closes them. */
     data class WorkEnd(override val key: String, val work: String) : TranscriptItem

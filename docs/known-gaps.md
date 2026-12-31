@@ -1,11 +1,11 @@
 # Known gaps
 
-For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Fixes marked 1.9.1 are not yet released. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
-| [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
+| [Conversations](#conversations) | 2 | Tap Stop rather than correcting a send in progress (G8). |
 | [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
@@ -14,7 +14,7 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 15 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **78** | Includes seven marked **To check**. |
+| **Total** | **77** | Includes seven marked **To check**. |
 
 ## Voice and talking
 
@@ -32,7 +32,6 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 ## Conversations
 
 - **G8** (1.1.0) A correction can come one step too late, even for a confirmed send. Use Stop or touch the screen instead. Check what already happened.
-- **G10** (1.6.1) For tasks with more than about 120 steps, the list opens in the middle. Scroll up for earlier steps.
 - **G12** (1.2.0) Very long conversations can lose detail after 32 MB. The activity log keeps a task's full text for 7 days.
 
 ## Tasks and apps
@@ -132,4 +131,4 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G10 (1.9.1)
