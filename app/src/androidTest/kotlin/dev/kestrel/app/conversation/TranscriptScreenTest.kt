@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -61,6 +62,7 @@ import dev.kestrel.app.conversation.screen.copyTag
 import dev.kestrel.app.conversation.screen.itemTag
 import dev.kestrel.app.conversation.screen.modelTag
 import dev.kestrel.app.conversation.screen.pastRowTag
+import dev.kestrel.app.conversation.screen.scrollToLaterPage
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.voice.VoiceTests
@@ -261,8 +263,7 @@ class TranscriptScreenTest {
         compose.onNodeWithText(TypedTests.text(R.string.model_picker, TypedTests.text(R.string.model_auto)), substring = true).assertIsDisplayed()
     }
 
-    // Spec 22.2.4: a conversation of 2,000 steps opens at its newest steps, pages back to its request as the owner scrolls
-    // up, and holds at most 5 pages: the newest steps leave the window, and its edge after them loads them again.
+    // Spec 22.2.4: page from the start of the work to the newest step and back to the request, within a bounded window.
     @Test
     fun aConversationOfTwoThousandStepsPagesBackToItsRequestWithinItsWindow() {
         TypedTests.prepare(ScriptedModel(emptyList()))
@@ -271,14 +272,15 @@ class TranscriptScreenTest {
 
         openPast(id)
         openWork()
-        // The steps open below their line, which stays where it is, so the newest are at the list's end.
-        val newest = hasContentDescription("Step $STEPS,", substring = true)
-        compose.waitUntil(60_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(newest) }.isSuccess }
+        val list = compose.onNodeWithTag(TRANSCRIPT_TAG)
+        compose.waitUntil(60_000) { !list.scrollToLaterPage() }
+        list.performScrollToKey("worked/1/1/end")
         compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Step $STEPS,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(compose.onAllNodesWithText(TypedTests.marked(words)).fetchSemanticsNodes().isEmpty())
-        // The edge before the window loads the page before it each time it comes into view.
+        // Wait for the new page to move the edge out of sight before scrolling back to it again.
+        val earlier = compose.onNodeWithTag(itemTag(TranscriptItems.EDGE_BEFORE))
         compose.waitUntil(120_000) {
-            compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(0)
+            if (!earlier.isDisplayed()) list.performScrollToIndex(0)
             compose.onAllNodesWithText(TypedTests.marked(words)).fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -377,7 +379,6 @@ class TranscriptScreenTest {
             compose.waitUntil(15_000) { runCatching { compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(closed) }.isSuccess }
             val line = compose.onAllNodes(closed).onFirst().fetchSemanticsNode().config[SemanticsProperties.TestTag]
             compose.onNodeWithTag(line).performClick()
-            // In a task longer than the window, the page before its steps comes at once and keeps them, not their line, in sight.
             compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(line) and endsWith("expand")).fetchSemanticsNodes().isEmpty() }
         }
     }

@@ -4,18 +4,42 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
+import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.transcript.CallStatus
+import dev.kestrel.agent.transcript.DecisionKind
+import dev.kestrel.agent.transcript.MessageKind
+import dev.kestrel.agent.transcript.ModelCall
+import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.agent.transcript.ThinkingKind
+import dev.kestrel.agent.transcript.TokenUsage
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ConversationId
+import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.transcript.KestrelLineKind
+import dev.kestrel.conversation.transcript.OwnerLineKind
 import dev.kestrel.conversation.transcript.PendingEvent
 import dev.kestrel.conversation.transcript.TranscriptArchive
 import dev.kestrel.conversation.transcript.TranscriptDetailsRead
@@ -23,12 +47,15 @@ import dev.kestrel.conversation.transcript.TranscriptEvent
 import dev.kestrel.conversation.transcript.TranscriptRow
 import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.conversation.transcript.TranscriptSummaryRead
+import dev.kestrel.providers.chat.StopReason
+import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,7 +63,19 @@ import org.junit.Rule
 import org.junit.Test
 import java.time.ZoneId
 
-/** The transcript's pane with its window of pages on kestrel-api37 (spec 22.2.4; plan 8B). */
+// Resolve the edge and scroll on the same UI turn: an incoming page can change the index between two test actions.
+internal fun SemanticsNodeInteraction.scrollToLaterPage(): Boolean {
+    val indexForKey = fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+    var more = false
+    performSemanticsAction(SemanticsActions.ScrollToIndex) { scroll ->
+        val index = indexForKey(TranscriptItems.EDGE_AFTER)
+        more = index >= 0
+        if (more) scroll(index)
+    }
+    return more
+}
+
+/** The transcript's pane with its window of pages (spec 22.2.4; plan 8B). */
 class TranscriptPaneTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -48,6 +87,88 @@ class TranscriptPaneTest {
 
     @After
     fun end() = scope.cancel()
+
+    @Test
+    fun aLongTaskOpensAtItsFirstStepBelowTheTappedLine() {
+        val shown = mutableStateOf<OpenTranscript?>(null)
+        compose.setContent { shown.value?.let { key(it) { ShowTask(it, live = false) } } }
+        for (count in listOf(10, 120, 150, 500)) {
+            val (open, _) = task(count, live = false)
+            compose.runOnIdle { shown.value = open }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Finished.").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Finished.").assertIsDisplayed()
+            openSteps(open)
+            open.close()
+        }
+    }
+
+    @Test
+    fun aRunningTaskKeepsItsFirstStepInSightAsMoreStepsArrive() {
+        val (open, store) = task(500, live = true)
+        compose.setContent { ShowTask(open, live = true) }
+        openSteps(open)
+        val arrived = step(501) + TranscriptEvent.KestrelLine(KestrelLineKind.SAID, "Still working.")
+        val last = runBlocking { checkNotNull(store.append(id, arrived.map { PendingEvent(id, 1, it, 1_000) })).last() }
+        compose.waitUntil(10_000) { open.pager.window.value.outline.last().seq == last }
+        compose.onNodeWithTag(itemTag("run/r1/0")).assertIsDisplayed()
+        val list = compose.onNodeWithTag(TRANSCRIPT_TAG)
+        compose.waitUntil(30_000) { !list.scrollToLaterPage() }
+        list.performScrollToKey("run/r501/0")
+        compose.onNodeWithTag(itemTag("run/r501/0")).assertIsDisplayed()
+    }
+
+    @Composable
+    private fun ShowTask(open: OpenTranscript, live: Boolean) {
+        MaterialTheme {
+            TranscriptPane(open, emptyList(), null, null, null, live, ZoneId.of("UTC"), { 0L }, host, {}, Modifier.fillMaxSize())
+        }
+    }
+
+    private fun openSteps(open: OpenTranscript) {
+        compose.waitUntil(10_000) { open.pager.window.value.run { full || atStart } && compose.onAllNodesWithTag(itemTag("worked/1/$START")).fetchSemanticsNodes().isNotEmpty() }
+        val line = compose.onNodeWithTag(itemTag("worked/1/$START"))
+        val top = line.fetchSemanticsNode().boundsInRoot.top
+        line.performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription("Step ", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        val first = compose.onNodeWithTag(itemTag("run/r1/0"))
+        assertTrue("Step 1 is missing. Visible: ${visibleSteps()}", first.isDisplayed())
+        assertEquals(top, line.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(first.fetchSemanticsNode().boundsInRoot.top >= line.fetchSemanticsNode().boundsInRoot.bottom)
+    }
+
+    private fun visibleSteps() = compose.onAllNodes(hasContentDescription("Step ", substring = true)).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
+
+    private val usage = TokenUsage(100, 20, 0, 0, 0, false)
+
+    private fun step(n: Int) = listOf(
+        TurnEvent.RequestSent("run", n, n, ModelRole.LIGHTWEIGHT, "scripted"),
+        TurnEvent.ResponseReceived(
+            "run", n, 500, null, ThinkingKind.NONE, null, listOf(ModelCall("call-$n", "tap", JsonObject(emptyMap()))), null,
+            StopReason.TOOL_CALL, usage, credits = 0.0, usd = 0.0, costEstimated = false, hidden = false,
+        ),
+        TurnEvent.CallDecided("run", "call-$n", n, "tap", null, DecisionKind.RUN, null, null),
+        TurnEvent.ResultSent("run", "call-$n", n, n, "tap", CallStatus.DONE, "Result (step $n): tapped \"Button $n\".", null, false, 100),
+    ).map { TranscriptEvent.Run(it) }
+
+    private fun task(count: Int, live: Boolean): Pair<OpenTranscript, TranscriptStore> {
+        val store = TranscriptStore(GatedArchive(CompletableDeferred(Unit)))
+        val events = buildList {
+            repeat(START - 1) { add(TranscriptEvent.KestrelLine(KestrelLineKind.NOTE, "Earlier message $it")) }
+            add(TranscriptEvent.OwnerLine(OwnerLineKind.REQUEST, "Tap the numbered buttons", InputChannel.TEXT))
+            add(TranscriptEvent.Run(TurnEvent.RunStarted("run", RunKind.AGENT, RunCause.COMMAND, "scripted", "scripted", "scripted")))
+            for (n in 1..count) {
+                addAll(step(n))
+                if (n % 20 == 0) add(TranscriptEvent.Run(TurnEvent.MessageSent("run", n, MessageKind.STEPS_LEFT, "Steps remaining: ${count - n}")))
+            }
+            if (!live) {
+                add(TranscriptEvent.Run(TurnEvent.RunEnded("run", EndReason.FINISHED, false, count, count, 600L * count, 600L * count, 0.0, usage)))
+                add(TranscriptEvent.KestrelLine(KestrelLineKind.ANSWER, "Finished."))
+            }
+        }
+        runBlocking { store.append(id, events.map { PendingEvent(id, 1, it, 1_000) }) }
+        val open = OpenTranscript(id, store, scope) { _, error -> throw error }
+        return open to store
+    }
 
     // Spec 22.2.4: the open question is always in sight: below the list while the first page loads, the list's last item
     // while its place is on the screen, and below the list again while the owner reads higher up in the window (review I2
@@ -147,6 +268,8 @@ class TranscriptPaneTest {
     }
 
     private companion object {
+        const val START = 41
+
         // About one frame of the screen, in which the window's reads and the items' build go on.
         const val FRAME_MILLIS = 16L
     }

@@ -679,10 +679,12 @@ private class Builder(private val source: TranscriptSource) {
             val plan = if (state != null && ends) records[command]?.checklist?.let { plan(it, state) } else null
             val inside = if (plan?.finished == true) work.filterNot(::footer) + piece(plan, inWork = true) + work.filter(::footer) else work
             val key = "${TranscriptItems.WORK}/$command/${mark ?: "start"}"
-            val text = words(mark, state, steps.takeIf { ends && startShown(mark) }, inside.isEmpty())
+            val loadAfter = if (startShown(mark)) null else mark ?: 0L
+            val text = words(mark, state, steps.takeIf { ends && loadAfter == null }, inside.isEmpty())
             val open = text != null && key in source.expanded
             val said = listOfNotNull(state?.words, text).joinToString(", ")
-            out += piece(TranscriptItem.Work(key, state, text, open, if (text == null) said else TranscriptWords.described(null, said, null, open)), inWork = true)
+            val description = if (text == null) said else TranscriptWords.described(null, said, null, open)
+            out += piece(TranscriptItem.Work(key, state, text, open, description, loadAfter), inWork = true)
             if (open) {
                 out += inside
                 if (ends && state != TaskState.WORKING) out += piece(TranscriptItem.WorkEnd("$key/end", key), inWork = true)

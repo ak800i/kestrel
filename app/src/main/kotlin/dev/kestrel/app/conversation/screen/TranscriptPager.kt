@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The summaries that a transcript's list holds (spec 22.2.4; plan 8B): its [events] in their order, whether they begin
@@ -105,6 +106,23 @@ internal class TranscriptPager(
     /** The list nears its last item: the page after the window comes, and the oldest beyond [MAX_EVENTS] goes. */
     fun nearEnd() {
         scope.launch(background) { lock.withLock { reading { newer() } } }
+    }
+
+    /** Open a stretch after [mark] without walking back through every step. Keep a page above its line for context. */
+    suspend fun reveal(mark: Long): Boolean = withContext(background) {
+        lock.withLock {
+            val now = state.value
+            if (now.atStart || now.events.first().seq <= mark) return@withLock true
+            reading {
+                val preceding = reads.before(mark + 1, PAGE)
+                val work = reads.after(mark, PAGE)
+                state.value = now.copy(
+                    events = preceding + work,
+                    atStart = preceding.firstOrNull()?.seq?.let { it <= 1 } ?: true,
+                    atEnd = work.size < PAGE,
+                )
+            }
+        }
     }
 
     // A read that fails changes nothing of the window and is reported by its class; whether it failed is returned.
