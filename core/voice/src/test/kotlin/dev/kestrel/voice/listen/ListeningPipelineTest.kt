@@ -50,6 +50,36 @@ class ListeningPipelineTest {
     private var clock = 0L
 
     @Test
+    fun aRecognitionChangeDoesNotCutTheStartOfAnOwnersCorrectionOrReleaseItEarly() = runTest {
+        val pending = mutableListOf<Boolean>()
+        val pipeline = ListeningPipeline(
+            detector, spotter, CompletableDeferred(recognizer), { emptyList() }, { false }, backgroundScope, StandardTestDispatcher(testScheduler),
+            pendingInput = { pending += it },
+        )
+        backgroundScope.launch { pipeline.events.collect { events += it } }
+        detector.hearsSpeech = true
+        pipeline.feedUntil(0.7f)
+        spotter.next.addLast(listOf(KeywordHit(Keyword.KESTREL, 0.72f)))
+        pipeline.feed()
+        pipeline.recognition = Recognition.NONE
+        pipeline.feedUntil(1f)
+        assertEquals(listOf(true), pending)
+        pipeline.recognition = Recognition.ALL
+        pipeline.feedUntil(2f)
+        detector.hearsSpeech = false
+        detector.next.addLast(listOf(utterance(0f, 1.3f)))
+        pipeline.feed()
+        pipeline.recognition = Recognition.NONE
+        pipeline.feedUntil(3.3f)
+        assertEquals(listOf(true), pending)
+        runCurrent()
+        val heard = events.filterIsInstance<VoiceEvent.Heard>().single()
+        assertTrue(heard.named)
+        assertEquals(1.3f, heard.seconds)
+        assertEquals(listOf(true, false), pending)
+    }
+
+    @Test
     fun aNameThatInterruptsPlaybackHoldsTheChangeUntilRecognitionResumes() = runTest {
         val pending = mutableListOf<Boolean>()
         val pipeline = ListeningPipeline(

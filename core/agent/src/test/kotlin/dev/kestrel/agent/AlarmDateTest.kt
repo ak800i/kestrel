@@ -1,5 +1,7 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.loop.AlarmSchedule
 import dev.kestrel.agent.loop.change
 import dev.kestrel.agent.loop.clock.ClockWords
@@ -618,6 +620,38 @@ class AlarmDateTest {
         assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
         assertTrue(h.lastRequestText().contains("would change it"))
         assertEquals(HOME, h.screen.current)
+    }
+
+    @Test fun steeringWhileVerifyingAnAlarmPreservesTheDispatchedIntent() = runTest {
+        val h = alone("hour" to 8, "minute" to 0, "label" to "Probe").intentAlone(SAMSUNG)
+        val after = UiAutomatorDump.snapshot(samsung("bootstrap-on").change("alarm_list") { it.copy(scrollable = true) })
+        h.samsungList(samsung("bootstrap-off"), after)
+        h.screen.beforeAct = { if (it is ScreenAction.Slide) h.goal.steering += Steer("No more changes", SteerChannel.SPOKEN) }
+
+        val report = h.run("Set an alarm")
+
+        assertEquals(1, h.screen.sent.count { it.action == intent.action })
+        assertEquals(listOf("tried to set an alarm for 08:00, but I couldn't check it"), report.ledger)
+        assertEquals(AlarmSchedule.UNVERIFIED, report.path.first().cause)
+        assertTrue("after the intent" in h.lastRequestText() && "No more changes" in h.lastRequestText())
+    }
+
+    @Test fun steeringWhileCheckingASavedDateCannotClaimThatTheMoveFailed() = runTest {
+        val h = samsungMove()
+        val after = UiAutomatorDump.snapshot(samsung("bootstrap-on").change("alarm_list") { it.copy(scrollable = true) })
+        var saved = false
+        h.screen.beforeAct = { action ->
+            if (isSave(action, h.screen.current)) saved = true
+            if (saved && action is ScreenAction.Slide) h.goal.steering += Steer("Leave it", SteerChannel.TYPED)
+        }
+        h.screen.onSnapshot = { if (saved) h.screen.current = after }
+
+        val report = h.run("Set an alarm for January 5")
+
+        assertTrue(saved && "Leave it" in h.lastRequestText())
+        assertEquals(AlarmSchedule.UNVERIFIED, report.path.first().cause)
+        assertTrue("after Save" in h.lastRequestText() && "could not move" !in h.lastRequestText())
+        assertEquals(listOf("tried to set an alarm for 08:00, but I couldn't check it"), report.ledger)
     }
 
     @Test fun samsungVerifiesAnIntentByReadingTheResultAndRejectsAnUnchangedInventory() = runTest {

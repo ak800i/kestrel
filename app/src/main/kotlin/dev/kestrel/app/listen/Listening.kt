@@ -564,7 +564,7 @@ class Listening internal constructor(
         override suspend fun narrate(text: String, arrival: Long, may: () -> Boolean) {
             var number = 0
             try {
-                spoken(may) { reply -> Event.ChannelNarrates(reply.also { number = it }, text, arrival) }
+                spoken({ !speechPending() && may() }) { reply -> Event.ChannelNarrates(reply.also { number = it }, text, arrival) }
             } catch (e: CancellationException) {
                 send(Event.ChannelEnds(number))
                 throw e
@@ -630,7 +630,7 @@ class Listening internal constructor(
         pendingInput = inputPending,
         onError = { report("An effect", it) },
         commandFailed = ListeningTexts.COMMAND_FAILED,
-        reader = EventReader(::dictates, ::focus, uptime),
+        reader = EventReader(::dictates, ::focus, uptime, ::speechPending),
         onStep = { event, before, step ->
             kestrelOnNow.value = step.state.mode != Mode.OFF
             if (event == Event.Lend) lendAnswer?.complete(step.state.lent)
@@ -1527,7 +1527,11 @@ class Listening internal constructor(
             spoke == Spoke.REFUSED || spoke == Spoke.INTERRUPTED || (spoke == Spoke.STOPPED && state.value.inCall)
         }
         val spoken = try {
-            if (waiting != null) current.speak(text, waiting.may, cue) else current.speak(text, cue = cue)
+            when {
+                waiting != null -> current.speak(text, waiting.may, cue)
+                reply == Reply.Heard -> current.speak(text, { !speechPending() }, cue)
+                else -> current.speak(text, cue = cue)
+            }
         } catch (e: Exception) {
             end(false)
             throw e
@@ -1773,6 +1777,8 @@ class Listening internal constructor(
         }
     }
 
+    private fun speechPending(): Boolean = listener?.pending == true
+
     /**
      * Where one session reports. It goes quiet when the session starts to close. [send] returns at once, and the
      * Orchestrator checks [active] when the event's turn comes, on [thread], after every event that was sent before it:
@@ -1780,7 +1786,14 @@ class Listening internal constructor(
      * on the next state. The events keep the order in which they were sent.
      */
     private inner class Listener(val factory: () -> Microphone) : SessionListener {
-        override fun pendingInput(active: Boolean) = inputPending(active)
+        @Volatile
+        var pending = false
+            private set
+
+        override fun pendingInput(active: Boolean) {
+            pending = active
+            inputPending(active)
+        }
 
         // Written on [thread]; read there by the Orchestrator's check and by microphoneFailed, and on a session thread by
         // transcriptionFailed.

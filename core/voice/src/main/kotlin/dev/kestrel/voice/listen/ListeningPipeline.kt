@@ -161,6 +161,11 @@ class ListeningPipeline(
     private var interruption: Long? = null
     private var hearing = false
 
+    /** A change of playback cannot take ownership of speech that began before it, including the held pause. */
+    @Volatile
+    var capturing = false
+        private set
+
     /**
      * What the pipeline heard, in the order in which the pipeline produces the events. A transcript can come after the
      * keyword events of later audio, because transcribing takes time. Collect it once.
@@ -173,14 +178,14 @@ class ListeningPipeline(
         }
     }
 
-    /** Which utterances to transcribe from the next frame on. Any thread may set it. */
+    /** Which new utterances to transcribe. An utterance already being captured keeps its mode until it ends. */
     @Volatile
     var recognition: Recognition = Recognition.ALL
 
     /** Feeds one frame of 16 kHz samples. */
     fun accept(frame: FloatArray) {
-        val wanted = recognition
         val before = lastRecognition
+        val wanted = if (capturing) before else recognition
         if (before == Recognition.NONE && wanted != Recognition.NONE) resume()
         lastRecognition = wanted
         val utterances = detector.accept(frame).map { Utterance(detectorStart + it.startSample, it.samples, it.lead, it.trail) }
@@ -231,8 +236,9 @@ class ListeningPipeline(
             output.trySend(VoiceEvent.SpeechStarted)
         }
         hearing = hears
+        capturing = wanted != Recognition.NONE && (hears || endpointer.holding)
         val breakingIn = interruption?.let { position - it <= INTERRUPTION } == true
-        pending.capturing(breakingIn || (wanted != Recognition.NONE && (hears || endpointer.holding)))
+        pending.capturing(breakingIn || capturing)
     }
 
     /**
@@ -246,6 +252,7 @@ class ListeningPipeline(
         endpointer.finish()
         interruption = null
         hearing = false
+        capturing = false
         pending.capturing(false)
     }
 

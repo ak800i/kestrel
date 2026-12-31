@@ -80,9 +80,11 @@ class TypedInputsTest {
     }
 
     @Test
-    fun aConfirmationIsNeverAnsweredByTypedWords() {
-        // A confirmation is always a button (design 10.3): the words reach it as a command, which counts as no.
-        assertEquals(InputIntent.Command("yes"), TypedInputs.read("yes", asking(QuestionKind.CONFIRM)))
-        assertEquals(InputIntent.Command("confirm"), TypedInputs.read("confirm", asking(QuestionKind.CONFIRM)))
+    fun aTypedAnswerDeclinesThatConfirmationButACorrectionSteersTheTask() {
+        val view = asking(QuestionKind.CONFIRM)
+        for (answer in listOf("no", "Yes.", "confirm", "send it")) {
+            assertEquals(InputIntent.Answer(ChannelAnswer.No, question = 3), TypedInputs.read(answer, view))
+        }
+        assertEquals(InputIntent.Command("no, to Marko"), TypedInputs.read("no, to Marko", view))
     }
 }

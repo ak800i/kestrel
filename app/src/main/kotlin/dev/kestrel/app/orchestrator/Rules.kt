@@ -809,7 +809,7 @@ object Rules {
                 silenceTimer(
                     state,
                     event,
-                    soundsHeard(state, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading))))),
+                    soundsHeard(state, reading, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading))))),
                 ),
             ),
         )
@@ -817,7 +817,8 @@ object Rules {
     // Section 8.4: the owner's spoken words went to the conversation, whose answer may take a minute, so a short sound says at
     // once that Kestrel heard them. It is a reply like any other: recognition is off while it plays, so that Kestrel never takes
     // it for a word. A stop and a correction of the task that works are answered in words at once, and need none.
-    private fun soundsHeard(before: State, step: Step): Step {
+    private fun soundsHeard(before: State, reading: EventReading, step: Step): Step {
+        if (reading.speechPending) return step
         val given = step.effects.filterIsInstance<Effect.Converse>().filter { it.heard != null }.map { it.intent }
         val last = given.lastOrNull()
         val corrects = last is InputIntent.Command && (before.goalWorks || before.goal == GoalPhase.WAITING) && InputIntent.Stop !in given
@@ -960,7 +961,7 @@ object Rules {
         is Event.FollowUpEnded ->
             if (state.work == Work.FOLLOWING_UP && event.followUp == state.followUp) Step(state.copy(work = Work.IDLE)) else Step(state)
         is Event.ChannelSays -> channelSays(state, event)
-        is Event.ChannelNarrates -> channelNarrates(state, event)
+        is Event.ChannelNarrates -> channelNarrates(state, event, reading)
         is Event.ChannelEnds -> Step(state, listOf(Effect.StopReply(event.reply)))
         is Event.ChannelCame -> Step(state.copy(arrived = event.arrival))
         is Event.ChannelShows -> Step(state, listOf(Effect.Show(Feedback.ConversationText(event.text))))
@@ -1585,8 +1586,8 @@ object Rules {
 
     // Spec 8.9: progress plays only while nothing else of Kestrel's is spoken, nothing waits for the owner's words and he has
     // not stopped Kestrel since it came; otherwise its channel goes on at once.
-    private fun channelNarrates(state: State, event: Event.ChannelNarrates): Step {
-        val free = state.mode != Mode.OFF && !state.inCall && !state.speaking && state.work == Work.IDLE && state.openQuestion == null
+    private fun channelNarrates(state: State, event: Event.ChannelNarrates, reading: EventReading): Step {
+        val free = !reading.speechPending && state.mode != Mode.OFF && !state.inCall && !state.speaking && state.work == Work.IDLE && state.openQuestion == null
         if (!free || event.arrival <= state.stoppedThrough) return Step(state, listOf(Effect.EndReply(event.reply)))
         return say(state, Reply.Channel(event.reply, event.text))
     }

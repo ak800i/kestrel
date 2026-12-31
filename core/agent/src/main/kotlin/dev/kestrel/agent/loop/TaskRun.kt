@@ -872,16 +872,21 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         trace.ledger(ledger.lines)
     }
 
-    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done = try {
-        steering.before(call)
-        perform(call, ride)
-    } catch (_: SteeringGate.Withdrawn) {
-        sends.forgetConfirmedFlow()
-        steering.awaitInput()
-        Done(
-            call.tool, result = WITHDRAWN, summary = "Step $replies: $WITHDRAWN", last = WITHDRAWN,
-            executed = false, counted = false, after = if (ownerKeepsPhone) null else fresh(),
-        )
+    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done {
+        val before = changes
+        return try {
+            steering.before(call)
+            perform(call, ride)
+        } catch (_: SteeringGate.Withdrawn) {
+            sends.forgetConfirmedFlow()
+            steering.awaitInput()
+            val partial = changes > before
+            val result = if (partial) PARTLY_DONE else WITHDRAWN
+            Done(
+                call.tool, outcome = if (partial) Outcome.CheckFailed(result) else null, result = result, summary = "Step $replies: $result", last = result,
+                executed = partial, completes = false, counted = false, after = if (ownerKeepsPhone) null else fresh(),
+            )
+        }
     }
 
     private suspend fun perform(call: AgentCall, ride: ChecklistSteps.RideCheck?): Done = when (call) {
@@ -1302,7 +1307,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun handOverOnly(handOver: HandOver, proposed: Boolean = false) {
         gate()
         if (proposed) steering.check()
-        val end = waitForOwner { ports.owner.handOver(handOver) }
+        val end = waitForOwner {
+            trace.said(handOver.text)
+            if (proposed && !steering.clear()) null else ports.owner.handOver(handOver)
+        } ?: throw SteeringGate.Withdrawn()
         hadPhone()
         when (end) {
             HandOverEnd.CONTINUED -> Unit
@@ -1334,7 +1342,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * press ([EvaluationClockPolicy.press]), so that a revocation or the grant's end while the action waits cannot let it
      * change the clock (the review of plan 9C's round 5).
      */
-    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome = acting(changes = true) {
+    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome = acting(changes = proposal.kind != ActionKind.SCROLL) {
         val policy = ports.clockPolicy
         val clockGate = if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) {
             null
@@ -1344,8 +1352,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         steering.dispatch(ports.screen, action, clockGate)
     }
 
-    // Whether a step did something that can change the phone, also when the ledger has no words for it (spec 14.5).
-    private var acted = false
+    // Count each dispatch, not just the first: a later veto can stop the rest of a step but cannot undo its earlier work.
+    private var changes = 0
+    private val acted: Boolean get() = changes > 0
 
     /**
      * Runs [act], an action that can change something when [changes], and keeps that the run [acted], for its report and its
@@ -1361,19 +1370,18 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      */
     suspend fun <T> changing(line: String?, made: (T) -> Boolean, change: suspend () -> T): T {
         steering.check()
-        val alreadyActed = acted
-        acted = true
+        changes++
         val result = try {
             change()
         } catch (withdrawn: SteeringGate.Withdrawn) {
-            acted = alreadyActed
+            changes--
             throw withdrawn
         }
         if (made(result)) {
             line?.let(ledger::add)
-            if (!alreadyActed) trace.changed()
+            if (changes == 1) trace.changed()
         } else {
-            acted = alreadyActed
+            changes--
         }
         return result
     }
@@ -1719,6 +1727,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     override fun toString(): String = "TaskRun(replies=$replies)"
 
     companion object {
+        private const val PARTLY_DONE = "New input stopped the rest of this step. An earlier action already ran. Check the result before trying again."
         const val WITHDRAWN = "Not run: new input arrived. Decide again from the current screen and the owner's latest instructions."
         const val SPOKEN_LIMIT = 600
         const val TEST_MODE_BLOCK = "Test mode: Kestrel only sends to your own chats."
