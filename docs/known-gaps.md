@@ -1,6 +1,6 @@
 # Known gaps
 
-Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixes listed under 1.10.0 are not released yet. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **Still unknown** means the evidence is incomplete.
+For [Kestrel 1.10.0](release-notes/1.10.0.md), tagged 31 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **Still unknown** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
