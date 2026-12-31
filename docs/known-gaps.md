@@ -10,11 +10,11 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 3 | Save old routines again if they stop working (G35). |
-| [Updates and setup](#updates-and-setup) | 5 | Watch for Android's questions during installation (G42). |
+| [Updates and setup](#updates-and-setup) | 4 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 14 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **74** | Includes two marked **Still unknown**. |
+| **Total** | **73** | Includes two marked **Still unknown**. |
 
 ## Voice and talking
 
@@ -78,7 +78,6 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 - **G40** (1.0.0) Copilot, xAI and MiniMax sign-in may stop working if providers change their rules. An organisation can also block Copilot. Keep another profile available.
 - **G42** (1.5.0) Samsung Auto Blocker or Play Protect can block installs and updates. Check Android's message promptly. If an update fails, follow the [manual install steps](setup.md).
 - **G43** (1.6.0) With the largest text size, setup instructions are long and the folder card is narrow. Scroll or temporarily reduce the font size.
-- **G44** (1.1.0) Kestrel ignores taps that Android marks as passing through another window. This includes taps while the opening screen still covers the conversation. Wait until it fades away.
 - **G81** (1.8.1) Some providers, and local servers such as Ollama, don't clearly say that a model is gone. The task then only says that the request failed. No real provider has dropped a model during a test. Refresh the models in your profile to find out.
 
 ## Phones and Android versions
@@ -128,4 +127,4 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G59 (1.9.0); G16, G38, G39 (1.9.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G59 (1.9.0); G16, G38, G39, G44 (1.9.1)

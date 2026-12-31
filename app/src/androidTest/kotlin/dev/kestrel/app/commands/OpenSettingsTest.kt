@@ -60,9 +60,7 @@ class OpenSettingsTest {
                 "-n ${launcher.flattenToShortString()}",
         )
         awaitConversationScreen()
-        // The screen drops a touch that passes through another app's window (design 12.2 of sub-project 7), as the splash
-        // screen is while SystemUI fades it out, and its content slides into place meanwhile: the tap waits for the end
-        // of that, and goes where a new snapshot shows the button then.
+        // This test needs an unobscured screen for setup. OpeningTapTest checks the very first tap without that wait.
         screen.awaitUnobscured(launcher.flattenToString())
         screen.session.snapshots.invalidate()
         tap(awaitConversationScreen())

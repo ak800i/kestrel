@@ -979,6 +979,8 @@ Any app in front can start Kestrel's assistant and play speech, so it can speak 
 
 Typed input counts as the owner's only when he typed it with a keyboard on Kestrel's own conversation screen (D30). The screen's root view and its buttons, and the question card's buttons, drop a touch that passes through another app's window over them (`filterTouchesWhenObscured`). No exported intent carries a command: the launcher intent carries nothing; "Reply…" opens the screen with an explicit intent that names only the question's number; the goal notification's actions carry only an action's name; the screen ignores any text or data in its intent; and its only intent filter is the launcher's, which a unit test over the merged manifest checks. No notification takes an inline reply. From Android 14, the screen's window is marked as sensitive for accessibility, so that only accessibility tools may act on it, and Kestrel's own agent never acts on it, because Kestrel's app is agent-free (section 12.5). Kestrel reads typed text without the name for its own requests only, and never as an instant command; everything else is a command of the conversation.
 
+When the conversation opens, Kestrel takes over the splash screen from SystemUI and removes it immediately. Otherwise Android marks the first taps through SystemUI's fading window as obscured. The touch filter stays on throughout startup.
+
 ### 12.2 Action categories
 
 The safety check puts every proposed action into one of the categories that form the rows of the table in section 12.3. The rows are ordered from least to most restrictive, and this order holds in every mode. Three sources suggest a category, and when they disagree, the category that is lower in the table wins:

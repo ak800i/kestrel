@@ -196,9 +196,7 @@ class ScreenServiceRule : ExternalResource() {
      * Waits until no window over the window with [title], such as
      * `dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity`, obscures it, as Android's input dispatcher
      * judges it ([InputWindow.obscures]). The conversation screen drops a touch that passed through another app's window
-     * (design 12.2 of sub-project 7), and after a start from the launcher's intent, SystemUI fades its splash screen out
-     * over the screen while the screen's content slides into place, so a tap on the screen counts only after this, at
-     * bounds that are read afterwards.
+     * (design 12.2 of sub-project 7), so a test that needs to navigate it for setup checks this first.
      */
     suspend fun awaitUnobscured(title: String, timeoutMillis: Long = 15_000) {
         var cover: String? = UNLISTED
