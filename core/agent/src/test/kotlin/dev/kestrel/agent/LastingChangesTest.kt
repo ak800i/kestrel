@@ -1,5 +1,7 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.Apk
 import dev.kestrel.agent.port.ApkLookup
@@ -113,6 +115,18 @@ class LastingChangesTest {
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
 
     private val lasting = KINDS.filterValues { it == Kind.CHANGES || it == Kind.OPENS }.keys
+
+    @Test
+    fun aCorrectionDuringAFileDeletionQuestionWithdrawsTheWrite() = runTest {
+        val harness = harness(Tools.DELETE_FILE, stop)
+        harness.owner.onConfirm = { harness.goal.steering += Steer("Keep it", SteerChannel.TYPED) }
+
+        val report = harness.run("Delete the report")
+
+        assertEquals(0, harness.data.files.calls.count { it.startsWith("delete") })
+        assertTrue(!report.acted && report.ledger.isEmpty())
+        assertTrue(harness.lastRequestText().contains("Keep it"))
+    }
 
     @Test
     fun everyToolIsClassifiedAndEachOneWithAnEffectIsTried() {

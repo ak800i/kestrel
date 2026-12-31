@@ -50,6 +50,54 @@ class ListeningPipelineTest {
     private var clock = 0L
 
     @Test
+    fun aNameThatInterruptsPlaybackHoldsTheChangeUntilRecognitionResumes() = runTest {
+        val pending = mutableListOf<Boolean>()
+        val pipeline = ListeningPipeline(
+            detector, spotter, CompletableDeferred(recognizer), { emptyList() }, { false }, backgroundScope, StandardTestDispatcher(testScheduler),
+            pendingInput = { pending += it },
+        )
+        pipeline.recognition = Recognition.NONE
+        detector.hearsSpeech = true
+        pipeline.feed()
+        assertTrue(pending.isEmpty())
+        spotter.next.addLast(listOf(KeywordHit(Keyword.KESTREL, 0.04f)))
+        pipeline.feed()
+        assertEquals(listOf(true), pending)
+        pipeline.recognition = Recognition.ALL
+        pipeline.feed()
+        assertEquals(listOf(true), pending)
+        pipeline.pause()
+        assertEquals(listOf(true, false), pending)
+    }
+
+    @Test
+    fun anUtteranceStaysPendingFromDetectionThroughTheHeldPauseAndDeliveryOfItsTranscript() = runTest {
+        val pending = mutableListOf<Boolean>()
+        val loading = CompletableDeferred<Recognizer>()
+        val pipeline = ListeningPipeline(
+            detector, spotter, loading, { emptyList() }, { false }, backgroundScope, StandardTestDispatcher(testScheduler),
+            pendingInput = { pending += it },
+        )
+        backgroundScope.launch { pipeline.events.collect { if (it is VoiceEvent.Heard) events += it } }
+        detector.hearsSpeech = true
+        pipeline.feed()
+        assertEquals(listOf(true), pending)
+        pipeline.feedUntil(0.78f)
+        spotter.next.addLast(listOf(KeywordHit(Keyword.KESTREL, 0.8f)))
+        pipeline.feed()
+        pipeline.feedUntil(1.7f)
+        detector.hearsSpeech = false
+        detector.next.addLast(listOf(utterance(0f, 1f)))
+        pipeline.feedUntil(3f)
+        runCurrent()
+        assertEquals(listOf(true), pending)
+        loading.complete(recognizer)
+        runCurrent()
+        assertEquals(1, events.size)
+        assertEquals(listOf(true, false), pending)
+    }
+
+    @Test
     fun transcribesEachUtteranceWithTheBoostWords() = runTest {
         val pipeline = pipeline(boostWords = { listOf("Viber") })
 

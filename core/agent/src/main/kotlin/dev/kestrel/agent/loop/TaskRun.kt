@@ -47,6 +47,7 @@ import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.observe.TreeQuality
+import dev.kestrel.agent.port.ActionGate
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
@@ -244,14 +245,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** What the run tells the goal around it for the command's record (plan 7A). */
     val trace = RunTrace(given.goal, given.apps, vault, redactor, quoting) { kind, text -> log(kind, text) }
+    val limits = Limits(given.clock, given.model.model.countsCredits, task.limits) { usage.credits }
+    val steering = SteeringGate(given.goal, limits)
 
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
-    val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
+    val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace, steering))
 
     // The owner without the record's trace, for Kestrel's words about a wait: the record names the wait itself.
     private val untraced = given.owner
     val ledger = Ledger()
-    val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits) { usage.credits }
 
     /** The run's events for the transcript (plan 8A), whose working time is the limits'. */
     val events = RunEvents(given.goal, given.clock, { limits.workMillis }, redactor) { kind, text -> log(kind, text) }
@@ -607,10 +609,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         log(TaskLog.Kind.ACTION, "${reply.name}: not run, the round's steps are used up")
     }
 
-    // The owner's steering since the last turn (design 7.3 of sub-project 7), each after the last step, which ran to its
-    // end before it.
+    // The owner's steering since the last turn (spec 11.2), after the result of the step it may have withdrawn.
     private suspend fun steer() {
         for (steer in ports.goal.takeSteering()) {
+            sends.forgetConfirmedFlow()
             val before = safety.allowance.describe(settings.safety.mode)
             safety = OwnerWords.steered(safety, steer.text, names)
             heard(steer.text)
@@ -678,7 +680,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             actedSteps += replies
             if (done.completes) workSteps += replies
         }
-        val rode = if (finishing) riding?.let(checklists::notKept) else reply.ride?.let { checklists.keep(checklists.checkRide(it, doneSteps())) }
+        val rode = when {
+            finishing -> riding?.let(checklists::notKept)
+            !done.executed -> null
+            else -> reply.ride?.let { checklists.keep(checklists.checkRide(it, doneSteps())) }
+        }
         path.acted(done.outcome)
         (done.fault ?: done.repair)?.let(path::broke)
         path.ended()
@@ -865,7 +871,19 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         trace.ledger(ledger.lines)
     }
 
-    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done = when (call) {
+    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done = try {
+        steering.before(call)
+        perform(call, ride)
+    } catch (_: SteeringGate.Withdrawn) {
+        sends.forgetConfirmedFlow()
+        steering.awaitInput()
+        Done(
+            call.tool, result = WITHDRAWN, summary = "Step $replies: $WITHDRAWN", last = WITHDRAWN,
+            executed = false, counted = false, after = if (ownerKeepsPhone) null else fresh(),
+        )
+    }
+
+    private suspend fun perform(call: AgentCall, ride: ChecklistSteps.RideCheck?): Done = when (call) {
         is AgentCall.Tap, is AgentCall.LongPress, is AgentCall.TypeText, is AgentCall.Scroll, is AgentCall.Swipe, is AgentCall.SetSlider,
         is AgentCall.Back, is AgentCall.Home,
         -> screenSteps.element(call)
@@ -1252,6 +1270,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * shows, so that a run that ends meanwhile closes it as cancelled (spec 22.2.2).
      */
     suspend fun confirm(confirmation: Confirmation, rule: SafetyRule): ConfirmEnd {
+        steering.check()
         events.asking(confirmation.category, confirmation.question, rule)
         val end = limits.waiting { ports.owner.confirm(confirmation) }
         events.decided(confirmation.category, DecisionKind.CONFIRM, confirmation.question, DecisionAnswer.of(end), rule)
@@ -1275,12 +1294,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** A hand-over inside a step, which the transcript shows as [handOver] of the step itself does. */
     suspend fun handOverStep(handOver: HandOver, category: Category?, rule: SafetyRule) {
         events.decided(category, DecisionKind.HAND_OVER, handOver.text, null, rule)
-        handOverOnly(handOver)
+        handOverOnly(handOver, proposed = true)
     }
 
     /** A hand-over without a step of its own, such as a Play services screen in front (D15, D16) or the page of an access (D12). */
-    suspend fun handOverOnly(handOver: HandOver) {
+    suspend fun handOverOnly(handOver: HandOver, proposed: Boolean = false) {
         gate()
+        if (proposed) steering.check()
         val end = waitForOwner { ports.owner.handOver(handOver) }
         hadPhone()
         when (end) {
@@ -1315,11 +1335,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      */
     suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome = acting(changes = true) {
         val policy = ports.clockPolicy
-        if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) {
-            ports.screen.act(action)
+        val clockGate = if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) {
+            null
         } else {
-            ports.screen.act(action) { act -> policy.press(operation, act) }
+            ActionGate { act -> policy.press(operation, act) }
         }
+        steering.dispatch(ports.screen, action, clockGate)
     }
 
     // Whether a step did something that can change the phone, also when the ledger has no words for it (spec 14.5).
@@ -1338,9 +1359,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * because a stop can cut the wait for its answer, and once [made] says that it was made, the ledger has its [line].
      */
     suspend fun <T> changing(line: String?, made: (T) -> Boolean, change: suspend () -> T): T {
+        steering.check()
         val alreadyActed = acted
         acted = true
-        val result = change()
+        val result = try {
+            change()
+        } catch (withdrawn: SteeringGate.Withdrawn) {
+            acted = alreadyActed
+            throw withdrawn
+        }
         if (made(result)) {
             line?.let(ledger::add)
             if (!alreadyActed) trace.changed()
@@ -1415,6 +1442,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 }
                 if (gate()) return Clearance.Again
                 if (confirm(repeats.question(decision.confirmation, screen), assessment.rule) != ConfirmEnd.YES) {
+                    steering.check()
                     if (!talk.interrupted()) return Clearance.Again
                     declined = true
                     throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
@@ -1690,6 +1718,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     override fun toString(): String = "TaskRun(replies=$replies)"
 
     companion object {
+        const val WITHDRAWN = "Not run: new input arrived. Decide again from the current screen and the owner's latest instructions."
         const val SPOKEN_LIMIT = 600
         const val TEST_MODE_BLOCK = "Test mode: Kestrel only sends to your own chats."
         const val RESUMED = "The task was paused and has resumed; this is the screen now. Check it before you act."

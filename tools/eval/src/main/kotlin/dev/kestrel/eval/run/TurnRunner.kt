@@ -83,7 +83,7 @@ internal class TurnRunner(
         state.channel = turn.channel
         val command = give(turn.ends) { tag ->
             when (turn.channel) {
-                TurnChannel.SPOKEN -> hooks.voiceHeard("Kestrel, $words", tag, options.live, options.model, scope.values.marker)
+                TurnChannel.SPOKEN -> hooks.voiceHeard("Kestrel, $words", tag, options.live, options.model, scope.values.marker, turn.afterSendApproval?.fill(scope.values))
                 TurnChannel.FOLLOW_UP -> hooks.voiceHeard(words, tag, options.live, options.model, scope.values.marker)
                 TurnChannel.TYPED -> hooks.conversationType(words, tag, options.live, options.model, scope.values.marker)
             }

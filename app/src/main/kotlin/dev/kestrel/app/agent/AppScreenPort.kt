@@ -71,10 +71,11 @@ internal class AppScreenPort private constructor(
         afterCard(screen)
         return gate.through { allows ->
             if (!allows()) return@through ActionGate.refused()
+            val check = LastCheck(allows)
             try {
-                run(screen, action, LastCheck(allows))
+                run(screen, action, check)
             } catch (_: LastCheck.Refused) {
-                ActionGate.refused()
+                if (check.attempts > 0) outcome(ActionResult.UNCERTAIN) else ActionGate.refused()
             }
         } ?: ActionGate.refused()
     }
@@ -92,13 +93,19 @@ internal class AppScreenPort private constructor(
 
     /** A press's hand-over to Android that [allows] may still stop, by throwing [Refused] before anything is handed over. */
     private class LastCheck(private val allows: () -> Boolean) : PressDispatch {
+        var attempts = 0
+            private set
+
         class Refused : RuntimeException("The gate refused the press at its hand-over.")
 
         override fun dispatching() {
             if (!allows()) throw Refused()
+            attempts++
         }
 
-        override fun notDispatched() = Unit
+        override fun notDispatched() {
+            attempts--
+        }
     }
 
     override suspend fun takesLineBreaks(key: String, expect: Expect): Boolean = withContext(Dispatchers.IO) {
@@ -140,37 +147,37 @@ internal class AppScreenPort private constructor(
         return when (action) {
             is ScreenAction.Tap -> actions.tap(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
             is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
-            is ScreenAction.TapAt -> actions.tapAt(action.x, action.y)
+            is ScreenAction.TapAt -> actions.tapAt(action.x, action.y, dispatch)
             is ScreenAction.TapCell -> actions.tapCell(action.key, AgentScreenChecks.expected(action.expect), dispatch)
             is ScreenAction.SetText -> withContext(Dispatchers.IO) {
                 val expected = AgentScreenChecks.expected(action.expect)
                 when (action.place) {
-                    TextPlace.WHOLE -> screen.text.setText(action.key, action.text, action.held, expected)
-                    TextPlace.START, TextPlace.END -> screen.text.insert(action.key, action.place == TextPlace.START, action.text, action.held, expected)
+                    TextPlace.WHOLE -> screen.text.setText(action.key, action.text, action.held, expected, dispatch)
+                    TextPlace.START, TextPlace.END -> screen.text.insert(action.key, action.place == TextPlace.START, action.text, action.held, dispatch, expected)
                 }
             }
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected), action.measure, action.fling)
-            is ScreenAction.Swipe -> swipe(screen, action)
+            is ScreenAction.Swipe -> swipe(screen, action, dispatch)
             is ScreenAction.Slide -> slide(screen, action)
-            is ScreenAction.SetSlider -> actions.setSlider(action.key, action.percent, AgentScreenChecks.expected(action.expect))
+            is ScreenAction.SetSlider -> actions.setSlider(action.key, action.percent, AgentScreenChecks.expected(action.expect), dispatch)
             is ScreenAction.Global -> actions.global(if (action.kind == GlobalKind.BACK) GlobalAction.BACK else GlobalAction.HOME)
             is ScreenAction.Launch -> when (val opens = action.launch.opens) {
                 is CheckedLaunch.Opens.App -> actions.openApp(opens.packageName)
-                is CheckedLaunch.Opens.Activity -> actions.openIntent(IntentSpecs.toIntent(opens.intent))
+                is CheckedLaunch.Opens.Activity -> actions.openIntent(IntentSpecs.toIntent(opens.intent), dispatch)
             }
         }
     }
 
     // One complete stroke (D32 item 29) from the centre of the element or of the app window, a third of the screen in
     // the finger's direction, as the instant command "swipe up" goes.
-    private suspend fun swipe(screen: ScreenSession, action: ScreenAction.Swipe): ActionResult {
+    private suspend fun swipe(screen: ScreenSession, action: ScreenAction.Swipe, dispatch: PressDispatch?): ActionResult {
         val snapshot = screen.snapshots.current().snapshot
         val element = action.key?.let { snapshot.element(it) ?: return ActionResult.CHANGED }
         if (element != null && action.expect?.let { !AgentScreenChecks.expected(it)(element) } == true) return ActionResult.CHANGED
         val bounds = screen.screenBounds
         val area = AgentScreenChecks.swipeArea(snapshot, action.key, bounds) ?: return ActionResult.CHANGED
         val line = GesturePaths.limit(bounds, area.centerX, area.centerY, direction(action.direction)) ?: return OFF_SCREEN
-        return screen.actions.swipe(line.fromX, line.fromY, line.toX, line.toY)
+        return screen.actions.swipe(line.fromX, line.fromY, line.toX, line.toY, dispatch)
     }
 
     // A slide of a list by half its visible height or width, without a fling (plan 9C, Task 16).

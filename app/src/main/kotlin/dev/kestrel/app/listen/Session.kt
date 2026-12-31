@@ -66,6 +66,8 @@ internal interface MicrophoneSignals {
 
 /** Where a session reports. */
 internal interface SessionListener {
+    fun pendingInput(active: Boolean) = Unit
+
     /**
      * An event for the Orchestrator. It is called from the session's coroutines on
      * [kotlinx.coroutines.Dispatchers.Default], also on two threads at once, and must not throw: an exception would end

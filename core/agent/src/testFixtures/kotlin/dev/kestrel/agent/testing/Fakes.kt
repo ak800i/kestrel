@@ -715,6 +715,8 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
  * time the loop drains.
  */
 class FakeGoal : GoalPort {
+    override val pendingInputs = kotlinx.coroutines.flow.MutableStateFlow(0)
+    override val steeringWaiting: Boolean get() = steering.isNotEmpty()
     val steering = ArrayDeque<Steer>()
     val steps = mutableListOf<Int>()
 

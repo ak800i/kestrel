@@ -109,10 +109,13 @@ class ConversationMachine(private val ids: () -> ConversationId) {
                     MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, intent.answer, leftScreen = typed, source = intent.source ?: words)))
                 }
             is InputIntent.Command ->
-                if (continuing) {
-                    null
-                } else {
-                    MachineStep(state, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Text(intent.text), leftScreen = typed, source = words)))
+                when {
+                    continuing -> null
+                    open.kind == QuestionKind.CONFIRM && state.goal?.phase == GoalPhase.ASKING -> MachineStep(
+                        state,
+                        listOf(ConversationEffect.SteerGoal(intent.text, input.channel), ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Interrupted)),
+                    )
+                    else -> MachineStep(state, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Text(intent.text), leftScreen = typed, source = words)))
                 }
             InputIntent.Continue ->
                 if (continuing) MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Yes, leftScreen = typed, source = words))) else MachineStep(state)

@@ -89,6 +89,15 @@ class ConversationMachineTest : MachineTesting() {
     }
 
     @Test
+    fun aCommandDuringAConfirmationSteersBeforeWithdrawingTheQuestion() {
+        val asking = asked(acting(), 4, QuestionKind.CONFIRM)
+        val change = step(asking, spoken("Wait, not that one"))
+        val steer = ConversationEffect.SteerGoal("Wait, not that one", InputChannel.VOICE)
+        val withdraw = ConversationEffect.AnswerQuestion(4, ChannelAnswer.Interrupted)
+        assertTrue(change.effects.indexOf(steer) >= 0 && change.effects.indexOf(steer) < change.effects.indexOf(withdraw))
+    }
+
+    @Test
     fun aCommandWhileTheGoalAsksAnswersIt() {
         val asking = asked(acting(), 4, QuestionKind.FREE)
         assertEquals(GoalPhase.ASKING, asking.goal!!.phase)

@@ -125,11 +125,11 @@ class TextEditor internal constructor(
      * decided on. It acts only on an editable element that [expected] accepts, as [focusField] does, and gives
      * [ActionResult.FIELD_CHANGED] otherwise.
      */
-    suspend fun insert(key: String, atStart: Boolean, text: String, held: String, expected: (ScreenElement) -> Boolean): ActionResult {
+    suspend fun insert(key: String, atStart: Boolean, text: String, held: String, dispatch: PressDispatch? = null, expected: (ScreenElement) -> Boolean): ActionResult {
         if (cardShows()) return ActionResult.CARD_OPEN
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!expected(field.element)) return ActionResult.FIELD_CHANGED
-        return edit(field, Editor.AGENT) { now, shown -> FieldEdit.adding(now.text, held, text, atStart, shown) }
+        return edit(field, Editor.AGENT, dispatch = dispatch) { now, shown -> FieldEdit.adding(now.text, held, text, atStart, shown) }
     }
 
     /**
@@ -140,15 +140,15 @@ class TextEditor internal constructor(
      * checks the field of every snapshot that it types into, so that a key from an older snapshot never types into another
      * field, such as one that became a password field (design D32 item 28 of sub-project 5).
      */
-    suspend fun setText(key: String, text: String, held: String, expected: (ScreenElement) -> Boolean = { true }): ActionResult {
+    suspend fun setText(key: String, text: String, held: String, expected: (ScreenElement) -> Boolean = { true }, dispatch: PressDispatch? = null): ActionResult {
         if (cardShows()) return ActionResult.CARD_OPEN
-        val result = setWhole(key, text, held, expected)
+        val result = setWhole(key, text, held, expected, dispatch)
         if (result != NOT_ON_SCREEN) return result
         snapshots.invalidate()
-        return setWhole(key, text, held, expected)
+        return setWhole(key, text, held, expected, dispatch)
     }
 
-    private suspend fun setWhole(key: String, text: String, held: String, expected: (ScreenElement) -> Boolean): ActionResult {
+    private suspend fun setWhole(key: String, text: String, held: String, expected: (ScreenElement) -> Boolean, dispatch: PressDispatch?): ActionResult {
         var field = field(key) ?: return NOT_ON_SCREEN
         if (!expected(field.element)) return ActionResult.FIELD_CHANGED
         if (!field.element.editable) return NOT_A_FIELD
@@ -157,7 +157,7 @@ class TextEditor internal constructor(
         val setsFirst = app == null || app !in inputMethodApps
         if (setsFirst) {
             val shown = shown(field, input = null)
-            val result = write(LiveField(field.node, setsPassword = true), listOf(WriteWay.NODE), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
+            val result = write(LiveField(field.node, setsPassword = true, dispatch = dispatch), listOf(WriteWay.NODE), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
             if (result != NOT_TAKEN) return result
             if (app != null) inputMethodApps += app
             // The input method types into the field that has the focus, so the field is checked once more right before.
@@ -167,7 +167,7 @@ class TextEditor internal constructor(
         }
         val input = bind(field) ?: return if (setsFirst) NOT_TAKEN else NOT_CONNECTED
         val shown = shown(field, input)
-        val result = write(LiveField(field.node, input), listOf(WriteWay.COMMIT), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
+        val result = write(LiveField(field.node, input, dispatch = dispatch), listOf(WriteWay.COMMIT), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
         // The set-text action went out before, so a text that changed since can be its late effect.
         return if (setsFirst && result is ActionResult.Failed && result.untouched) ActionResult.OTHER_TEXT else result
     }
@@ -186,13 +186,14 @@ class TextEditor internal constructor(
         field: Field,
         by: Editor,
         verified: (String) -> Unit = {},
+        dispatch: PressDispatch? = null,
         plan: (now: FieldNow, shown: Shown) -> FieldEdit?,
     ): ActionResult {
         if (!field.element.editable) return NOT_A_FIELD
         if (!field.node.isEnabled) return DISABLED
         val input = bind(field)
         val shown = shown(field, input)
-        return write(LiveField(field.node, input), ways(input), by, verified) { plan(it, shown) }
+        return write(LiveField(field.node, input, dispatch = dispatch), ways(input), by, verified) { plan(it, shown) }
     }
 
     private fun ways(input: InputSession?): List<WriteWay> = if (input == null) listOf(WriteWay.NODE) else listOf(WriteWay.COMMIT, WriteWay.NODE)
@@ -483,6 +484,7 @@ class TextEditor internal constructor(
         private val enterKey: Boolean = false,
         private val setsPassword: Boolean = false,
         private val action: Int? = null,
+        private val dispatch: PressDispatch? = null,
     ) : EditedField {
         /** The time right before the newest write. */
         var sent = 0L
@@ -507,6 +509,7 @@ class TextEditor internal constructor(
                 return true
             }
             connection.setSelection(edit.start, edit.end)
+            dispatch?.dispatching()
             connection.commitText(edit.replacement, 1, null)
             // The commit leaves the cursor there already; a field that formats its text puts it after the formatting.
             if (edit.selectionStart != edit.selectionEnd || edit.selectionStart != edit.start + edit.replacement.length) {
@@ -521,6 +524,7 @@ class TextEditor internal constructor(
             if (edit.shown == Shown.DOTS && !setsPassword && edit.result.isNotEmpty()) return false
             // Compose reads the argument as a String, so it must be one (research r17).
             val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.result) }
+            dispatch?.dispatching()
             val set = own.perform(node, AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
             if (set) setSelection(node, edit.selectionStart, edit.selectionEnd)
             return set

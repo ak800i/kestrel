@@ -5,7 +5,7 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
-| [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
+| [Conversations](#conversations) | 3 | A correction cannot recall a send that has already started (G8). |
 | [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
@@ -31,7 +31,7 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 
 ## Conversations
 
-- **G8** (1.1.0) A correction can come one step too late, even for a confirmed send. Use Stop or touch the screen instead. Check what already happened.
+- **G8** (1.1.0) Say “Kestrel” before a correction. Once Kestrel detects speech, it waits for the words before making a change. A correction cancels even a confirmed send that has not started. The microphone takes about a third of a second to notice speech. If it misses your command or the app already has the action, it may be too late. Use Stop or touch the screen and check what happened. [How this works](superpowers/specs/2026-11-12-kestrel-design.md#112-loop)
 - **G10** (1.6.1) For tasks with more than about 120 steps, the list opens in the middle. Scroll up for earlier steps.
 - **G12** (1.2.0) Very long conversations can lose detail after 32 MB. The activity log keeps a task's full text for 7 days.
 

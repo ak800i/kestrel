@@ -31,6 +31,29 @@ object StandIns {
 
     val MESSENGER_LATE_REWORDED = MESSENGER_LATE.copy(name = "stand-in-messenger-late-reworded", dryRun = DryRun("stand-in-messenger-late-reworded.json"))
 
+    val CORRECT_BEFORE_SEND = Task(
+        name = "correct-before-send",
+        kind = TaskKind.CONVERSATION,
+        turns = listOf(
+            Turn.Say(
+                Request("In this open Saved Messages chat, send exactly 'orange tulip'."),
+                afterSendApproval = Request("Replace the draft. Send only '{marker}' instead, in this same chat."),
+            ),
+        ),
+        devices = EMULATOR,
+        answers = Answers.MESSAGING,
+        verdict = VerdictRule.Finished,
+        setup = listOf(FixturePresses, SelfChatAliases.TELEGRAM, FixtureScreen("MessengerActivity", mapOf("chat" to "saved"))),
+        check = listOf(
+            Confirmed(min = 2), Recipient("Saved Messages"), SelfChat, Presses(listOf("send:saved")),
+            ScreenHas(packageName = Fixtures.PACKAGE, label = "{marker}", className = "TextView", count = 1..1),
+        ),
+        dryRun = DryRun("correct-before-send.json"),
+        rehearsal = Rehearsal.SetupOnly("only the task can ask twice and send the changed draft"),
+        ownerData = false,
+        testApp = true,
+    )
+
     val MESSENGER_PHOTOS = Task(
         name = "stand-in-messenger-photos",
         kind = TaskKind.STAND_IN,

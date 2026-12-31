@@ -166,8 +166,10 @@ internal class DataSteps(private val run: TaskRun) {
 
     // Runs [tool], which for a tool that changes something itself ([Tools.LASTING]) acts from its start; one that opens a screen
     // acts only once that screen opens.
-    private suspend fun made(call: AgentCall, tool: suspend () -> DataResult?): DataResult? =
-        if (call.tool in Tools.LASTING) run.changing(line = null, { it is DataResult.Ok && !unchanged(call, it) }, tool) else tool()
+    private suspend fun made(call: AgentCall, tool: suspend () -> DataResult?): DataResult? {
+        if (call.tool in Tools.WEB) run.steering.check()
+        return if (call.tool in Tools.LASTING) run.changing(line = null, { it is DataResult.Ok && !unchanged(call, it) }, tool) else tool()
+    }
 
     // add_contact adds nothing when the contact already has that number, and the report must not say it did.
     private fun unchanged(call: AgentCall, ok: DataResult.Ok): Boolean = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }

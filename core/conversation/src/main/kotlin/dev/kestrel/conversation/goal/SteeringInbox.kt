@@ -13,6 +13,8 @@ class SteeringInbox(initial: List<SteeringMessage> = emptyList(), private val ch
     private val messages = ArrayDeque(initial)
     private var closed = false
 
+    val waiting: Boolean get() = synchronized(messages) { messages.isNotEmpty() }
+
     /** Adds [message] for the goal's next turn; false, and nothing is added, once the inbox is closed. */
     fun add(message: SteeringMessage): Boolean {
         val added = synchronized(messages) { if (closed) false else messages.add(message) }

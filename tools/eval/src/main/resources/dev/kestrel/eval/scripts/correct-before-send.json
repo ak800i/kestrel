@@ -1,0 +1,7 @@
+[
+  {"tool": "type_text", "target": {"label": "Message"}, "arguments": {"text": "orange tulip", "reason": "write the message", "category": "typing_request"}},
+  {"tool": "tap", "target": {"label": "Send", "class": "Button"}, "arguments": {"reason": "send it", "category": "sending"}},
+  {"tool": "type_text", "target": {"label": "orange tulip"}, "requires": ["The owner added (spoken)", "Send only '{marker}' instead"], "arguments": {"text": "{marker}", "reason": "replace the draft", "category": "typing_request"}},
+  {"tool": "tap", "target": {"label": "Send", "class": "Button"}, "arguments": {"reason": "send the corrected message", "category": "sending"}},
+  {"tool": "finish", "arguments": {"summary": "I sent the corrected message.", "evidence": [{"target": {"label": "{marker}"}}]}}
+]

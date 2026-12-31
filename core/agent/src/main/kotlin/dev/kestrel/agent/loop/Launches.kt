@@ -71,8 +71,13 @@ internal class Launches(private val run: TaskRun) {
      * which the command's record names, also when no later step acts in it (design 8.1 of sub-project 7).
      */
     suspend fun open(launch: CheckedLaunch, alarmOperation: String? = null): ActionOutcome {
-        suspend fun send() = run.ports.screen.act(ScreenAction.Launch(launch))
         val activity = launch.opens as? CheckedLaunch.Opens.Activity
+        suspend fun send(): ActionOutcome {
+            val action = ScreenAction.Launch(launch)
+            // Merely restoring the app or reading Clock's list can also happen outside a proposed change.
+            if (activity == null || activity.intent.action == "android.intent.action.SHOW_ALARMS") return run.ports.screen.act(action)
+            return run.steering.dispatch(run.ports.screen, action)
+        }
         val policy = run.ports.clockPolicy
         val outcome = if (policy != null && activity != null) {
             val denied = ActionOutcome(false, reason = "This evaluation cannot change the clock.")

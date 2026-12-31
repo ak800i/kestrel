@@ -1073,6 +1073,11 @@ object Rules {
             return withdrawn.then { if (request == Request.TurnOff) turnOff(it) else changeMode(it, Mode.PAUSED) }
         }
         if (request == Request.Name && state.goal == null) return askForTask(state, shown)
+        if (question.kind == QuestionKind.CONFIRM && state.goal != null && request is Request.Task &&
+            VoiceAnswers.read(question.kind, event.text, event.named, request) == null
+        ) {
+            return converse(state, InputIntent.Command(request.text), event, shown)
+        }
         if (request is Request.Task && steers(question, request)) return converse(state, InputIntent.Command(request.text), event, shown)
         val answer = spokenAnswer(state, question, request, event) ?: return Step(state, listOf(shown))
         return answer(state, question, answer, event, shown)

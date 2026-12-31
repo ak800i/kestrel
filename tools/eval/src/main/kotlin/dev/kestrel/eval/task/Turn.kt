@@ -19,6 +19,7 @@ sealed interface Turn {
         val channel: TurnChannel = TurnChannel.SPOKEN,
         val until: Until = Until.END,
         val ends: String? = FINISHED,
+        val afterSendApproval: Request? = null,
     ) : Turn
 
     /**
@@ -88,6 +89,7 @@ object Turns {
             val at = "turn ${index + 1}"
             when (turn) {
                 is Turn.Say -> {
+                    if (turn.afterSendApproval != null && turn.channel != TurnChannel.SPOKEN) return "$at needs a spoken command for a correction after approval"
                     if (running) return "$at gives a command while the one before it runs; await its end first"
                     if (turn.channel == TurnChannel.FOLLOW_UP && !spoken) return "$at speaks in a follow-up window that no spoken command opened"
                     running = turn.until != Until.END

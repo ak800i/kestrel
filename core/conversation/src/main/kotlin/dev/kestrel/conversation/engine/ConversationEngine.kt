@@ -22,6 +22,7 @@ import dev.kestrel.conversation.context.RecordText
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.goal.GoalListener
 import dev.kestrel.conversation.goal.GoalRunner
+import dev.kestrel.conversation.goal.PendingInputs
 import dev.kestrel.conversation.goal.RoundPlan
 import dev.kestrel.conversation.goal.RunningGoal
 import dev.kestrel.conversation.goal.SkillStart
@@ -140,6 +141,7 @@ class ConversationEngine(
     private val timers: TimerSource = TimerSource.REAL,
     private val alarm: WakeAlarm = WakeAlarm.NONE,
     private val mayTalk: () -> Boolean = { true },
+    private val pendingInputs: PendingInputs = PendingInputs(),
 ) {
     private sealed interface Message {
         class Event(val event: ConversationEvent) : Message
@@ -415,7 +417,10 @@ class ConversationEngine(
     }
 
     /** Any thread; never blocks. */
-    fun submit(input: OwnerInput) = post(ConversationEvent.Input(input))
+    fun submit(input: OwnerInput) {
+        pendingInputs.change(true)
+        post(ConversationEvent.Input(input))
+    }
 
     fun signal(signal: PhoneSignal) = post(ConversationEvent.Signal(signal))
 
@@ -623,6 +628,7 @@ class ConversationEngine(
             report("The conversation", e)
             settle(message)
         } finally {
+            if (message is Message.Event && message.event is ConversationEvent.Input) pendingInputs.change(false)
             ((message as? Message.Event)?.event as? ConversationEvent.Dialogue)?.let { owner.heard(it.event) }
             // A trace never waits for a save that a failure skipped.
             unsaved.forEach { it.complete(Unit) }
@@ -1244,6 +1250,8 @@ class ConversationEngine(
     }
 
     private fun listener(conversation: ConversationId, record: Int): GoalListener = object : GoalListener {
+        override val pendingInputs = this@ConversationEngine.pendingInputs.pending
+
         override val conversationId: String = conversation.value
 
         override fun stepStarted(step: Int) {

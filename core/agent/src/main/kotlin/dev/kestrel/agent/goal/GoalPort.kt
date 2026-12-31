@@ -2,6 +2,10 @@ package dev.kestrel.agent.goal
 
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.transcript.TurnEvent
+import kotlinx.coroutines.flow.StateFlow
+
+/** 30 seconds of speech, the end pause and up to four seconds of transcription (spec 8.3 and 11.2). */
+const val SPOKEN_INPUT_MILLIS = 35_000L
 
 /**
  * What a task run needs from the goal around it (design 5.4 of sub-project 7): `:core:conversation`'s `RunningGoal`
@@ -11,6 +15,12 @@ import dev.kestrel.agent.transcript.TurnEvent
  * survives the end of Kestrel's process (design 8.1).
  */
 interface GoalPort {
+    /** Input still being recognised or routed. A round without a conversation has none. */
+    val pendingInputs: StateFlow<Int>? get() = null
+
+    /** Non-consuming check at dispatch. Only the next model turn may take the words. */
+    val steeringWaiting: Boolean get() = false
+
     /** The owner's steering since the last call, oldest first; the loop drains it before each model call. */
     fun takeSteering(): List<Steer>
 

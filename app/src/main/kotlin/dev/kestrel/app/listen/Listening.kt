@@ -340,6 +340,7 @@ class Listening internal constructor(
     private val offers: OfferCards = OfferCards.NONE,
     private val noteOffer: (OfferNote) -> Unit = {},
     private val uptime: () -> Long = SystemClock::uptimeMillis,
+    private val inputPending: (Boolean) -> Unit = {},
 ) {
     private enum class ServiceState { STOPPED, STARTING, FOREGROUND }
 
@@ -626,6 +627,7 @@ class Listening internal constructor(
     private val orchestrator = Orchestrator(
         CoroutineScope(scope.coroutineContext + thread),
         perform = ::perform,
+        pendingInput = inputPending,
         onError = { report("An effect", it) },
         commandFailed = ListeningTexts.COMMAND_FAILED,
         reader = EventReader(::dictates, ::focus, uptime),
@@ -1778,6 +1780,8 @@ class Listening internal constructor(
      * on the next state. The events keep the order in which they were sent.
      */
     private inner class Listener(val factory: () -> Microphone) : SessionListener {
+        override fun pendingInput(active: Boolean) = inputPending(active)
+
         // Written on [thread]; read there by the Orchestrator's check and by microphoneFailed, and on a session thread by
         // transcriptionFailed.
         @Volatile

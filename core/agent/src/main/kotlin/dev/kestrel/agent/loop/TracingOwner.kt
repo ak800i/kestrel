@@ -19,7 +19,7 @@ import kotlinx.coroutines.Deferred
  * request's reason are said; each question and confirmation is asked before it is asked, and the owner's answer is traced
  * after it: his words, a number, yes or no. Silence, an interruption, a timeout and the end of a hand-over add no answer.
  */
-internal class TracingOwner(private val owner: OwnerPort, private val trace: RunTrace) : OwnerPort {
+internal class TracingOwner(private val owner: OwnerPort, private val trace: RunTrace, private val steering: SteeringGate) : OwnerPort {
     override suspend fun say(text: String) {
         trace.said(text)
         owner.say(text)
@@ -34,6 +34,7 @@ internal class TracingOwner(private val owner: OwnerPort, private val trace: Run
 
     override suspend fun confirm(confirmation: Confirmation): ConfirmEnd {
         trace.asked(confirmation.question)
+        if (!steering.clear()) return ConfirmEnd.INTERRUPTED
         val end = owner.confirm(confirmation)
         when (end) {
             ConfirmEnd.YES -> trace.answered(YES)

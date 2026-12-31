@@ -93,6 +93,7 @@ internal class VoiceSession private constructor(
         scope = scope,
         recognitionContext = Dispatchers.Default.limitedParallelism(1),
         now = SystemClock::elapsedRealtime,
+        pendingInput = listener::pendingInput,
     )
 
     init {

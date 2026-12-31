@@ -35,6 +35,14 @@ class RulesTest {
 
     private val acting = goal(GoalPhase.ACTING)
 
+    @Test
+    fun aNamedCorrectionDuringConfirmationIsACommandButARefusedYesIsNot() {
+        val question = asked(QuestionKind.CONFIRM, voice = false)
+        fun commands(text: String) = Rules.next(question, Event.Heard(text, named = true)).effects.filterIsInstance<Effect.Converse>().map { it.intent }
+        assertEquals(listOf(InputIntent.Command("not that one")), commands("Kestrel, not that one"))
+        assertTrue(commands("Kestrel, yes").isEmpty())
+    }
+
     // The voice asked the conversation's question number 4 of [kind], and has spoken it; a goal that acted asks now.
     private fun asked(kind: QuestionKind, from: State = acting, voice: Boolean = true): State {
         val phase = if (from.goal == GoalPhase.ACTING) GoalPhase.ASKING else from.goal

@@ -209,7 +209,12 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         val existed = listed.cards.filter { !it.repeats && it.time == asked.time }
         val alarm = ClockAlarm(asked.time, firing.label, checkNotNull(asked.date), firing.next, at.toLocalDate(), existed)
         if (!advance(OperationState.MOVING)) return Result.Set(stopped(alarm, "the authorization was lost"), null, stop = "authorization")
-        val moved = move(alarm, listed)
+        val moved = try {
+            move(alarm, listed)
+        } catch (_: SteeringGate.Withdrawn) {
+            run.steering.awaitInput()
+            return Result.Set(stopped(alarm, "new input arrived"), null, stop = "steering")
+        }
         return if (moved.paused) Result.Set(moved.ok, null, moved.stop) else finish(moved.ok, front, launch.target, moved.stop)
     }
 
