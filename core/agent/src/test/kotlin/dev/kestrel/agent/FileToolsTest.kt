@@ -1,5 +1,7 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.port.Apk
 import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.ConfirmEnd
@@ -195,6 +197,21 @@ class FileToolsTest {
             screen.onOpen(installerScreen)
             owner.handOverEnds += end
         }
+
+    @Test
+    fun aWithdrawnHandOverDoesNotEraseTheLaunchThatAlreadyHappened() = runTest {
+        val harness = installing(HandOverEnd.CONTINUED, before)
+        harness.screen.onSnapshot = {
+            if (harness.screen.sent.isNotEmpty() && harness.goal.steering.isEmpty()) harness.goal.steering += Steer("Keep the old version", SteerChannel.TYPED)
+        }
+
+        val report = harness.run("Install the latest APK")
+
+        assertTrue(report.acted && harness.owner.handOvers.isEmpty())
+        assertTrue(report.ledger.single().contains("opened Android's installer"))
+        assertFalse("Not run:" in harness.lastRequestText())
+        assertTrue("Keep the old version" in harness.lastRequestText())
+    }
 
     @Test
     fun theOwnerInstallsTheAppHimselfAndTheAnswerIsWhatAndroidSaysThen() = runTest {

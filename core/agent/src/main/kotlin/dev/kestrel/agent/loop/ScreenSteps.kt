@@ -307,8 +307,10 @@ internal class ScreenSteps(private val run: TaskRun) {
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, held, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
         val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
-        var outcome = run.acting(changes = call !is AgentCall.Scroll && call !is AgentCall.Back && call !is AgentCall.Home) {
-            run.ports.screen.act(guarded(requested, proposal, still))
+        val checked = guarded(requested, proposal, still)
+        var outcome = when (call) {
+            is AgentCall.Scroll, is AgentCall.Back, is AgentCall.Home -> run.ports.screen.act(checked)
+            else -> run.acting(changes = true) { run.steering.dispatch(run.ports.screen, checked) }
         }
         if (!confirmed && category in WATCHED) run.unconfirmed++
         if (outcome.done) {
@@ -479,7 +481,11 @@ internal class ScreenSteps(private val run: TaskRun) {
                     is Launches.Launch.Go -> checked.launch
                 }
                 if (again.target != firefox) return Done(call.tool, Outcome.Failed(Launches.NOT_RESOLVED), after = run.fresh())
-                run.launches.open(again)
+                try {
+                    run.launches.open(again)
+                } catch (_: SteeringGate.Withdrawn) {
+                    return Done(call.tool, done.outcome, after = run.fresh(), detail = done.detail)
+                }
             }
         }
         val now = run.fresh()

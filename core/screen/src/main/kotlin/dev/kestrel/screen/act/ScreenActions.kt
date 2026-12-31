@@ -131,7 +131,7 @@ class ScreenActions internal constructor(
         return pressed(fallbackAt(cell.bounds, live.snapshot.coversAbove(cell.windowId), Gestures::tap, dispatch))
     }
 
-    suspend fun tapAt(x: Int, y: Int): ActionResult = pressed(gestureAt(ScreenPoint(x, y), Gestures::tap))
+    suspend fun tapAt(x: Int, y: Int, dispatch: PressDispatch? = null): ActionResult = pressed(gestureAt(ScreenPoint(x, y), Gestures::tap, dispatch))
 
     suspend fun longPressAt(x: Int, y: Int): ActionResult = pressed(gestureAt(ScreenPoint(x, y), Gestures::longPress))
 
@@ -243,10 +243,10 @@ class ScreenActions internal constructor(
         return gesture(listOf(from, to)) { arrayOf(Gestures.fling(from, to)) }
     }
 
-    suspend fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {
+    suspend fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int, dispatch: PressDispatch? = null): ActionResult {
         val from = ScreenPoint(fromX, fromY)
         val to = ScreenPoint(toX, toY)
-        return gesture(listOf(from, to)) { arrayOf(Gestures.swipe(from, to)) }
+        return gesture(listOf(from, to), dispatch) { arrayOf(Gestures.swipe(from, to)) }
     }
 
     /** Moves from the first point to the second and rests there before it lifts, so that a list follows without a fling. */
@@ -325,7 +325,7 @@ class ScreenActions internal constructor(
      * cover as they cover a tap. [expected] checks the element with [key] as [tap] does. The instant commands' [adjust]
      * stays as it is.
      */
-    suspend fun setSlider(key: String, percent: Int, expected: ((ScreenElement) -> Boolean)? = null): ActionResult {
+    suspend fun setSlider(key: String, percent: Int, expected: ((ScreenElement) -> Boolean)? = null, dispatch: PressDispatch? = null): ActionResult {
         cardOpen()?.let { return it }
         val live = snapshots.current()
         refused(live.snapshot, key, expected)?.let { return it }
@@ -335,15 +335,16 @@ class ScreenActions internal constructor(
         val integer = range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT
         val target = SliderMath.value(range.min, range.max, percent, integer)
         val element = live.snapshot.element(key) ?: return NOT_ON_SCREEN
-        val pressed = pressSlider(node, element, live.snapshot.coversAbove(element.windowId), range.min, range.max, target, integer, percent)
+        val pressed = pressSlider(node, element, live.snapshot.coversAbove(element.windowId), range.min, range.max, target, integer, percent, dispatch)
         if (pressed.set) return ActionResult.Done(ActionMethod.ACTION)
         val slider = pressed.node ?: return ActionResult.GONE
         val sent = tracker.now()
         val moved = if (slider.offers(SET_PROGRESS)) {
             val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target) }
+            dispatch?.dispatching()
             slider.perform(SET_PROGRESS, arguments)
         } else {
-            stepToward(slider, target)
+            stepToward(slider, target, dispatch)
         }
         if (moved) settled(ActionMethod.ACTION, sent)
         val gone = !slider.refresh()
@@ -369,6 +370,7 @@ class ScreenActions internal constructor(
         target: Float,
         integer: Boolean,
         percent: Int,
+        dispatch: PressDispatch?,
     ): SliderPress {
         val bounds = slider.bounds
         if (bounds.isEmpty || !(max > min)) return SliderPress(false, node)
@@ -382,7 +384,7 @@ class ScreenActions internal constructor(
             val y = Uncovered.line(bounds, covers, stroke.fromX, stroke.toX) ?: return SliderPress(false, live)
             val from = ScreenPoint(stroke.fromX, y)
             val to = ScreenPoint(stroke.toX, y)
-            val made = gesture(listOf(from, to)) { arrayOf(if (from == to) Gestures.tap(from.x, from.y) else Gestures.swipe(from, to)) }
+            val made = gesture(listOf(from, to), dispatch) { arrayOf(if (from == to) Gestures.tap(from.x, from.y) else Gestures.swipe(from, to)) }
             if (made !is ActionResult.Done) return SliderPress(false, live)
             live = if (live.refresh()) live else rebuilt(slider) ?: return SliderPress(false, null)
             val last = now
@@ -412,7 +414,7 @@ class ScreenActions internal constructor(
      * Moves a slider without set-progress one step at a time toward [target]; a step that went past it is taken back when
      * that comes closer. False when it could not take a first step.
      */
-    private suspend fun stepToward(node: AccessibilityNodeInfo, target: Float): Boolean {
+    private suspend fun stepToward(node: AccessibilityNodeInfo, target: Float, dispatch: PressDispatch?): Boolean {
         var last = node.rangeInfo?.current ?: return false
         var moved = false
         repeat(MAX_SLIDER_STEPS) {
@@ -421,14 +423,14 @@ class ScreenActions internal constructor(
                 target < last -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                 else -> return true
             }
-            if (!node.offers(step) || !node.perform(step)) return moved
+            if (!node.offers(step) || !node.press(step, dispatch)) return moved
             moved = true
             delay(SLIDER_STEP_MILLIS)
             if (!node.refresh()) return true
             val now = node.rangeInfo?.current ?: return true
             if (abs(now - target) >= abs(last - target)) {
                 val back = if (step == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                if (abs(now - target) > abs(last - target) && node.offers(back)) node.perform(back)
+                if (abs(now - target) > abs(last - target) && node.offers(back)) node.press(back, dispatch)
                 return true
             }
             last = now
@@ -600,8 +602,9 @@ class ScreenActions internal constructor(
      * the owner, such as notification access (design D11 and D12 of sub-project 5). A `file://` link fails, because
      * Android does not let an app hand one to another app.
      */
-    suspend fun openIntent(intent: Intent): ActionResult = try {
+    suspend fun openIntent(intent: Intent, dispatch: PressDispatch? = null): ActionResult = try {
         val sent = tracker.now()
+        dispatch?.dispatching()
         service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         settled(ActionMethod.INTENT, sent)
     } catch (e: ActivityNotFoundException) {

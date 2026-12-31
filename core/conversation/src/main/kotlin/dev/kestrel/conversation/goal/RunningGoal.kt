@@ -15,6 +15,7 @@ import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.safety.Category
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -22,6 +23,8 @@ import java.util.concurrent.atomic.AtomicReference
  * and its ends.
  */
 interface GoalListener {
+    val pendingInputs: StateFlow<Int>? get() = null
+
     /** Step [step] of the running round starts (1, 2, …); for the bar's step (design 10.5). Must not block. */
     fun stepStarted(step: Int)
 
@@ -137,6 +140,10 @@ class RunningGoal(
         stopSentence = sentence
         job?.cancel(TaskCancellation(reason))
     }
+
+    override val pendingInputs get() = listener.pendingInputs
+
+    override val steeringWaiting: Boolean get() = inbox.waiting
 
     override fun takeSteering(): List<Steer> = inbox.drain().map { it.steer }
 

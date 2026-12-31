@@ -363,7 +363,7 @@ class ConversationControlsTest {
 
         val says = mapOf(
             SendMeaning.NEW_TASK to "Starts a new task", SendMeaning.NEW_CONVERSATION to "Starts a new conversation", SendMeaning.ADDS to "Adds to the running task",
-            SendMeaning.ANSWERS to "Answers the question", SendMeaning.DECLINES to "A message here means No", SendMeaning.GOES_ON_FIRST to "Not possible while paused",
+            SendMeaning.ANSWERS to "Answers the question", SendMeaning.DECLINES to "Type No or a correction. Confirm on the card.", SendMeaning.GOES_ON_FIRST to "Not possible while paused",
             SendMeaning.STEP_FIRST to "Not possible before your step", SendMeaning.CONTINUES to "Continues the task with your change",
         )
         assertEquals(SendMeaning.entries.toSet(), says.keys)

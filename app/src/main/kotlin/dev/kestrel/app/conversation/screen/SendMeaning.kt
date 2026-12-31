@@ -17,7 +17,7 @@ internal enum class SendMeaning(@StringRes val words: Int, @StringRes val hint: 
     ADDS(R.string.conversation_sends_addition, R.string.conversation_hint_add),
     ANSWERS(R.string.conversation_sends_answer, R.string.conversation_hint_answer),
 
-    /** Only the card in the app answers a confirmation, so any words count as a no (design 10.3). */
+    /** Typed answers decline the confirmation. A correction changes the task instead. */
     DECLINES(R.string.conversation_sends_no, R.string.conversation_hint_no),
 
     /** A paused or handed-over task takes no message until the owner goes on or stops it. */

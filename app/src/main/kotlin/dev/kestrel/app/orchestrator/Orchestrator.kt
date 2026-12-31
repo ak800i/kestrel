@@ -1,5 +1,6 @@
 package dev.kestrel.app.orchestrator
 
+import dev.kestrel.agent.goal.SPOKEN_INPUT_MILLIS
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Outcome
 import kotlinx.coroutines.CoroutineScope
@@ -42,7 +43,7 @@ class Orchestrator(
     private val perform: (Effect) -> Unit,
     private val onError: (Exception) -> Unit,
     private val waitMillis: Long = WAIT_MILLIS,
-    private val answerMillis: Long = ANSWER_MILLIS,
+    private val answerMillis: Long = SPOKEN_INPUT_MILLIS,
     private val silenceMillis: Long = SILENCE_MILLIS,
     private val questionMillis: Long = QUESTION_MILLIS,
     private val lateMillis: Long = LATE_MILLIS,
@@ -50,6 +51,7 @@ class Orchestrator(
     private val commandFailed: String? = null,
     private val onStep: (Event, State, Step) -> Unit = { _, _, _ -> },
     private val reader: EventReader = EventReader.NONE,
+    private val pendingInput: (Boolean) -> Unit = {},
 ) {
     // Each event with the check that decides, when its turn comes, whether the Orchestrator still handles it.
     private val events = Channel<Pair<Event, () -> Boolean>>(Channel.UNLIMITED)
@@ -68,7 +70,13 @@ class Orchestrator(
 
     init {
         scope.launch {
-            for ((event, valid) in events) if (valid()) handle(event)
+            for ((event, valid) in events) {
+                try {
+                    if (valid()) handle(event)
+                } finally {
+                    if (event is Event.Heard) pendingInput(false)
+                }
+            }
         }
     }
 
@@ -81,6 +89,7 @@ class Orchestrator(
      * and must not throw.
      */
     fun send(event: Event, valid: () -> Boolean) {
+        if (event is Event.Heard) pendingInput(true)
         events.trySend(event to valid)
     }
 
@@ -217,12 +226,6 @@ class Orchestrator(
         // Section 8.3: the owner has 8 s to start the task after "Yes?". The wait starts again when "Yes?" has been
         // spoken. Plan 2D measures it on the A71.
         const val WAIT_MILLIS = 8_000L
-
-        // Once the owner has started to answer: the longest utterance (30 s, section 8.3), the end-of-speech pause
-        // (0.7 s) and a transcription on the A71 (at most 4 s, section 5.3). The endpointer holds an answer and lets it
-        // go up to 1.85 s after its end, but at the latest 30 s after its start, so the worst case stays at about
-        // 30.7 s and a transcription. Plan 2D measures it on the A71.
-        const val ANSWER_MILLIS = 35_000L
 
         // Section 8.5: the optional pause after 30 s without speech.
         const val SILENCE_MILLIS = 30_000L

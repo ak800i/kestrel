@@ -18,6 +18,8 @@ internal class WaitTime private constructor(private val clock: AgentClock, priva
     /** The latest end, in [AgentClock.elapsedMillis]. */
     val endsBy: Long = started + length
 
+    fun elapsed(): Duration = Duration.ofMillis(clock.elapsedMillis() - started)
+
     /** How many milliseconds are left; 0 once it is due. */
     fun left(): Long {
         val counted = endsBy - clock.elapsedMillis()

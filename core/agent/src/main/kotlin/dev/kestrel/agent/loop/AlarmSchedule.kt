@@ -74,6 +74,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     private val app get() = checkNotNull(registered).app
     private var operation: String? = null
 
+    private enum class Dispatched(val description: String) {
+        INTENT("the intent"),
+        SAVE("Save"),
+    }
+
+    private var dispatched: Dispatched? = null
+
     private suspend fun advance(state: OperationState): Boolean {
         val policy = run.ports.clockPolicy ?: return true
         return operation?.let { policy.advance(it, state) } == true
@@ -129,7 +136,16 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
      * [front] again. The plan is made again when the intent fires ([AlarmPlan.Asked.plan]): the read of the list takes a
      * while, and an alarm whose minute passed meanwhile rings a day later, or on its date has passed and sets nothing.
      */
-    suspend fun set(call: AgentCall.SetAlarm, now: LocalDateTime, launch: CheckedLaunch, front: String?): Result {
+    suspend fun set(call: AgentCall.SetAlarm, now: LocalDateTime, launch: CheckedLaunch, front: String?): Result = try {
+        schedule(call, now, launch, front)
+    } catch (withdrawn: SteeringGate.Withdrawn) {
+        val sent = dispatched ?: throw withdrawn
+        run.steering.awaitInput()
+        val result = line("New input interrupted verification after ${sent.description}. Check the clock's alarm list before trying again.", call.label)
+        Result.Set(result, null, UNVERIFIED)
+    }
+
+    private suspend fun schedule(call: AgentCall.SetAlarm, now: LocalDateTime, launch: CheckedLaunch, front: String?): Result {
         val asked = AlarmPlan.Asked.of(call, now.toLocalDate()) ?: return Result.NotSet(Outcome.Failed(ActionMapper.BAD_DATE))
         // The intent that the call's time chose shows the clock's screen only for a move to a later day.
         val initial = asked.plan(now)
@@ -184,6 +200,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         }
         val shown = run.fresh()
         if (!run.acting(changes = true) { run.launches.open(launch, operation) }.done) return notSet(DataSteps.NOT_OPENED)
+        dispatched = Dispatched.INTENT
         if (plan is AlarmPlan.Intent) {
             var stop: String? = null
             val result = if (app.verifyIntent) {
@@ -349,7 +366,10 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                         if (control != ClockControl.MONTH && !pressed.add(control)) return Move(stopped(alarm, UNCHANGED), stop = "repeated")
                     }
                     press(screen, step)?.let { return Move(stopped(alarm, it), stop = "press") }
-                    if (step.saves && !advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."), stop = UNVERIFIED)
+                    if (step.saves) {
+                        dispatched = Dispatched.SAVE
+                        if (!advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."), stop = UNVERIFIED)
+                    }
                     val next = settled(before, settles = 1)
                     if (step.saves) {
                         val saved = scan(alarm.today, next)

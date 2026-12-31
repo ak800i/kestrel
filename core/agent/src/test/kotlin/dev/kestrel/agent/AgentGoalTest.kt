@@ -22,6 +22,7 @@ import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
+import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -42,6 +43,8 @@ import dev.kestrel.safety.Category
 import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -280,6 +283,84 @@ class AgentGoalTest {
 
     private fun lastMessage(harness: Harness, request: Int): String =
         (harness.model.requests[request].messages.last() as ChatMessage.User).parts.filterIsInstance<Part.Text>().single().text
+
+    private val send = call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending")
+
+    @Test
+    fun aCorrectionAtDispatchWithdrawsEvenAConfirmedSendAndTheNextProposalNeedsItsOwnYes() = runTest {
+        val harness = Harness(Screens.chat("Ana", typed = "Hi"), listOf(send, send, fail()))
+        harness.owner.confirms += ConfirmEnd.YES
+        harness.owner.confirms += ConfirmEnd.NO
+        harness.screen.beforeAct = { harness.goal.steering += Steer("Wait, not that one", SteerChannel.SPOKEN) }
+
+        val report = harness.run("Send Ana Hi")
+
+        assertEquals(0, harness.screen.actions.size)
+        assertFalse(report.acted)
+        assertTrue(report.sends.isEmpty())
+        assertEquals(2, harness.owner.confirmations.size)
+        assertEquals(EndReason.DECLINED, report.end)
+        assertEquals("The owner added (spoken) at step 1: \"Wait, not that one\"", lastMessage(harness, 1))
+    }
+
+    @Test
+    fun aCorrectionWhileTheQuestionIsBeingRecordedDoesNotLeaveAStaleCardOpen() = runTest {
+        val harness = Harness(Screens.chat("Ana", typed = "Hi"), listOf(send, fail()))
+        harness.goal.onTraced = {
+            if (it is TraceEntry.Asked) harness.goal.steering += Steer("Not yet", SteerChannel.TYPED)
+        }
+
+        harness.run("Send Ana Hi")
+
+        assertEquals(0, harness.owner.confirmations.size)
+        assertTrue(harness.lastRequestText().contains("Not yet"))
+    }
+
+    @Test
+    fun aCorrectionBeforeApprovalSkipsTheStaleQuestion() = runTest {
+        val harness = Harness(Screens.chat("Ana", typed = "Hi"), listOf(send, fail()))
+        harness.screen.onSnapshot = {
+            if (harness.goal.steps == listOf(1) && harness.goal.steering.isEmpty()) harness.goal.steering += Steer("Not yet", SteerChannel.TYPED)
+        }
+
+        harness.run("Send Ana Hi")
+
+        assertEquals(0, harness.owner.confirmations.size)
+        assertTrue(harness.lastRequestText().contains("Not yet"))
+    }
+
+    @Test
+    fun anUnfinishedUtteranceDelaysASettingUntilTheLastTranscriptIsRouted() = runTest {
+        val tap = call("tap", "Wi-Fi", null, null, "reason" to "toggle", "category" to "reading")
+        val harness = Harness(Screens.settingsPage("Network", "Wi-Fi", false), listOf(tap, fail()))
+        harness.goal.pendingInputs.value = 2
+        launch {
+            delay(500)
+            harness.goal.pendingInputs.value = 1
+            delay(500)
+            harness.goal.steering += Steer("Leave it off", SteerChannel.SPOKEN)
+            harness.goal.pendingInputs.value = 0
+        }
+
+        val report = harness.run("Turn Wi-Fi on")
+
+        assertEquals(0, harness.screen.actions.size)
+        assertFalse(report.acted)
+        assertTrue(harness.lastRequestText().contains("Leave it off"))
+    }
+
+    @Test
+    fun speechThatNeverEndsCannotAuthorizeAChangeOrHoldTheTaskForever() = runTest {
+        val harness = Harness(Screens.chat("Ana", typed = "Hi"), listOf(send, fail()))
+        harness.goal.pendingInputs.value = 1
+        harness.owner.confirms += ConfirmEnd.YES
+
+        val report = harness.run("Send Ana Hi")
+
+        assertEquals(0, harness.screen.actions.size)
+        assertEquals(EndReason.CANCELLED, report.end)
+        assertEquals(35_000L, testScheduler.currentTime)
+    }
 
     @Test
     fun steeringReachesTheModelAtTheNextTurnAfterTheStepThatRan() = runTest {

@@ -35,9 +35,10 @@ class EventReader(
     private val dictates: (String) -> Boolean = { false },
     private val focus: () -> InputFocus? = { InputFocus.NONE },
     val clock: () -> Long = { 0L },
+    private val speechPending: () -> Boolean = { false },
 ) {
     /** The reading of the event that the Orchestrator handles now. */
-    fun read(): EventReading = EventReading(dictates, focus, clock)
+    fun read(): EventReading = EventReading(dictates, focus, clock, speechPending())
 
     companion object {
         val NONE = EventReader()
@@ -56,6 +57,7 @@ class EventReading(
     val dictates: (String) -> Boolean = { false },
     focus: () -> InputFocus? = { InputFocus.NONE },
     now: () -> Long = { 0L },
+    val speechPending: Boolean = false,
 ) {
     val focus: InputFocus? by lazy(focus)
     val now: Long by lazy(now)

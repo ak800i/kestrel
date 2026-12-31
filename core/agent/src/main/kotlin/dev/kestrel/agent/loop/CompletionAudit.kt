@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.AuditOutcome
 import dev.kestrel.agent.Claim
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.agent.port.TaskLog
@@ -85,7 +86,8 @@ object CompletionAudits {
 
     private val SYSTEM = """
         You check the work of an agent that operates an Android phone for its owner. The agent says that it finished the
-        owner's task. Decide from the evidence whether the task is really done. Reject it when the evidence shows a value
+        owner's task. Decide from the evidence whether the task is really done. Apply the owner's additions in order:
+        a correction replaces what it changes in the earlier request. Reject it when the evidence shows a value
         other than the one that the owner's words ask for (an item, a name, a date, a time, an amount, a file name), when
         something that the words ask to remove or change still shows its old state, when a part of the task was not done,
         or when a list was not read to its end for a task about every item. ${SystemPrompt.SAVED_NAME}
@@ -154,7 +156,7 @@ object CompletionAudits {
     /** The audit's one request for [evidence]. */
     fun request(evidence: AuditEvidence): ChatRequest {
         val text = buildString {
-            appendLine("The owner's words: ${evidence.words}")
+            appendLine("The owner's words:\n${evidence.words}")
             evidence.facts?.let { appendLine("Use these saved meanings to interpret the task, not as proof of an action:\n$it") }
             evidence.today?.let { appendLine("Today is $it.") }
             evidence.earlier?.let { appendLine("What Kestrel did for this task before these steps: $it") }
@@ -219,6 +221,7 @@ object CompletionAudits {
 internal class AuditSteps(private val run: TaskRun) {
     private class Line(val step: Int, val text: String)
 
+    private val owner = mutableListOf<String>()
     private val screens = ArrayDeque<ResultScreen>()
     private var lastFingerprint: String? = null
     private var screenChars = 0
@@ -232,10 +235,17 @@ internal class AuditSteps(private val run: TaskRun) {
     var outcome: AuditOutcome = AuditOutcome.NotRun
         private set
 
-    /** What Kestrel did for the task before the agent's first step, by the ledger's [lines] (spec 14.5). */
-    fun began(lines: List<String>, facts: String?) {
+    /** The owner's goal and any corrections already taken before this round, apart from the ledger's [lines]. */
+    fun began(request: Redacted, lines: List<String>, facts: String?) {
+        owner += OwnerLines.task(request.text)
+        run.task.resume?.let { owner += TaskText.earlierSteering(it) }
         this.facts = facts
         earlier = lines.takeIf { it.isNotEmpty() }?.joinToString(" · ") { run.quoting.quoteWritten(it, null, WrittenBy.KESTREL) }
+    }
+
+    fun steered(message: Redacted) {
+        // TaskText escapes line breaks in the owner's words. The next line is the allowance, not his instruction.
+        owner += message.text.substringBefore('\n')
     }
 
     /** The newest observation [text] of the app [app], read at [step]. */
@@ -280,7 +290,7 @@ internal class AuditSteps(private val run: TaskRun) {
             throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = told, claim = Claim.COMPLETE)
         }
         val evidence = AuditEvidence(
-            words = run.task.text,
+            words = owner.joinToString("\n"),
             newest = if (run.ownerKeepsPhone) "The owner has his phone. No current screen." else run.observation.text,
             screens = screens.filterNot { it.text == run.observation.text },
             data = data.map { it.text },
