@@ -18,7 +18,7 @@
 # the Customizations screen's private facts, the fixture app's instructions, the routine's skill and no folder; that a
 # task that names the app, the alias and the fact sends them in its first request; and that the routine's phrasing
 # replays it without a request.
-# From 1.2.x through 1.8.1 to a later release, the test makes customizations instead (design spec 18.8, plan R4), which the
+# From 1.2.x through 1.9.0 to a later release, the test makes customizations instead (design spec 18.8, plan R4), which the
 # new release keeps as they are, with no conversion: on the Customizations screen's Memory tab, a memory file with the
 # alias and a fact of one line with an '=', typed in Kestrel's editor; with the agent, which the stub drives as above, two
 # verified runs of the fixture task, whose second makes the route line's suggestion, which the test accepts on the
@@ -99,7 +99,7 @@ if ((ConvertFrom-Badging "$(& (Get-UpgradeBuildTool 'aapt2.exe') dump badging $f
 if ($versions[1].VersionCode -le $versions[0].VersionCode) { throw 'The new APK must have a higher version code than the old one.' }
 $scenario = Get-UpgradeScenario -From $versions[0].VersionName -To $versions[1].VersionName
 if (-not $scenario) {
-    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x through 1.8.1; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
+    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x through 1.9.0; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
 }
 "old data: $scenario"
 $existing = @(Get-UpgradeTestAvdLeft $avdHome)
@@ -251,13 +251,20 @@ function Assert-ListeningChoices([switch]$Choose) {
     'listening: Montana, earbud microphone on'
 }
 
-function Assert-MusicAndLogs {
+function Assert-MusicSettings([switch]$Choose, [switch]$CallMicrophone) {
     Open-Page 'OVER_MUSIC'
     Wait-Shown 'Hearing you over music'
+    $call = "Use the phone's call microphone mode"
+    if ($Choose) { Invoke-Tap $call }
     $screens = Read-ScrolledPage
-    foreach ($option in "Use the phone's call microphone mode", 'Filter out the sound that the phone plays') {
-        if (-not ($screens | Where-Object { (Get-UiSwitchState $_ $option) -eq 'off' })) { throw "Not off: $option" }
+    foreach ($option in $call, 'Filter out the sound that the phone plays') {
+        $expected = if ($option -eq $call -and $CallMicrophone) { 'on' } else { 'off' }
+        if (-not ($screens | Where-Object { (Get-UiSwitchState $_ $option) -eq $expected })) { throw "Not ${expected}: $option" }
+        "${option}: $expected"
     }
+}
+
+function Assert-CompareAndLogs {
     Invoke-Tap 'Compare'
     $response = Read-ScreenUntil {
         param($screen)
@@ -265,7 +272,6 @@ function Assert-MusicAndLogs {
     } 30
     if (-not (Test-UiTextHeld $response "The phone's speaker plays nothing")) { throw 'Compare did not detect the silent speaker.' }
     'Compare opened and detected no music.'
-    'hearing over music: both off'
     Open-Page 'ACTIVITY_LOG'
     Wait-Shown 'Activity log'
     Open-Page 'NETWORK_LOG'
@@ -627,7 +633,7 @@ function Approve-RouteSuggestion {
     Invoke-Tap 'Accept'
 }
 
-# Makes the customizations of 1.2.x through 1.8.1 in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
+# Makes the customizations of 1.2.x through 1.9.0 in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
 # task, the routine that "Save that as" saves from the second, and the route line's suggestion accepted. Returns what its
 # Customizations screen shows once it shows all of them, or after 60 s (Customizations), with the tools of the steps that
 # the old release recorded for the routine (RecordedSteps).
@@ -641,6 +647,24 @@ function New-OldCustomizations {
     $recorded = @((Get-StubRecord $stub).Records | Where-Object { $_.Kind -eq 'routine' } | Select-Object -Last 1 | ForEach-Object { $_.Steps })
     $screen = Wait-UpgradeValue { Read-Customizations } { param($now) $now.Facts -and $now.AppInstructions -and $now.Routine } 60
     [pscustomobject]@{ Customizations = $screen; RecordedSteps = $recorded }
+}
+
+function Assert-LongTranscript {
+    Invoke-FixtureTask "$UpgradeTestReadParts then open Kestrel fixtures and tick $UpgradeTestTapLabel"
+    Open-ConversationScreen
+    $row = Wait-UpgradeValue {
+        foreach ($node in Get-UiDumpNodes (Read-Screen)) {
+            $description = $node.GetAttribute('content-desc')
+            if ($description -match '\b(\d+) steps, .+, expand$' -and [int]$Matches[1] -ge $UpgradeTestParts) { return $description }
+        }
+    } { param($value) [bool]$value } 30
+    if (-not $row) { throw 'The conversation did not show the long task.' }
+    Invoke-Tap -Description $row
+    $first = Wait-UpgradeValue {
+        @(Get-UiDumpNodes (Read-Screen) | Where-Object { $_.GetAttribute('content-desc') -match '^Step 1,' }).Count
+    } { param($count) $count -gt 0 } 20
+    if (-not $first) { throw 'The long task did not open at step 1.' }
+    'conversation: long task opened at step 1'
 }
 
 function Format-OldCustomizations($Before) {
@@ -851,6 +875,8 @@ try {
         Invoke-Device @('shell', 'pm', 'grant', 'dev.kestrel', 'android.permission.RECORD_AUDIO') | Out-Null
         Assert-ListeningChoices -Choose
     }
+    $hasMusic = [version]$versions[0].VersionName -ge [version]'1.9.0'
+    if ($hasMusic) { Assert-MusicSettings -Choose -CallMicrophone }
     $recordBefore = Get-StubRecord $stub
     "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized), of the chat model: $($recordBefore.Chats)"
 
@@ -882,10 +908,14 @@ try {
     }
     $recordRead = Get-StubRecord $stub
     if ($hasName) { Assert-ListeningChoices }
-    if ([version]$versions[1].VersionName -ge [version]'1.9.0') { Assert-MusicAndLogs }
+    if ([version]$versions[1].VersionName -ge [version]'1.9.0') {
+        Assert-MusicSettings -CallMicrophone:$hasMusic
+        Assert-CompareAndLogs
+    }
     "requests before the new release's data was read: $($recordRead.Total - $recordBefore.Total)"
     $newMemory = Read-NewMemory
     "memory after: $(Format-NewMemory $newMemory)"
+    if ($hasMusic) { Assert-LongTranscript }
     $withoutKey = @((Get-StubRecord $stub).Records | Where-Object { $_.Path -eq '/v1/chat/completions' -and -not $_.Authorized }).Count
     "requests of the chat model without the key: $withoutKey"
     $recordRefreshBase = Get-StubRecord $stub
