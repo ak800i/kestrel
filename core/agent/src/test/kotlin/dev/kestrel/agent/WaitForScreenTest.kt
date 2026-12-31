@@ -1,5 +1,8 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.port.DataField
+import dev.kestrel.agent.port.DataLine
+import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.testing.ScreenBuilder
@@ -199,6 +202,61 @@ class WaitForScreenTest {
         assertEquals(1, h.owner.waits.size)
         assertTrue(h.screen.actions.isEmpty())
         assertFalse("Nothing here" in h.lastRequestText())
+    }
+
+    @Test
+    fun aSecondWaitInvalidatesTheFirstScreenMatchButNotADataResult() = runTest {
+        val sms = call("list_sms", null, null, null, "limit" to 1)
+        val time = call("wait_for_time", null, null, null, "seconds" to 5)
+        val valid = call("finish", null, null, null, "summary" to "A message arrived.", "evidence" to listOf(mapOf("step" to 2)))
+        val h = Harness(page("Done"), listOf(watch(), sms, time, finish, valid))
+        h.data.answer("list_sms", DataResult.Ok(listOf(DataLine("sms", listOf(DataField("body", "Hello"))))))
+        h.observe()
+        val report = h.run("Wait for it and check my messages.")
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(CallRule.FINISH_STEP, report.path[3].fault?.rule)
+        assertEquals(5, report.steps)
+    }
+
+    @Test
+    fun waitingForThePageToLoadAlsoInvalidatesTheEarlierMatch() = runTest {
+        val load = call("wait", null, null, null, "seconds" to 1, "reason" to "Loading")
+        val h = Harness(page("Done"), listOf(watch(), load, finish, stop))
+        h.observe()
+        val report = h.run("Wait for the status, then let the page load.")
+        assertEquals(CallRule.FINISH_STEP, report.path[2].fault?.rule)
+    }
+
+    @Test
+    fun aScreenWaitInvalidatesAnEarlierLookCloserRead() = runTest {
+        val look = call("look_closer", null, null, null, "target" to 1, "reason" to "Read the rest")
+        val valid = call("finish", null, null, null, "summary" to "It changed.", "evidence" to listOf(mapOf("step" to 2)))
+        val h = Harness(Screens.app(Screens.MESSENGER, "a".repeat(400), "Done"), listOf(look, watch(), finish, valid))
+        h.observe()
+        val report = h.run("Read it and wait for the status.")
+        assertTrue("look_closer read characters" in h.requestText(1))
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(CallRule.FINISH_STEP, report.path[2].fault?.rule)
+        assertEquals(4, report.steps)
+    }
+
+    @Test
+    fun theAuditAfterAWaitGetsTheDataButNotTheOldPageOrItsRead() = runTest {
+        val look = call("look_closer", null, null, null, "target" to 1, "reason" to "Read the rest")
+        val sms = call("list_sms", null, null, null, "limit" to 1)
+        val valid = call("finish", null, null, null, "summary" to "A message arrived.", "evidence" to listOf(mapOf("step" to 2)))
+        val start = Screens.app(Screens.MESSENGER, "OldPage " + "a".repeat(400) + " OldRead")
+        val h = Harness(start, listOf(look, sms, watch(), valid))
+        h.data.answer("list_sms", DataResult.Ok(listOf(DataLine("sms", listOf(DataField("body", "NewMessage"))))))
+        h.owner.onWait = {
+            h.screen.current = page("Done")
+            it.comes()
+            WaitEnd.CAME
+        }
+        assertEquals(EndReason.FINISHED, h.run("Read it and wait for the status.").end)
+        val audit = h.text(h.model.audits.single())
+        assertTrue("NewMessage" in audit && "Done" in audit)
+        assertFalse("pre-wait screen evidence reached the audit", "OldPage" in audit || "OldRead" in audit)
     }
 
     @Test

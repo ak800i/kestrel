@@ -190,6 +190,7 @@ class ConversationOwner(
         synchronized(lock) { openWait = waiting to wait }
         val began = DialogueEvent.Waits(waiting.number, wait.words, wait.left(), wait.waitsFor)
         val heard = CompletableDeferred<Unit>()
+        var end: WaitEnd? = null
         val result = try {
             if (wait.waitsFor == WaitFor.SCREEN) {
                 // Process earlier lock and call signals before the first screen read or display request.
@@ -206,11 +207,11 @@ class ConversationOwner(
                     events(DialogueEvent.WaitCame(waiting.number))
                 }
                 waiting.done.invokeOnCompletion { comes.cancel() }
-                block(waiting.done)
+                block(waiting.done).also { end = waiting.done.await() }
             }
         } finally {
             synchronized(lock) { openWait = null }
-            tell(DialogueEvent.WaitDone(waiting.number), heard)
+            tell(DialogueEvent.WaitDone(waiting.number, end), heard)
         }
         heard.await()
         result

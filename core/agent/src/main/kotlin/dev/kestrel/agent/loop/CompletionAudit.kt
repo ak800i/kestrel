@@ -217,11 +217,13 @@ object CompletionAudits {
  * that cannot decide ends it as unverified too, never reported as verified completion.
  */
 internal class AuditSteps(private val run: TaskRun) {
+    private class Line(val step: Int, val text: String)
+
     private val screens = ArrayDeque<ResultScreen>()
     private var lastFingerprint: String? = null
     private var screenChars = 0
-    private val data = mutableListOf<String>()
-    private val steps = ArrayDeque<String>()
+    private val data = mutableListOf<Line>()
+    private val steps = ArrayDeque<Line>()
     private var earlier: String? = null
     private var facts: String? = null
     var rejections = 0
@@ -252,13 +254,21 @@ internal class AuditSteps(private val run: TaskRun) {
      * owner ([said]), which no screen shows; the newest [STEPS_KEPT] are kept.
      */
     fun stepped(line: String, said: String? = null) {
-        steps.addLast(line.take(STEP_LIMIT) + said?.let { " It said \"$it\"." }.orEmpty())
+        steps.addLast(Line(run.replies, line.take(STEP_LIMIT) + said?.let { " It said \"$it\"." }.orEmpty()))
         if (steps.size > STEPS_KEPT) steps.removeFirst()
     }
 
     /** A data tool's result [text] at [step], as the model read it. */
     fun data(step: Int, tool: String, text: String) {
-        data += "Step $step ($tool): $text"
+        data += Line(step, "Step $step ($tool): $text")
+    }
+
+    fun forgetScreenEvidence(reads: Set<Int>) {
+        screens.clear()
+        screenChars = 0
+        lastFingerprint = null
+        data.removeAll { it.step in reads }
+        steps.removeAll { it.step in reads }
     }
 
     /**
@@ -271,13 +281,13 @@ internal class AuditSteps(private val run: TaskRun) {
         }
         val evidence = AuditEvidence(
             words = run.task.text,
-            newest = run.observation.text,
+            newest = if (run.ownerKeepsPhone) "The owner has his phone. No current screen." else run.observation.text,
             screens = screens.filterNot { it.text == run.observation.text },
-            data = data.toList(),
+            data = data.map { it.text },
             answer = call.exact,
             summary = telling,
             image = run.auditImage(),
-            steps = steps.toList(),
+            steps = steps.map { it.text },
             today = run.today,
             earlier = earlier,
             facts = facts,

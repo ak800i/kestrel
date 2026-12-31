@@ -75,6 +75,7 @@ internal class WaitSteps(private val run: TaskRun) {
         if (run.gate()) return run.paused(call.tool)
         val watch = ScreenWatch(call, run.snapshot, run.settings, run.ports.screen)
         watch.refusal()?.let { return Done(call.tool, Outcome.Failed(it)) }
+        if (!run.ports.goal.screenWaitUsed) run.trace.screenWaitUsed()
         val clock = run.ports.clock
         return wait(call, Awaited.Screen(WaitTime.lasting(length, clock), clock, watch))
     }
@@ -92,18 +93,20 @@ internal class WaitSteps(private val run: TaskRun) {
         val front = run.frontApp()
         // While he has his phone already, a short wait leaves it to him too.
         val held = awaited is Awaited.Time && left <= HELD && !run.ownerKeepsPhone
-        val end = if (held) {
-            run.limits.waiting { delay(time.left()) }
-            WaitEnd.TIME
-        } else {
-            run.waitForOwner {
-                run.ports.owner.whileWaiting(awaited.wait) { ended ->
-                    coroutineScope {
-                        val announced = launch { if (waits == 1 || awaited is Awaited.Screen) run.status(announcement(awaited, left)) }
-                        ended.await().also { announced.cancelAndJoin() }
-                    }
-                }
+        suspend fun listen() = run.ports.owner.whileWaiting(awaited.wait) { ended ->
+            coroutineScope {
+                val announced = launch { if (waits == 1 || awaited is Awaited.Screen) run.status(announcement(awaited, left)) }
+                ended.await().also { announced.cancelAndJoin() }
             }
+        }
+        val end = when {
+            held -> run.limits.waiting {
+                delay(time.left())
+                WaitEnd.TIME
+            }
+            // An instant command would take the page and could stop its touch watcher when its question ends.
+            awaited is Awaited.Screen -> run.limits.waiting { listen() }
+            else -> run.waitForOwner { listen() }
         }
         val took = Duration.ofMillis(clock.elapsedMillis() - started)
         if (awaited is Awaited.Notification && (end == WaitEnd.TIME || end == WaitEnd.CAME)) awaited.decide()

@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.channel
 
+import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.conversation.model.ChannelAnswer
 
@@ -55,8 +56,8 @@ sealed interface DialogueEvent {
     /** What wait [number] waits for came before its time. */
     data class WaitCame(val number: Int) : DialogueEvent
 
-    /** Wait [number] is over: the goal acts again, and the owner keeps his phone until [PhoneTaken]. */
-    data class WaitDone(val number: Int) : DialogueEvent
+    /** The reason the wait ended decides who has the screen. A cancelled wait has no answer. */
+    data class WaitDone(val number: Int, val end: WaitEnd?) : DialogueEvent
 
     /** The goal took the phone back that the owner had since a wait. */
     data object PhoneTaken : DialogueEvent

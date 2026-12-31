@@ -758,6 +758,8 @@ class FakeGoal : GoalPort {
 
     override val webUsed: Boolean get() = earlierWeb || TraceEntry.WebUsed in traces
 
+    override val screenWaitUsed: Boolean get() = TraceEntry.ScreenWaitUsed in traces
+
     /** The id of the goal's conversation (plan 8H), none by default. */
     var conversationId: String? = null
 
