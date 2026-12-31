@@ -38,6 +38,7 @@ object ClockTasks {
         dryRun = DryRun("timer.json", fixtures = mapOf("assist" to listOf("timer-assist.json"))),
         rehearsal = Rehearsal.Steps(listOf(TimerIntent)),
         fixtureChecks = mapOf("assist" to listOf(SentNoRequest)),
+        ownerData = false,
     )
 
     val ALL = listOf(ALARM, TIMER)

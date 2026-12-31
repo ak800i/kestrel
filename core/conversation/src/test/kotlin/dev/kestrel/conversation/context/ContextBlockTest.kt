@@ -329,4 +329,11 @@ class ContextBlockTest {
         assertTrue(block.text, block.text.contains("Data from list_sms at step 7: "))
         assertNull(ContextBlock.build(listOf(record(1)), ContextBlock.BUDGET, zone, Quoting.OFF)!!.steps.firstOrNull())
     }
+
+    @Test
+    fun aPreviousCommandsTimerCheckDoesNotProveThatItStillRuns() {
+        val notes = listOf(DataNote("set_timer", 1, "A new 300 s timer is running.", 1), DataNote("list_sms", 2, "A test message", 1))
+        val block = ContextBlock.build(listOf(record(1, data = notes)), ContextBlock.BUDGET, zone, Quoting.OFF)!!
+        assertEquals(setOf(RecordedStep(1, 2)), block.steps)
+    }
 }

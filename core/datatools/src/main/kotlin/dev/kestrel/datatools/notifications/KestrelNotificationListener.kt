@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Parcelable
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -14,6 +15,7 @@ import android.service.notification.StatusBarNotification
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.NotificationWanted
 import dev.kestrel.agent.port.NotificationWatch
+import dev.kestrel.agent.port.TimerNotice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +61,17 @@ class KestrelNotificationListener : NotificationListenerService() {
     private fun arrived(facts: NotificationFacts) = watches.forEach { it.posted(facts) }
 
     private fun summary(sbn: StatusBarNotification): Boolean = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+
+    internal fun timerNotices(packageName: String): List<TimerNotice>? {
+        val active = activeNotifications ?: return null
+        if (instance !== this) return null
+        return active.filter { it.packageName == packageName && it.user == Process.myUserHandle() }.map { sbn ->
+            val notice = sbn.notification
+            if (summary(sbn)) return@map TimerNotice(sbn.key, sbn.postTime, null)
+            val countdown = notice.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) && notice.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
+            TimerNotice(sbn.key, sbn.postTime, notice.`when`.takeIf { countdown }, notice.sortKey)
+        }
+    }
 
     /** The active notifications without group summaries, which repeat their children. Off the main thread. */
     internal fun facts(): List<NotificationFacts> {

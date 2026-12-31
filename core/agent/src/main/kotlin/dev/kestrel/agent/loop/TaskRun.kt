@@ -394,7 +394,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         throw IllegalStateException()
     } catch (e: Ended) {
         if (e.course != RunCourse.OUTSIDE && learnsFromGoal()) recalled(Unit) { routes?.checkAttempts() }
-        report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course, e.claim)
+        if (e.reason == EndReason.UNVERIFIED && dataSteps.timers.hasTimers) {
+            report(e.reason, TimerChecks.WARNING, null, null, null, e.course)
+        } else {
+            report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course, e.claim)
+        }
     }
 
     /**
@@ -490,6 +494,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 replaying = false
                 when (end) {
                     is RoutineReplayer.ReplayEnd.Ran -> {
+                        dataSteps.timers.checkRunning()
                         // A replay whose last step brought a screen that the routine did not record ran unchecked (spec 11.9).
                         routine = replay(if (end.checked) ReplayOutcome.Replayed else ReplayOutcome.NotCounted)
                         throw Ended(EndReason.FINISHED, RunCourse.REPLAYED, summary = "I ran the routine '${match.routine.name}'.")
@@ -1480,6 +1485,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         // Plan 9B, Task 11: the host's check passed; the audit judges whether the evidence shows what the owner asked for.
         audits.check(call, telling, told)?.let { return it }
+        dataSteps.timers.checkRunning()
         ride?.let { checklists.keep(it) }
         // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
         // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
