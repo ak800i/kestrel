@@ -1256,7 +1256,8 @@ Kestrel always says what happened and what it already did. It never fails silent
 
 - **The element no longer exists:** Kestrel takes a fresh snapshot and retries once with the matching element, then tries the gesture fallback, and then reports the failure to the agent.
 - **An unexpected dialog:** the agent may dismiss rating prompts, update prompts and tips. Permission dialogs fall under the security floor, so Kestrel hands them over.
-- **The app crashes or stops responding** (a window titled "<app> isn't responding" or "<app> keeps stopping", or the app gone from the front without an action of Kestrel's): Kestrel presses back and gives the agent the result "The app stopped; Kestrel went back."
+- **The app crashes:** when Android says that the app keeps stopping, Kestrel presses Back and tells the agent "The app stopped; Kestrel went back."
+- **The app isn't responding:** Kestrel chooses only **Wait** in Android's dialog, never **Close app**. It allows two waits per run so a slow app has a second chance, but repeated dialogs cannot keep the task going indefinitely. Each press allows two seconds for the same dialog to disappear, so a delayed screen update cannot cause a second press. If the dialog stays, returns a third time or has no clear Wait button, Kestrel leaves the app open and says that it isn't responding.
 - On a screen that keeps changing, the waits of one command, or of one of the agent's actions, for the screen to settle never block for more than 3 s in all, beyond the 150–300 ms that each wait after an action always lasts (section 9.3).
 
 ### 14.4 Interruptions

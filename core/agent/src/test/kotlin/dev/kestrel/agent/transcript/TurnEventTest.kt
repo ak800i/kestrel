@@ -196,7 +196,7 @@ class TurnEventTest {
             EndReason.INVALID_CALLS to "invalid-calls", EndReason.PROVIDER to "provider", EndReason.NO_PROFILE to "no-profile",
             EndReason.NO_SCREEN to "no-screen", EndReason.AGENT_FREE to "agent-free", EndReason.PAUSED_TOO_LONG to "paused-too-long",
             EndReason.TEST_MODE to "test-mode", EndReason.CONTEXT_TOO_SMALL to "context-too-small", EndReason.MODEL_UNUSABLE to "model-unusable",
-            EndReason.KESTREL_ERROR to "kestrel-error",
+            EndReason.KESTREL_ERROR to "kestrel-error", EndReason.NOT_RESPONDING to "not-responding",
         )
         pinned(
             StopReasonWords, StopReason.entries, StopReason.END to "end", StopReason.TOOL_CALL to "tool-call",

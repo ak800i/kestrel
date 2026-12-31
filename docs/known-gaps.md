@@ -6,7 +6,7 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
 | [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
-| [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
+| [Tasks and apps](#tasks-and-apps) | 13 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
 | [Routines and memory](#routines-and-memory) | 3 | Save old routines again if they stop working (G35). |
@@ -14,7 +14,7 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 14 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **75** | Includes two marked **Still unknown**. |
+| **Total** | **74** | Includes two marked **Still unknown**. |
 
 ## Voice and talking
 
@@ -40,7 +40,6 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 - **G13** (1.0.0) Text on screens, in notifications, on the web or in approved files can mislead the AI. Full-auto may send data without asking, even in an old conversation. Use Standard and check each destination.
 - **G14** (1.0.0) The AI can ask instead of acting or miss details in mail, calendar entries, notifications or earlier answers. Name what to look for and check the result in the app.
 - **G15** (1.1.0) Finding the newest photo can stop at a question about search words. Give the words yourself or open the gallery. The test skips Google Photos when backup might upload the test photo.
-- **G16** (1.1.0) Kestrel treats Android’s “isn’t responding” box like a crash. It presses Back up to three times. If the box stays open, the task ends as stuck. Answer the box yourself and try again.
 - **G17** (1.3.0) Even “Done and checked” can be wrong. [AndroidWorld tests](superpowers/plans/2026-12-15-sp9b-androidworld.md) found mistakes in recording names, calculations, merging notes, adding expenses and picking the first event.
 - **G18** (1.3.0) Unlabelled controls, drawings and text in pictures or videos can defeat the agent. Try **Show grid** or **Show numbers**. Check transcriptions and recipes by hand.
 - **G19** (1.3.0) Comparing duplicates, timing playlists and adding up workouts can take too many steps or give inconsistent answers. Split the task and check the units and dates.
@@ -129,4 +128,4 @@ Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G59 (1.9.0); G38, G39 (1.9.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G59 (1.9.0); G16, G38, G39 (1.9.1)

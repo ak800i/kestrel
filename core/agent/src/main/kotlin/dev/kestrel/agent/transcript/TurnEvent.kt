@@ -493,7 +493,7 @@ enum class CallStatus(val wire: String) {
             EndReason.CANCELLED, EndReason.INTERRUPTED, EndReason.DECLINED, EndReason.PAUSED_TOO_LONG,
             EndReason.STOPPED_AT_LIMIT, EndReason.PAUSED_AT_LIMIT, EndReason.HAND_OVER_EXPIRED,
             -> CANCELLED
-            EndReason.STUCK, EndReason.INVALID_CALLS, EndReason.PROVIDER, EndReason.NO_PROFILE, EndReason.NO_SCREEN,
+            EndReason.STUCK, EndReason.NOT_RESPONDING, EndReason.INVALID_CALLS, EndReason.PROVIDER, EndReason.NO_PROFILE, EndReason.NO_SCREEN,
             EndReason.CONTEXT_TOO_SMALL, EndReason.MODEL_UNUSABLE, EndReason.KESTREL_ERROR, null,
             -> FAILED
         }

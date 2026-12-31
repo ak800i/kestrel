@@ -76,6 +76,7 @@ internal object AgentTexts {
         // Today's runner holds no goal, so a run that paused at a limit has ended; plan 7D says that a goal is held.
         EndReason.PAUSED_AT_LIMIT -> "I stopped at the limit because you didn't answer."
         EndReason.STUCK -> listOfNotNull("I stopped because I wasn't getting anywhere.", report.detail).joinToString(" ")
+        EndReason.NOT_RESPONDING -> "I stopped because the app isn't responding. I left it open."
         EndReason.INVALID_CALLS -> "The model keeps giving answers that I can't use."
         EndReason.PROVIDER -> report.error?.let { ProviderTexts.spoken(it, provider) } ?: "$provider could not use the request."
         EndReason.NO_PROFILE -> NO_PROFILE
