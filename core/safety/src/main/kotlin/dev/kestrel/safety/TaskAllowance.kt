@@ -113,7 +113,7 @@ class TaskAllowance(val categories: Set<Category>) {
          * "to say", "about", "da", a colon or a quote) or a name of [knownNames]; "forward" and "post" need an object that is
          * no number or length of time; "reply" needs "to"; "clear" needs a noun. Remembering (plan 8H, decision 21) counts
          * only at the start or after "and", "then", "please", "also" or "Kestrel", and is
-         * "remember", "memorize", "zapamti", "upamti", "zapamtite" or "upamtite" not followed by "to", "when", "how",
+         * "remember", "memorize", "zapamti", "upamti", "zapamtite" or "upamtite" not followed by "to", "not to", "when", "how",
          * "what", "where", "who", "if" or "whether"; "note that" or "note down"; "keep in mind"; or "forget" with an
          * object up to the next command position that is not "it", "that", "this", "everything" or "about it".
          */
@@ -148,7 +148,7 @@ class TaskAllowance(val categories: Set<Category>) {
         }
 
         private fun remembers(word: String, rest: List<String>): Boolean = when (word) {
-            in REMEMBER -> rest.firstOrNull() !in NOT_A_MEMORY
+            in REMEMBER -> rest.firstOrNull() !in NOT_A_MEMORY && rest.take(2) != listOf("not", "to")
             "note" -> rest.firstOrNull() == "that" || rest.firstOrNull() == "down"
             "keep" -> rest.take(2) == listOf("in", "mind")
             "forget" -> rest.takeWhile { it !in POSITIONS }.joinToString(" ").let { it.isNotEmpty() && it !in NO_KEYS }
