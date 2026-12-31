@@ -518,7 +518,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        audits.began(task.resume?.done.orEmpty() + ledger.lines, shared?.parts?.firstOrNull { it.kind == InputPartKind.FACTS }?.text)
+        audits.began(request, task.resume?.done.orEmpty() + ledger.lines, shared?.parts?.firstOrNull { it.kind == InputPartKind.FACTS }?.text)
         val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.wait?.let { WaitSteps.resumed(it, ports.clock.now()) })
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
@@ -619,6 +619,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             // Only a sentence that the steering changed is repeated: remembering joins the allowance but not its sentence (plan 8H).
             val message = TaskText.steered(steer, replies, safety.allowance.describe(settings.safety.mode).takeIf { it != before }, redactor)
             conversation.addOwnerMessage(replies, message)
+            audits.steered(message)
             // Spec 22.5.3: steering that names an app or a contact or adds a category gets its guidance right after it, in
             // a message of Kestrel's own, so that a file's words never become the owner's (D43).
             val arrival = guidance.steered(steer.text, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())

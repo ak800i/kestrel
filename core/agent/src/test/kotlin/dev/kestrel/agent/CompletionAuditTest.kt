@@ -3,6 +3,8 @@ package dev.kestrel.agent
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.loop.CompletionAudits
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -36,6 +38,23 @@ class CompletionAuditTest {
     }
 
     private val accepted = buildJsonObject { put("audit", "accepted") }
+
+    @Test
+    fun theAuditJudgesTheSameCorrectedGoalAsTheAgentAcrossRounds() = runTest {
+        val harness = harness(finish("Tomorrow", "See you tomorrow!"), accepted)
+        val earlier = Steer("Read the next message instead", SteerChannel.TYPED)
+        val resume = ResumeNote(ResumeCause.RESTART, emptyList(), listOf(earlier))
+        harness.goal.steering += Steer("Look for the verification code 483920 instead", SteerChannel.SPOKEN)
+
+        harness.run(TaskRequest(Harness.ID, "Read the first message", resume = resume))
+
+        fun corrections(words: String) = words.lines().filter { it.startsWith(OwnerLines.ADDED) }
+        val agent = corrections(harness.requestText(0))
+        val audit = text(audits(harness).single())
+        assertEquals(2, agent.size)
+        assertEquals(agent, corrections(audit))
+        assertFalse("483920" in audit)
+    }
 
     @Test
     fun theAuditUsesTheSameLocalDateAsTheAgentForRelativeDates() = runTest {
