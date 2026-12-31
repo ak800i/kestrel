@@ -226,6 +226,8 @@ Subagents share the controller's working directory. [Copilot's command hook](htt
 
 The check compares the main checkout with Git and the module folders, profiles and user configuration with the main tree's ignored `.superpowers\sdd\outside-baseline.json`. Investigate each reported path. Only the controller uses `-Accept` after reviewing a legitimate change.
 
+`AgentGuards.Tests.ps1` gives its copies of the guard scripts a test home and module folders through `Get-WatchEnvironment`. Keep those paths inside the fixture. Setting `PSModulePath` alone still makes each proof hash the modules under the runner's Documents folder twice.
+
 Every build that a device step installs is made from the worktree's files as they are, including changes that nobody has committed yet, and a build with a newer database version migrates the owner's database on kestrel-api37 for good. So a device step runs only in a worktree where no other agent has uncommitted changes, checked again right before each build, inside the locks. Agents whose work has device steps never share a worktree: each one works in its own worktree (`scripts\new-worktree.ps1`), or they take turns.
 
 Write tests first and run them before implementing the change. When you need to break code on purpose, **only use `Break-OnPurpose.ps1`**. Pass the target to the block as a parameter, never through `$PSCommandPath` or `$PSScriptRoot` inside a Pester test. Use a trusted test command that throws or exits nonzero on failure. Check its output to confirm the intended failure.
