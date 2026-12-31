@@ -37,6 +37,8 @@ class Endpointer {
     private val stops = ArrayDeque<Long>()
     private var held: Speech? = null
 
+    internal val holding: Boolean get() = held != null
+
     /**
      * Takes the utterances that the speech detector returned for the audio up to [position], the positions at which the
      * keyword spotter heard "Kestrel" in the same audio, and whether the detector hears speech now, and returns the

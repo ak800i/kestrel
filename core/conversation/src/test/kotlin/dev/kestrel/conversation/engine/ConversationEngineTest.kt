@@ -346,6 +346,84 @@ class ConversationEngineTest {
         assertTrue(request, "The goal was waiting until 10:25, which is 120 seconds away; wait for the rest first." in request)
     }
 
+    private val watchPage = ScriptedModel.call("wait_for_screen", null, null, null, "condition" to "appears", "text" to "Ready")
+
+    @Test
+    fun aScreenWatchKeepsItsTurnUntilATouchInterruptsItWithoutCountingTheWaitAsWork() = scope.runTest {
+        val environment = environment(watchPage)
+        val turn = FakeScreenTurn()
+        val engine = engine(environment, screen = turn)
+        engine.restore()
+        engine.submit(typed("Wait until the page is ready"))
+        runCurrent()
+        pass(environment, 30_000)
+
+        assertTrue(environment.screen.watching)
+        assertTrue("an instant command must not take the watcher's turn", turn.holds)
+        environment.touches.emit(Unit)
+        runCurrent()
+        assertFalse(turn.holds)
+        assertFalse(environment.screen.watching)
+        assertEquals(GoalHold.TOUCH, engine.view.value.hold)
+        assertEquals(0L, engine.outcome(1)!!.report.workMillis)
+    }
+
+    @Test
+    fun steeringDuringAScreenWaitLeavesThePhoneWithTheOwnerWhileTheModelAnswers() = scope.runTest {
+        val environment = environment(watchPage, listSms, finish(2))
+        val reply = CompletableDeferred<Unit>()
+        environment.beforeCall = { if (it == 2) reply.await() }
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(spoken("Wait until the page is ready"))
+        runCurrent()
+        assertTrue(environment.screen.watching)
+        engine.submit(spoken("Just read my latest SMS instead"))
+        runCurrent()
+        assertFalse(environment.screen.watching)
+        environment.touches.emit(Unit)
+        runCurrent()
+        assertEquals(GoalPhase.ACTING, engine.view.value.goal)
+        reply.complete(Unit)
+        runCurrent()
+        assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+    }
+
+    @Test
+    fun anInterruptedScreenWatchPreventsRecordingTheRestAsARoutine() = scope.runTest {
+        val environment = offering(watchPage)
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(typed("Wait until ready, then open it"))
+        runCurrent()
+        assertTrue(environment.screen.watching)
+        engine.touched()
+        runCurrent()
+        engine.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+        val report = engine.outcome(engine.view.value.command)!!.report
+        assertEquals(EndReason.FINISHED, report.end)
+        assertNull("the tap depended on the interrupted screen wait", report.recording)
+        assertTrue(environment.guidance.learning.offered.isEmpty())
+    }
+
+    @Test
+    fun aRestartDuringAScreenWatchPreventsASkillOfferFromTheRestOfTheGoal() = scope.runTest {
+        val first = engine(environment(watchPage))
+        first.restore()
+        first.submit(typed("Wait until ready, then open it"))
+        runCurrent()
+        assertEquals(GoalPhase.WAITING, first.view.value.goal)
+        val next = offering()
+        val restored = engine(next, ArchivedConversationStore(archive, backgroundScope) {})
+        assertEquals(RestoreResult.GOAL_HELD, restored.restore())
+        restored.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+        assertEquals(EndReason.FINISHED, restored.view.value.records.single().end)
+        assertTrue("a later round must not offer the tap as a skill", next.guidance.learning.offered.isEmpty())
+        assertNull(restored.outcome(restored.view.value.command)!!.report.recording)
+    }
+
     private val waitForMila = ScriptedModel.call("wait_for_notification", null, null, null, "from" to "Mila")
     private val milaWrote = DataLine("notification", listOf(DataField("title", "Mila"), DataField("message", "Mila: Ambar at 8")))
 
@@ -1717,7 +1795,7 @@ class ConversationEngineTest {
 
     // A goal whose finish offers to save it as a skill (plan 8H): a finish with its signature came once before; a spoken
     // command's turn asks the offer after its report.
-    private fun offering(): FakeGoalEnvironment {
+    private fun offering(vararg before: JsonObject): FakeGoalEnvironment {
         val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
         val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
         val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
@@ -1725,7 +1803,7 @@ class ConversationEngineTest {
             "finish", null, null, null,
             "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))), "signature" to "fixtures.open.button",
         )
-        return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
+        return FakeGoalEnvironment(listOf(*before, tap, done), first = start).apply {
             screen.onTap("Open", opened)
             guidance.routineWrites.signatures["fixtures.open.button"] = 1
             guidance.learning.offer = SuggestionRef.SkillOffer("o1")

@@ -8,6 +8,7 @@ import dev.kestrel.app.agent.TaskEvidence
 import dev.kestrel.app.agent.TaskWitness
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.safety.Category
 
 /**
  * The debug build's witness of one round of a goal (plan 6B-basefix): it keeps the newest [MAX_SAID] texts that Kestrel
@@ -17,7 +18,11 @@ import dev.kestrel.app.customization.RoundOverrides
  * (plan 8I, change 7). VoiceHooks installs [open] as AppGoalEnvironment.witnesses beside Listening.inputs. The
  * texts stay in memory, with the newest rounds' evidence that AppGoalEnvironment keeps.
  */
-internal class DebugTaskWitness(private val marker: String?, private val inSession: Boolean = false) : TaskWitness {
+internal class DebugTaskWitness(
+    private val marker: String?,
+    private val inSession: Boolean = false,
+    private var afterSendApproval: (() -> Unit)? = null,
+) : TaskWitness {
     private val texts = ArrayDeque<String>()
     private val questions = ArrayDeque<String>()
 
@@ -33,6 +38,13 @@ internal class DebugTaskWitness(private val marker: String?, private val inSessi
     override fun said(text: String) = keep(texts, text)
 
     override fun asked(question: String) = keep(questions, question)
+
+    override fun approved(category: Category) {
+        if (category != Category.SENDING || !inSession) return
+        val deliver = afterSendApproval ?: return
+        afterSendApproval = null
+        deliver()
+    }
 
     private fun keep(kept: ArrayDeque<String>, text: String) = synchronized(kept) {
         kept.addLast(text)
@@ -62,9 +74,14 @@ internal class DebugTaskWitness(private val marker: String?, private val inSessi
 
         /** The task option that carries a run's marker (VoiceHooks.taskOptions). */
         const val MARKER = "marker"
+        const val AFTER_SEND_APPROVAL = "afterSendApproval"
 
         /** The witness of a task with [options]. */
-        fun open(options: Map<String, String>): TaskWitness =
-            DebugTaskWitness(options[MARKER]?.takeIf { it.isNotBlank() }, inSession = RoundCustomizations.OPTION in options)
+        fun open(options: Map<String, String>, correct: (String) -> Unit = {}): TaskWitness =
+            DebugTaskWitness(
+                options[MARKER]?.takeIf { it.isNotBlank() },
+                inSession = RoundCustomizations.OPTION in options,
+                afterSendApproval = options[AFTER_SEND_APPROVAL]?.let { words -> { correct(words) } },
+            )
     }
 }

@@ -4,6 +4,7 @@ import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.TypedSource
+import java.time.Duration
 
 /**
  * One step of a run as the evaluation's record names it (design D28 of sub-project 5; spec 16.5): the [tool] of the
@@ -33,15 +34,18 @@ data class StepNote(
     val cause: String? = null,
     /** The tools of the steps that a `finish` cited as its evidence, which [wire] leaves out and [cited] names. */
     val cited: List<String> = emptyList(),
-    /** How many seconds a `wait_for_time` or a `wait_for_notification` waited, so that the evaluation sees whether it kept its time. */
-    val waitedSeconds: Long? = null,
+    /** The actual time spent waiting, measured from the timer's start on the phone's millisecond clock. */
+    val waited: Duration? = null,
 ) {
+    private val waitLength: String
+        get() = waited?.let { if (it.nano == 0) "=${it.seconds}s" else "=${it.toMillis()}ms" }.orEmpty()
+
     /**
-     * The step as one word: `<tool>[=<seconds>s][:<typed>][><field>][+<verdict>][~<failure>[#<cause>][/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
+     * The step as one word: `<tool>[=<seconds>s|=<millis>ms][:<typed>][><field>][+<verdict>][~<failure>[#<cause>][/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
      * with `none` for a reply without a known tool.
      */
     val wire: String
-        get() = (tool ?: NO_TOOL) + waitedSeconds?.let { "=${it}s" }.orEmpty() + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
+        get() = (tool ?: NO_TOOL) + waitLength + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
             verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() + cause?.let { "#$it" }.orEmpty() + refusedBy?.let { "/${it.wire}" }.orEmpty() +
             refusedApp?.let { "@$it" }.orEmpty() + fault?.let { "!${it.wire}" }.orEmpty()
 

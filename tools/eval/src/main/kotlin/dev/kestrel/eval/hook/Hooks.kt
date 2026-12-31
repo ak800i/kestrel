@@ -393,7 +393,7 @@ class Hooks(
      * voice -Send heard: the transcript [text] with [tag], as if Kestrel had heard it; [live], [model] and the run's
      * [marker] go with its task, the marker for agent-task's `markerInData=` (plan 6B-basefix).
      */
-    fun voiceHeard(text: String, tag: String, live: Boolean = false, model: String? = null, marker: String? = null): HookAnswer =
+    fun voiceHeard(text: String, tag: String, live: Boolean = false, model: String? = null, marker: String? = null, afterSendApproval: String? = null): HookAnswer =
         act(
             "voice",
             Extra.Text("event", "heard"),
@@ -402,6 +402,7 @@ class Hooks(
             Extra.Flag("live", true).takeIf { live },
             model?.let { Extra.Text("model", it) },
             marker?.let { Extra.Text("marker", it) },
+            afterSendApproval?.let { Extra.Text("afterSendApproval", it) },
             sessionExtra(),
         )
 

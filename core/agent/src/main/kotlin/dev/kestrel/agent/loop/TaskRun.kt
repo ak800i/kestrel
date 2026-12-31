@@ -47,6 +47,7 @@ import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.observe.TreeQuality
+import dev.kestrel.agent.port.ActionGate
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
@@ -244,14 +245,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** What the run tells the goal around it for the command's record (plan 7A). */
     val trace = RunTrace(given.goal, given.apps, vault, redactor, quoting) { kind, text -> log(kind, text) }
+    val limits = Limits(given.clock, given.model.model.countsCredits, task.limits) { usage.credits }
+    val steering = SteeringGate(given.goal, limits)
 
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
-    val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
+    val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace, steering))
 
     // The owner without the record's trace, for Kestrel's words about a wait: the record names the wait itself.
     private val untraced = given.owner
     val ledger = Ledger()
-    val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits) { usage.credits }
 
     /** The run's events for the transcript (plan 8A), whose working time is the limits'. */
     val events = RunEvents(given.goal, given.clock, { limits.workMillis }, redactor) { kind, text -> log(kind, text) }
@@ -349,7 +351,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // The steps whose result is evidence, which a finish may cite ([Done.evidence]): data steps that gave a result, list reads
     // (plan 9B's fix round 4), which moved the list but changed nothing in it, and what Kestrel's own code did and confirmed.
-    private val resultSteps = mutableSetOf<Int>()
+    private val durableResults = mutableSetOf<Int>()
+    private val screenResults = mutableSetOf<Int>()
+    private val resultSteps: Set<Int> get() = durableResults + screenResults
     private val ownerSteps = mutableSetOf<Int>()
 
     // The steps that acted on the screen without failing, other than list reads, which the completion check counts as the
@@ -394,7 +398,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         throw IllegalStateException()
     } catch (e: Ended) {
         if (e.course != RunCourse.OUTSIDE && learnsFromGoal()) recalled(Unit) { routes?.checkAttempts() }
-        report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course, e.claim)
+        if (e.reason == EndReason.UNVERIFIED && dataSteps.timers.hasTimers) {
+            report(e.reason, TimerChecks.WARNING, null, null, null, e.course)
+        } else {
+            report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course, e.claim)
+        }
     }
 
     /**
@@ -490,6 +498,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 replaying = false
                 when (end) {
                     is RoutineReplayer.ReplayEnd.Ran -> {
+                        dataSteps.timers.checkRunning()
                         // A replay whose last step brought a screen that the routine did not record ran unchecked (spec 11.9).
                         routine = replay(if (end.checked) ReplayOutcome.Replayed else ReplayOutcome.NotCounted)
                         throw Ended(EndReason.FINISHED, RunCourse.REPLAYED, summary = "I ran the routine '${match.routine.name}'.")
@@ -516,7 +525,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        audits.began(task.resume?.done.orEmpty() + ledger.lines, shared?.parts?.firstOrNull { it.kind == InputPartKind.FACTS }?.text)
+        audits.began(request, task.resume?.done.orEmpty() + ledger.lines, shared?.parts?.firstOrNull { it.kind == InputPartKind.FACTS }?.text)
         val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies, form = ports.clock.form, waited = task.resume?.wait?.let { WaitSteps.resumed(it, ports.clock.now()) })
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
@@ -607,16 +616,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         log(TaskLog.Kind.ACTION, "${reply.name}: not run, the round's steps are used up")
     }
 
-    // The owner's steering since the last turn (design 7.3 of sub-project 7), each after the last step, which ran to its
-    // end before it.
+    // The owner's steering since the last turn (spec 11.2), after the result of the step it may have withdrawn.
     private suspend fun steer() {
         for (steer in ports.goal.takeSteering()) {
+            sends.forgetConfirmedFlow()
             val before = safety.allowance.describe(settings.safety.mode)
             safety = OwnerWords.steered(safety, steer.text, names)
             heard(steer.text)
             // Only a sentence that the steering changed is repeated: remembering joins the allowance but not its sentence (plan 8H).
             val message = TaskText.steered(steer, replies, safety.allowance.describe(settings.safety.mode).takeIf { it != before }, redactor)
             conversation.addOwnerMessage(replies, message)
+            audits.steered(message)
             // Spec 22.5.3: steering that names an app or a contact or adds a category gets its guidance right after it, in
             // a message of Kestrel's own, so that a file's words never become the owner's (D43).
             val arrival = guidance.steered(steer.text, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
@@ -672,13 +682,19 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return
         }
         val failed = done.failed
-        if (done.evidence) resultSteps += replies
+        if (done.evidence) {
+            if (done.tool in SCREEN_READS) screenResults += replies else durableResults += replies
+        }
         if (done.result == StepResult.OWNER_DID_IT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) {
             actedSteps += replies
             if (done.completes) workSteps += replies
         }
-        val rode = if (finishing) riding?.let(checklists::notKept) else reply.ride?.let { checklists.keep(checklists.checkRide(it, doneSteps())) }
+        val rode = when {
+            finishing -> riding?.let(checklists::notKept)
+            !done.executed -> null
+            else -> reply.ride?.let { checklists.keep(checklists.checkRide(it, doneSteps())) }
+        }
         path.acted(done.outcome)
         (done.fault ?: done.repair)?.let(path::broke)
         path.ended()
@@ -865,7 +881,24 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         trace.ledger(ledger.lines)
     }
 
-    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done = when (call) {
+    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done {
+        val before = changes
+        return try {
+            steering.before(call)
+            perform(call, ride)
+        } catch (_: SteeringGate.Withdrawn) {
+            sends.forgetConfirmedFlow()
+            steering.awaitInput()
+            val partial = changes > before
+            val result = if (partial) PARTLY_DONE else WITHDRAWN
+            Done(
+                call.tool, outcome = if (partial) Outcome.CheckFailed(result) else null, result = result, summary = "Step $replies: $result", last = result,
+                executed = partial, completes = false, counted = false, after = if (ownerKeepsPhone) null else fresh(),
+            )
+        }
+    }
+
+    private suspend fun perform(call: AgentCall, ride: ChecklistSteps.RideCheck?): Done = when (call) {
         is AgentCall.Tap, is AgentCall.LongPress, is AgentCall.TypeText, is AgentCall.Scroll, is AgentCall.Swipe, is AgentCall.SetSlider,
         is AgentCall.Back, is AgentCall.Home,
         -> screenSteps.element(call)
@@ -875,6 +908,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.Wait -> screenSteps.wait(call)
         is AgentCall.WaitForTime -> waits.forTime(call)
         is AgentCall.WaitForNotification -> waits.forNotification(call)
+        is AgentCall.WaitForScreen -> waits.forScreen(call)
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
@@ -1050,7 +1084,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The model's fields by ModelOutput's one rule, whose vault gives a value its one placeholder (spec 22.2.2).
         val parts = priced.response.message.parts.joinToString("; ") { part ->
             when (part) {
-                is AssistantPart.ToolCall -> "${part.name} ${ModelOutput.arguments(part.arguments, redactor)}"
+                is AssistantPart.ToolCall -> "${part.name} ${ModelOutput.arguments(part, redactor)}"
                 is AssistantPart.Text -> "text ${ModelOutput.text(part.text, redactor)}"
                 is AssistantPart.Reasoning -> "reasoning"
             }
@@ -1225,6 +1259,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         resumePending = true
         sends.forgetConfirmedFlow()
         expanded.clear()
+        forgetScreenEvidence()
+    }
+
+    /** Keep what was done, but neither a citation nor the audit may prove the current state from an old screen. */
+    fun forgetScreenEvidence() {
+        audits.forgetScreenEvidence(screenResults)
+        screenResults.clear()
+        actedResult = null
+        lastChecked.clear()
+        lastSlider.clear()
     }
 
     /**
@@ -1252,6 +1296,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * shows, so that a run that ends meanwhile closes it as cancelled (spec 22.2.2).
      */
     suspend fun confirm(confirmation: Confirmation, rule: SafetyRule): ConfirmEnd {
+        steering.check()
         events.asking(confirmation.category, confirmation.question, rule)
         val end = limits.waiting { ports.owner.confirm(confirmation) }
         events.decided(confirmation.category, DecisionKind.CONFIRM, confirmation.question, DecisionAnswer.of(end), rule)
@@ -1275,13 +1320,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** A hand-over inside a step, which the transcript shows as [handOver] of the step itself does. */
     suspend fun handOverStep(handOver: HandOver, category: Category?, rule: SafetyRule) {
         events.decided(category, DecisionKind.HAND_OVER, handOver.text, null, rule)
-        handOverOnly(handOver)
+        handOverOnly(handOver, proposed = true)
     }
 
     /** A hand-over without a step of its own, such as a Play services screen in front (D15, D16) or the page of an access (D12). */
-    suspend fun handOverOnly(handOver: HandOver) {
+    suspend fun handOverOnly(handOver: HandOver, proposed: Boolean = false) {
         gate()
-        val end = waitForOwner { ports.owner.handOver(handOver) }
+        if (proposed) steering.check()
+        val end = waitForOwner {
+            trace.said(handOver.text)
+            if (proposed && !steering.clear()) null else ports.owner.handOver(handOver)
+        } ?: throw SteeringGate.Withdrawn()
         hadPhone()
         when (end) {
             HandOverEnd.CONTINUED -> Unit
@@ -1313,17 +1362,19 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * press ([EvaluationClockPolicy.press]), so that a revocation or the grant's end while the action waits cannot let it
      * change the clock (the review of plan 9C's round 5).
      */
-    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome = acting(changes = true) {
+    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome = acting(changes = proposal.kind != ActionKind.SCROLL) {
         val policy = ports.clockPolicy
-        if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) {
-            ports.screen.act(action)
+        val clockGate = if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) {
+            null
         } else {
-            ports.screen.act(action) { act -> policy.press(operation, act) }
+            ActionGate { act -> policy.press(operation, act) }
         }
+        steering.dispatch(ports.screen, action, clockGate)
     }
 
-    // Whether a step did something that can change the phone, also when the ledger has no words for it (spec 14.5).
-    private var acted = false
+    // Count each dispatch, not just the first: a later veto can stop the rest of a step but cannot undo its earlier work.
+    private var changes = 0
+    private val acted: Boolean get() = changes > 0
 
     /**
      * Runs [act], an action that can change something when [changes], and keeps that the run [acted], for its report and its
@@ -1338,14 +1389,19 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * because a stop can cut the wait for its answer, and once [made] says that it was made, the ledger has its [line].
      */
     suspend fun <T> changing(line: String?, made: (T) -> Boolean, change: suspend () -> T): T {
-        val alreadyActed = acted
-        acted = true
-        val result = change()
+        steering.check()
+        changes++
+        val result = try {
+            change()
+        } catch (withdrawn: SteeringGate.Withdrawn) {
+            changes--
+            throw withdrawn
+        }
         if (made(result)) {
             line?.let(ledger::add)
-            if (!alreadyActed) trace.changed()
+            if (changes == 1) trace.changed()
         } else {
-            acted = alreadyActed
+            changes--
         }
         return result
     }
@@ -1415,6 +1471,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 }
                 if (gate()) return Clearance.Again
                 if (confirm(repeats.question(decision.confirmation, screen), assessment.rule) != ConfirmEnd.YES) {
+                    steering.check()
                     if (!talk.interrupted()) return Clearance.Again
                     declined = true
                     throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
@@ -1480,6 +1537,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         // Plan 9B, Task 11: the host's check passed; the audit judges whether the evidence shows what the owner asked for.
         audits.check(call, telling, told)?.let { return it }
+        dataSteps.timers.checkRunning()
         ride?.let { checklists.keep(it) }
         // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
         // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
@@ -1541,13 +1599,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /**
      * The task's steps for "Kestrel, save that as <name>" and the skill offer, or null when its goal typed a vault value
-     * ([learnsFromGoal]) or used a web tool ([GoalPort.webUsed]), or it did nothing (D23; note 8 of plan 8F). What the web
+     * ([learnsFromGoal]), used a web tool ([GoalPort.webUsed]), watched a page ([GoalPort.screenWaitUsed]) or did nothing (D23; note 8 of plan 8F). What the web
      * said is in the steps after it, such as an alarm at today's sunrise, and a replay would take it for right on any day. The
      * same holds for the data tools that read ([RoutineRequest.UNREPEATABLE]), and a goal that pressed
      * a switch without a state that Kestrel could read could not be repeated.
      */
     private fun recording(signature: String?): Recording? =
-        if (!learnsFromGoal() || ports.goal.webUsed || recorded.isEmpty() || switchUnclear || recorded.any { it.tool in RoutineRequest.UNREPEATABLE }) {
+        if (!learnsFromGoal() || ports.goal.webUsed || ports.goal.screenWaitUsed || recorded.isEmpty() || switchUnclear || recorded.any { it.tool in RoutineRequest.UNREPEATABLE }) {
             null
         } else {
             Recording(request.text, recorded.toList(), signature)
@@ -1690,6 +1748,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     override fun toString(): String = "TaskRun(replies=$replies)"
 
     companion object {
+        private const val PARTLY_DONE = "New input stopped the rest of this step. An earlier action already ran. Check the result before trying again."
+        const val WITHDRAWN = "Not run: new input arrived. Decide again from the current screen and the owner's latest instructions."
         const val SPOKEN_LIMIT = 600
         const val TEST_MODE_BLOCK = "Test mode: Kestrel only sends to your own chats."
         const val RESUMED = "The task was paused and has resumed; this is the screen now. Check it before you act."
@@ -1706,6 +1766,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A vision parse that disagrees with OCR is requested once more (plan 9B, Task 10).
         private const val PARSES = 2
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
+        private val SCREEN_READS = setOf(Tools.LOOK_CLOSER, Tools.REPEAT, Tools.WAIT_FOR_SCREEN, Tools.LIST_ALARMS)
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.MEMORY, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,
             Tools.SEARCH_CONVERSATIONS, Tools.SKILL,

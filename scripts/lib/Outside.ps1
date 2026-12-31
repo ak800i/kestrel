@@ -1,12 +1,22 @@
-function Get-ModuleFolders {
-    $folders = @($env:PSModulePath -split [IO.Path]::PathSeparator)
+function Get-WatchEnvironment {
+    [pscustomobject]@{
+        ModulePath = $env:PSModulePath
+        Documents = [Environment]::GetFolderPath('MyDocuments')
+        Programs = $env:ProgramFiles
+        User = $HOME
+        AppData = $env:APPDATA
+        Profiles = @($PROFILE.AllUsersAllHosts, $PROFILE.AllUsersCurrentHost, $PROFILE.CurrentUserAllHosts, $PROFILE.CurrentUserCurrentHost)
+    }
+}
+
+function Get-ModuleFolders($Locations = (Get-WatchEnvironment)) {
+    $folders = @($Locations.ModulePath -split [IO.Path]::PathSeparator)
     if (Test-KestrelWindows) {
-        $documents = [Environment]::GetFolderPath('MyDocuments')
         foreach ($edition in 'PowerShell', 'WindowsPowerShell') {
-            $folders += Join-Path $documents "$edition\Modules"
-            $folders += Join-Path $env:ProgramFiles "$edition\Modules"
+            $folders += Join-Path $Locations.Documents "$edition\Modules"
+            $folders += Join-Path $Locations.Programs "$edition\Modules"
         }
-        $folders += Join-Path $env:ProgramFiles 'PowerShell\7\Modules'
+        $folders += Join-Path $Locations.Programs 'PowerShell\7\Modules'
         $folders += Get-ServicedModuleFolders
     }
     $folders | Where-Object { $_ -and (Test-ReadableFolder $_) } | Sort-Object -Unique
@@ -33,24 +43,25 @@ function Get-ServicedModuleFolders {
 }
 
 function Get-WatchedState([switch]$ModulesOnly) {
+    $locations = Get-WatchEnvironment
     $serviced = @(Get-ServicedModuleFolders)
-    $trees = @(Get-ModuleFolders | Where-Object { $folder = $_; !($serviced | Where-Object { [string]::Equals([IO.Path]::GetFullPath($folder).TrimEnd('\', '/'), [IO.Path]::GetFullPath($_).TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase) }) })
+    $trees = @(Get-ModuleFolders $locations | Where-Object { $folder = $_; !($serviced | Where-Object { [string]::Equals([IO.Path]::GetFullPath($folder).TrimEnd('\', '/'), [IO.Path]::GetFullPath($_).TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase) }) })
     $singles = @()
     if (!$ModulesOnly) {
         foreach ($name in '.config','.ssh','.aws','.azure','.kube','.secrets','.agents','.android','.gradle/init.d','.copilot/hooks') {
-            $trees += Join-Path $HOME $name
+            $trees += Join-Path $locations.User $name
         }
         foreach ($name in '.gitconfig','.npmrc','.gradle/gradle.properties','.gradle/init.gradle','.gradle/init.gradle.kts',
             '.docker/config.json','.copilot/settings.json','.copilot/config.json') {
-            $singles += Join-Path $HOME $name
+            $singles += Join-Path $locations.User $name
         }
         if (Test-KestrelWindows) {
             foreach ($edition in 'PowerShell','WindowsPowerShell') {
-                $trees += Join-Path ([Environment]::GetFolderPath('MyDocuments')) $edition
+                $trees += Join-Path $locations.Documents $edition
             }
-            foreach ($name in 'settings.json','keybindings.json') { $singles += Join-Path $env:APPDATA "Code\User\$name" }
+            foreach ($name in 'settings.json','keybindings.json') { $singles += Join-Path $locations.AppData "Code\User\$name" }
         }
-        $singles += @($PROFILE.AllUsersAllHosts, $PROFILE.AllUsersCurrentHost, $PROFILE.CurrentUserAllHosts, $PROFILE.CurrentUserCurrentHost)
+        $singles += $locations.Profiles
     }
     $state = @{}
     $skip = '[/\\]\.android[/\\](avd[/\\]|cache[/\\]|breakpad[/\\]|[^/\\]*\.lock$|emu-|analytics|adb\.\d+$|adb_usb|modem-nv-ram-)|[/\\]\.config[/\\](gh[/\\]hosts\.yml$|.*[/\\]logs?[/\\])|[/\\]\.agents[/\\].*[/\\]\.cache[/\\]'

@@ -63,7 +63,7 @@ object ActionMapper {
             is AgentCall.SetSlider -> of(ActionKind.SET_SLIDER, call.category, table.entry(call.target)).copy(percent = call.percent)
             is AgentCall.Back -> of(ActionKind.BACK)
             is AgentCall.Home -> of(ActionKind.HOME)
-            is AgentCall.Wait, is AgentCall.WaitForTime -> of(ActionKind.WAIT)
+            is AgentCall.Wait, is AgentCall.WaitForTime, is AgentCall.WaitForScreen -> of(ActionKind.WAIT)
             is AgentCall.LookCloser -> of(ActionKind.LOOK_CLOSER, target = call.target?.let(table::entry))
             is AgentCall.OpenApp -> of(ActionKind.OPEN_APP)
             is AgentCall.OpenUrl -> of(ActionKind.OPEN_URL)

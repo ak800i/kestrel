@@ -35,7 +35,9 @@ internal class GoalOwner(
         return owner.ask(question, kind, choices, highest)
     }
 
-    override suspend fun confirm(confirmation: Confirmation): ConfirmEnd = owner.confirm(confirmation)
+    override suspend fun confirm(confirmation: Confirmation): ConfirmEnd = owner.confirm(confirmation).also {
+        if (it == ConfirmEnd.YES) witness.approved(confirmation.category)
+    }
 
     override suspend fun handOver(handOver: HandOver): HandOverEnd = owner.handOver(handOver).also { watcher.watch() }
 

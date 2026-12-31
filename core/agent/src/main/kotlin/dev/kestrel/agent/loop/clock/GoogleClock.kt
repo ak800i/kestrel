@@ -16,6 +16,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.format.TextStyle
@@ -37,6 +38,22 @@ internal object GoogleClock : ClockApp {
     override val order = ListOrder.BY_TIME
     override val maxAlarms: Int? = null
     override val maxSteps = 40
+
+    // Clock 9.3 uses a custom notification. Its sort key describes the timer, not the notification's creation time.
+    private val timer = Regex("""\d+ \d+\|↺\d+\|RUNNING\|▶(\d{1,2}:\d\d:\d\d\.\d{3})\|Σ(\d{1,2}:[0-5]\d:[0-5]\d)\|Δ0:00:00\|⏳\2""")
+
+    override fun timerDeadline(sortKey: String, posted: ZonedDateTime, seconds: Int): Long? {
+        val (time, length) = timer.matchEntire(sortKey)?.destructured ?: return null
+        if (length != "%d:%02d:%02d".format(Locale.ROOT, seconds / 3600, seconds / 60 % 60, seconds % 60)) return null
+        val start = try {
+            LocalTime.parse(time.padStart(12, '0'))
+        } catch (_: DateTimeParseException) {
+            return null
+        }
+        val sameDay = posted.with(start)
+        val began = if (sameDay > posted) sameDay.minusDays(1) else sameDay
+        return began.plusSeconds(seconds.toLong()).toInstant().toEpochMilli()
+    }
 
     override fun storedLabel(label: String?): String? = label
 

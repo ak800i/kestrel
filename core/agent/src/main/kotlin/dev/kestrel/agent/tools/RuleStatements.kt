@@ -72,11 +72,11 @@ object RuleStatements {
     internal const val TARGET_OR_STEP = "Each item gives a target or a step, not both, and a command only with its step."
     internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it, unless it is a message of the last action's own result that went away."
     internal const val SENT_SHOWN = "When the task sent a message, cite the element that shows it; when it shared items, the chat that shows them."
-    internal const val EVIDENCE_STEP = "The step of a data, memory, wait_for_time or list result, or the owner's, which its result line names: Result (step 5) is step 5."
+    internal const val EVIDENCE_STEP = "The step of a data, memory, wait_for_time, wait_for_screen or list result, or the owner's, which its result line names: Result (step 5) is step 5."
 
     // The same two rules of a round without data tools (plan 9B, decision 20), whose evidence steps are list reads and the owner's.
     internal const val TARGET_OR_STEP_OWNER = "Each item gives a target or a step, not both."
-    internal const val EVIDENCE_STEP_OWNER = "The step of a memory, wait_for_time or list result, or the owner's, which its result line names: Result (step 5) is step 5."
+    internal const val EVIDENCE_STEP_OWNER = "The step of a memory, wait_for_time, wait_for_screen or list result, or the owner's, which its result line names: Result (step 5) is step 5."
     internal val EVIDENCE_COMMAND = "Only for an earlier command's data note in \"${TaskRequest.CONVERSATION_HEADER}\": that command, as " +
         "\"Data from list_sms at step 1\" below \"Command 1\" is command 1, step 1. Only when this task answered from it, without acting on the screen or sending."
 
@@ -95,7 +95,7 @@ object RuleStatements {
     internal const val ITEMS = "At most ${ChecklistRules.MAX_ITEMS} edits per call and ${ChecklistRules.MAX_ITEMS} open items. Conflicting edits to one id are rejected."
     internal const val ITEM_ID = "The item's id from the last checklist result, such as c3; leave it out for a new item."
     internal const val DONE_TEXT = "A done step's text cannot change."
-    internal const val DONE_STEPS = "A successful screen action, a data, memory, wait_for_time or list result, or the owner's step; never wait or look_closer."
+    internal const val DONE_STEPS = "A successful screen action, a data, memory, wait_for_time, wait_for_screen or list result, or the owner's step; never wait or look_closer."
     internal const val ANSWER = "Only ids marked answer at creation. Saved only if finish passes independent verification."
     internal const val WHY = "Required for skipped or failed: why; at most ${ChecklistRules.TEXT_LIMIT} characters."
 

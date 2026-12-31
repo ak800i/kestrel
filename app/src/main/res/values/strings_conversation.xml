@@ -14,7 +14,7 @@
     <string name="conversation_sends_conversation">Starts a new conversation</string>
     <string name="conversation_sends_addition">Adds to the running task</string>
     <string name="conversation_sends_answer">Answers the question</string>
-    <string name="conversation_sends_no">A message here means No</string>
+    <string name="conversation_sends_no">Type No or a correction. Confirm on the card.</string>
     <string name="conversation_sends_nothing">Not possible while paused</string>
     <string name="conversation_sends_step_first">Not possible before your step</string>
     <string name="conversation_sends_continue">Continues the task with your change</string>

@@ -4,6 +4,7 @@ import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.DataPort
+import dev.kestrel.safety.Category
 
 /**
  * What a debug build observes of one round of a goal for its hooks (design D28 of sub-project 5; plan 6B-basefix): the
@@ -13,6 +14,8 @@ import dev.kestrel.agent.port.DataPort
  * 8.1 and 14.4 of sub-project 7), so the witness does not keep them.
  */
 internal interface TaskWitness {
+    fun approved(category: Category) = Unit
+
     fun said(text: String)
 
     /** Kestrel asks the owner [question], the model's or its own. */

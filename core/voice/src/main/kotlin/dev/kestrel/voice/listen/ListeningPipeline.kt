@@ -15,6 +15,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
@@ -117,6 +118,7 @@ class ListeningPipeline(
     scope: CoroutineScope,
     recognitionContext: CoroutineContext,
     private val now: (() -> Long)? = null,
+    private val pendingInput: (Boolean) -> Unit = {},
 ) {
     /** A pipeline whose [recognizer] has loaded already. */
     constructor(
@@ -133,6 +135,7 @@ class ListeningPipeline(
     private val output = Channel<VoiceEvent>(Channel.UNLIMITED)
     private val queue = Channel<Queued>(Channel.UNLIMITED)
     private val endpointer = Endpointer()
+    private val pending = SpeechPending(pendingInput)
 
     // The worker sets it after each event that it sends; the microphone's thread reads and clears it on the next frame.
     private val sent = AtomicBoolean(false)
@@ -158,23 +161,36 @@ class ListeningPipeline(
     private var interruption: Long? = null
     private var hearing = false
 
+    /** A change of playback cannot take ownership of speech that began before it, including the held pause. */
+    @Volatile
+    var capturing = false
+        private set
+
     /**
      * What the pipeline heard, in the order in which the pipeline produces the events. A transcript can come after the
      * keyword events of later audio, because transcribing takes time. Collect it once.
      */
-    val events: Flow<VoiceEvent> = output.receiveAsFlow()
+    val events: Flow<VoiceEvent> = output.receiveAsFlow().transform { event ->
+        try {
+            emit(event)
+        } finally {
+            if (event is VoiceEvent.Heard || event is VoiceEvent.Failed) pending.delivered()
+        }
+    }
 
-    /** Which utterances to transcribe from the next frame on. Any thread may set it. */
+    /** Which new utterances to transcribe. An utterance already being captured keeps its mode until it ends. */
     @Volatile
     var recognition: Recognition = Recognition.ALL
 
     /** Feeds one frame of 16 kHz samples. */
     fun accept(frame: FloatArray) {
-        val wanted = recognition
         val before = lastRecognition
+        val wanted = if (capturing) before else recognition
         if (before == Recognition.NONE && wanted != Recognition.NONE) resume()
         lastRecognition = wanted
         val utterances = detector.accept(frame).map { Utterance(detectorStart + it.startSample, it.samples, it.lead, it.trail) }
+        val hears = detector.hearsSpeech
+        if (wanted != Recognition.NONE && (hears || utterances.isNotEmpty())) pending.capturing(true)
         val hits = spotter.accept(frame).filterNot { isOwnVoice(it.keyword) }
         position += frame.size
         val names = mutableListOf<Long>()
@@ -183,12 +199,14 @@ class ListeningPipeline(
             if (hit.keyword == Keyword.KESTREL) {
                 names += position
                 // Section 8.4: "Kestrel" while Kestrel speaks interrupts it.
-                if (wanted == Recognition.NONE) interruption = position
+                if (wanted == Recognition.NONE) {
+                    pending.capturing(true)
+                    interruption = position
+                }
             }
             if (hit.keyword == Keyword.STOP) stops += position
             output.trySend(VoiceEvent.Spotted(hit.keyword))
         }
-        val hears = detector.hearsSpeech
         // An event for an earlier utterance went out since the last frame: the worker's, or a drop below.
         var answered = sent.getAndSet(false)
         val ready = endpointer.accept(
@@ -208,7 +226,8 @@ class ListeningPipeline(
                     answered = true
                 }
             } else if (transcribes(wanted, kept.named)) {
-                queue.trySend(Queued(kept, endedAt(kept), now?.invoke() ?: 0L))
+                pending.queued()
+                if (!queue.trySend(Queued(kept, endedAt(kept), now?.invoke() ?: 0L)).isSuccess) pending.delivered()
             }
         }
         // The Orchestrator's Event.Speaking: an event for an earlier utterance may have shortened the wait for a task, so
@@ -217,6 +236,9 @@ class ListeningPipeline(
             output.trySend(VoiceEvent.SpeechStarted)
         }
         hearing = hears
+        capturing = wanted != Recognition.NONE && (hears || endpointer.holding)
+        val breakingIn = interruption?.let { position - it <= INTERRUPTION } == true
+        pending.capturing(breakingIn || capturing)
     }
 
     /**
@@ -230,6 +252,8 @@ class ListeningPipeline(
         endpointer.finish()
         interruption = null
         hearing = false
+        capturing = false
+        pending.capturing(false)
     }
 
     /**
@@ -242,6 +266,30 @@ class ListeningPipeline(
             worker.cancelAndJoin()
         } finally {
             output.close()
+            pending.close()
+        }
+    }
+
+    // SpeechStarted is a timer signal, not one event per utterance. The detector may start again while an earlier
+    // transcript still waits, and the endpointer can join both parts. Publish only transitions between busy and quiet.
+    private class SpeechPending(private val publish: (Boolean) -> Unit) {
+        private var capturing = false
+        private var queued = 0
+        private var closed = false
+        private val pending: Boolean get() = !closed && (capturing || queued > 0)
+
+        fun capturing(active: Boolean) = change { capturing = active }
+
+        fun queued() = change { queued++ }
+
+        fun delivered() = change { queued-- }
+
+        fun close() = change { closed = true }
+
+        private inline fun change(update: () -> Unit) = synchronized(this) {
+            val before = pending
+            update()
+            if (pending != before) publish(pending)
         }
     }
 

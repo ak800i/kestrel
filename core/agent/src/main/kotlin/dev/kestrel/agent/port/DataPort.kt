@@ -45,6 +45,9 @@ interface DataPort {
 
     suspend fun setTimer(seconds: Int, label: String?): DataResult
 
+    /** All active notices of the selected clock, or null if they cannot be read. An empty list means a successful read. */
+    suspend fun timerNotices(packageName: String): List<TimerNotice>? = null
+
     suspend fun listNotifications(): DataResult
 
     /** Begins to watch for a notification that fits [wanted], which the caller closes; it needs what [listNotifications] needs. */

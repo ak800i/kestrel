@@ -1,5 +1,7 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.Apk
 import dev.kestrel.agent.port.ApkLookup
@@ -65,7 +67,10 @@ class LastingChangesTest {
     private val cases: Map<String, Case> = mapOf(
         Tools.MEMORY to Case(listOf("action" to "add", "entry" to "The lamp has a blue mode."), "saved a note to your memory", "The lamp has a blue mode.") { owner.answers += Answer.Yes },
         Tools.SET_ALARM to Case(listOf("hour" to 7, "minute" to 30), "set an alarm for 07:30", "07:30", opens("set_alarm", IntentSpec("android.intent.action.SET_ALARM", packageName = "com.example.clock"))),
-        Tools.SET_TIMER to Case(listOf("seconds" to 300), "asked the clock to set a timer", "set_timer 300 s", opens("set_timer", IntentSpec("android.intent.action.SET_TIMER", packageName = "com.example.clock"))),
+        Tools.SET_TIMER to Case(listOf("seconds" to 300), "asked the clock to set a timer", "set_timer 300 s") {
+            opens("set_timer", IntentSpec("android.intent.action.SET_TIMER", packageName = "com.example.clock"))(this)
+            runningTimer(300)
+        },
         Tools.MEDIA_CONTROL to Case(listOf("action" to "pause"), "pressed pause", "media_control pause", ok("media_control", "sent pause")),
         Tools.ADD_CONTACT to Case(listOf("name" to "Vera Testova", "number" to "+1 202 555 0143"), "added the contact Vera Testova", "Vera Testova", ok("add_contact", "added", DataField("name", "Vera Testova"))),
         Tools.DELETE_CONTACT to Case(listOf("contact" to 1), "deleted Vera Testova", "delete_contact contact 1", ok("delete_contact", "deleted the contact")),
@@ -113,6 +118,18 @@ class LastingChangesTest {
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
 
     private val lasting = KINDS.filterValues { it == Kind.CHANGES || it == Kind.OPENS }.keys
+
+    @Test
+    fun aCorrectionDuringAFileDeletionQuestionWithdrawsTheWrite() = runTest {
+        val harness = harness(Tools.DELETE_FILE, stop)
+        harness.owner.onConfirm = { harness.goal.steering += Steer("Keep it", SteerChannel.TYPED) }
+
+        val report = harness.run("Delete the report")
+
+        assertEquals(0, harness.data.files.calls.count { it.startsWith("delete") })
+        assertTrue(!report.acted && report.ledger.isEmpty())
+        assertTrue(harness.lastRequestText().contains("Keep it"))
+    }
 
     @Test
     fun everyToolIsClassifiedAndEachOneWithAnEffectIsTried() {
@@ -174,7 +191,7 @@ class LastingChangesTest {
         val KINDS: Map<String, Kind> = mapOf(
             Kind.CHANGES to listOf(Tools.MEMORY, Tools.SET_ALARM, Tools.SET_TIMER, Tools.MEDIA_CONTROL, Tools.ADD_CONTACT, Tools.DELETE_CONTACT, Tools.MOVE_FILE, Tools.DELETE_FILE),
             Kind.OPENS to listOf(Tools.SHARE_MEDIA, Tools.CREATE_EVENT, Tools.COMPOSE_SMS, Tools.NAVIGATE, Tools.OPEN_FILE, Tools.INSTALL_APK),
-            Kind.WAITS to listOf(Tools.WAIT_FOR_TIME, Tools.WAIT_FOR_NOTIFICATION),
+            Kind.WAITS to listOf(Tools.WAIT_FOR_TIME, Tools.WAIT_FOR_NOTIFICATION, Tools.WAIT_FOR_SCREEN),
             Kind.SCREEN to listOf(
                 Tools.TAP, Tools.LONG_PRESS, Tools.TYPE_TEXT, Tools.SCROLL, Tools.SWIPE, Tools.BACK, Tools.HOME, Tools.OPEN_APP, Tools.OPEN_URL, Tools.OPEN_DEEP_LINK,
                 Tools.OPEN_SETTINGS, Tools.SET_SLIDER, Tools.REPEAT,

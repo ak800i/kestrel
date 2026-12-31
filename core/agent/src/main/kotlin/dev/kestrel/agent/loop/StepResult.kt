@@ -131,17 +131,21 @@ object Changes {
         val focused: Boolean,
     )
 
-    fun outcome(before: ScreenSnapshot, after: ScreenSnapshot, targetKey: String?, hidden: (String?) -> Boolean = { false }): Outcome {
+    fun samePage(before: ScreenSnapshot, after: ScreenSnapshot, excludingBefore: Set<String> = emptySet(), excludingAfter: Set<String> = emptySet()): Boolean {
         val beforeWindow = ScreenTree.frontWindow(before)
         val afterWindow = ScreenTree.frontWindow(after)
         if (beforeWindow?.packageName != afterWindow?.packageName || beforeWindow?.id != afterWindow?.id ||
-            !ScreenSignature.of(before).sameScreen(ScreenSignature.of(after))
+            !ScreenSignature.of(before, excludingBefore).sameScreen(ScreenSignature.of(after, excludingAfter))
         ) {
-            return Outcome.AnotherScreen(null)
+            return false
         }
         val beforeTitle = beforeWindow?.let { ScreenTitle.of(before, it, null, withRule3 = false) }
         val afterTitle = afterWindow?.let { ScreenTitle.of(after, it, null, withRule3 = false) }
-        if (beforeTitle != afterTitle) return Outcome.AnotherScreen(null)
+        return beforeTitle == afterTitle
+    }
+
+    fun outcome(before: ScreenSnapshot, after: ScreenSnapshot, targetKey: String?, hidden: (String?) -> Boolean = { false }): Outcome {
+        if (!samePage(before, after)) return Outcome.AnotherScreen(null)
 
         val old = states(before, hidden)
         val new = states(after, hidden)

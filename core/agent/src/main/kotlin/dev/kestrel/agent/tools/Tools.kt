@@ -74,6 +74,7 @@ object Tools {
     const val INSTALL_APK = "install_apk"
     const val WAIT_FOR_TIME = "wait_for_time"
     const val WAIT_FOR_NOTIFICATION = "wait_for_notification"
+    const val WAIT_FOR_SCREEN = "wait_for_screen"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
@@ -101,10 +102,10 @@ object Tools {
     val LASTING: Set<String> = setOf(MEMORY, SET_ALARM, SET_TIMER, MEDIA_CONTROL, ADD_CONTACT, DELETE_CONTACT, MOVE_FILE, DELETE_FILE)
 
     /** The tools that act on the screen, show an app or read the screen, as `finish` does to check its evidence: they need the task's own screen (section 11.7). */
-    val NEEDS_SCREEN: Set<String> = ACTING + SHOWS_AN_APP + setOf(WAIT, LOOK_CLOSER, FINISH)
+    val NEEDS_SCREEN: Set<String> = ACTING + SHOWS_AN_APP + setOf(WAIT, WAIT_FOR_SCREEN, LOOK_CLOSER, FINISH)
 
-    /** The tools that only let time pass: [WAIT] until the screen changes, [WAIT_FOR_TIME] for a time of the owner's, [WAIT_FOR_NOTIFICATION] until one arrives. */
-    val WAITS: Set<String> = setOf(WAIT, WAIT_FOR_TIME, WAIT_FOR_NOTIFICATION)
+    /** The tools that only let time pass, without acting. */
+    val WAITS: Set<String> = setOf(WAIT, WAIT_FOR_TIME, WAIT_FOR_NOTIFICATION, WAIT_FOR_SCREEN)
 
     /** The argument of a checklist's update that rides along with another call of the same reply. */
     const val RIDE = "checklist"
@@ -121,6 +122,7 @@ object Tools {
     internal const val NOTE_LIMIT = 200
     internal const val NOTES_PER_APP = 3
     internal const val WAIT_MAX = 10
+    internal const val SCREEN_MINUTES = 5
     internal const val LIST_MAX = 20
     internal const val TIMER_MAX = 86_400
     internal const val NAME_LIMIT = 80
@@ -165,8 +167,7 @@ object Tools {
     private val target = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE}")
     private val optionalTarget = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE} Leave it out for the whole screen.")
     private val reason = "reason" to string(
-        "What you do, as the owner would hear it: a short phrase with a verb in -ing, the thing and the app, such as " +
-            "'Pasting the copied text into Keep'; at most $REASON_LIMIT characters.",
+        "For the owner: a verb in -ing, the item and the app, e.g. 'Pasting text into Keep'. At most $REASON_LIMIT characters.",
     )
 
     // The system prompt says what each category covers, once for every tool that declares one.
@@ -299,7 +300,7 @@ object Tools {
         ),
         tool(
             WAIT,
-            "Let the screen load: ends once it changes or the time runs out. Never for a wait that the owner asked for: use $WAIT_FOR_TIME.",
+            "Let the screen load: ends once it changes or the time runs out. For a condition use $WAIT_FOR_SCREEN; for a time use $WAIT_FOR_TIME.",
             listOf("seconds" to integer("How long to wait at most: 1 to $WAIT_MAX seconds."), reason),
             listOf("seconds", "reason"),
         ),
@@ -598,7 +599,7 @@ object Tools {
         // stands before the tools that only some rounds have, and has no reason, because Kestrel words a wait itself.
         tool(
             WAIT_FOR_TIME,
-            "Keep every wait and time of day that the owner asked for, even seconds, whatever the screen does. Call it before you do what comes after it. " +
+            "Keep every duration and time of day that the owner asked for, even seconds, whatever the screen does. Call it before you do what comes after it. " +
                 "If it has passed today, call this too and do not act. If it is over ${WaitTime.MAX_MINUTES} minutes away, do not wait, nor in parts: " +
                 "ask him if an alarm or a reminder will do." +
                 if (capabilities.dataTools) " For a message or a download: $WAIT_FOR_NOTIFICATION." else "",
@@ -610,7 +611,7 @@ object Tools {
             WAIT_FOR_NOTIFICATION,
             "For 'when', wait once and get the next notification's text. Only for 'whenever' or a recurring rule, call $FAIL instead: I can wait for the next notification, but not every one. " +
                 "For an app or a finished download set app only. For a person set from, plus app if known. " +
-                "For a screen: $WAIT_FOR_TIME, then look.",
+                "For this page: $WAIT_FOR_SCREEN.",
             listOf(
                 "from" to string("Person who writes. Never an app or service."),
                 "app" to string("Name of the app that sends the notification."),
@@ -618,6 +619,16 @@ object Tools {
                 "minutes" to integer("At most ${WaitTime.MAX_MINUTES}, the default."),
             ),
             emptyList(),
+        ),
+        tool(
+            WAIT_FOR_SCREEN,
+            "Watch this page once, keeping it open. Never for a recurring rule. Check the result before acting.",
+            listOf(
+                "condition" to string("Disappearance needs text seen now. State needs one control.", ScreenCondition.byName.keys.toList()),
+                "text" to string("Whole label, not a number or a pattern. At most $NAME_LIMIT characters."),
+                "minutes" to integer("Limit: 1 to ${WaitTime.MAX_MINUTES}, default $SCREEN_MINUTES."),
+            ),
+            listOf("condition", "text"),
         ),
         // D55: the web without the screen. A result's number stands for its address, which the model never copies.
         tool(

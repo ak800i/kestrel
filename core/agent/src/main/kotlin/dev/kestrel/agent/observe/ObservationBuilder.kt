@@ -90,7 +90,14 @@ class ObservationBuilder(
         fun viewLabel(): String? = if (shortened) shortView else view
     }
 
-    fun build(input: ObservationInput): Observation {
+    fun build(input: ObservationInput): Observation = checkNotNull(read(input, null))
+
+    /** A watch needs the same filtering and redaction but no prompt, size limit or table. */
+    internal fun plainLabels(snapshot: ScreenSnapshot, visit: (ScreenElement, List<String>) -> Unit) {
+        read(ObservationInput(1, snapshot, null), visit)
+    }
+
+    private fun read(input: ObservationInput, plainLabels: ((ScreenElement, List<String>) -> Unit)?): Observation? {
         val snapshot = input.snapshot
         val elements = snapshot.elements
         val front = ScreenTree.frontWindow(snapshot)?.takeIf { shown(it) }
@@ -199,6 +206,12 @@ class ObservationBuilder(
             for (index in orders.getValue(window.id)) {
                 val element = elements[index]
                 val texts = lineTexts.getValue(index)
+                val position = pass.elementLine(index)
+                val secret = (listOf(index) + held[index].orEmpty()).any { elements[it].password || elements[it].dataSensitive }
+                if (plainLabels != null) {
+                    if (!secret && !redaction.changed(position) && !element.editable) plainLabels(element, texts.labels)
+                    continue
+                }
                 val raw = texts.raw()
                 val line = Line(
                     element = element,
@@ -211,9 +224,7 @@ class ObservationBuilder(
                     star = stars && element.key !in previous.keys,
                     order = lines.size,
                 )
-                val position = pass.elementLine(index)
                 line.redacted = redaction.changed(position)
-                val secret = (listOf(index) + held[index].orEmpty()).any { elements[it].password || elements[it].dataSensitive }
                 describe(
                     line, element, texts.with(redaction.lines[position]), texts, covers = !parents[index] && screenSized(snapshot, element), popup = window.id in popups,
                     secret = secret, focused = typingFocus(element),
@@ -226,6 +237,7 @@ class ObservationBuilder(
                 lineOf[index] = line
             }
         }
+        if (plainLabels != null) return null
         // A line inside a list's row names that row's line, so that a row's own date or checkbox is never read as another row's;
         // a list inside a scrolling container is no row of it.
         for ((index, line) in lineOf) {

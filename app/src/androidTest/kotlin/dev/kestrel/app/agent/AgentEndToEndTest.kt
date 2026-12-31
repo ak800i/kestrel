@@ -82,6 +82,24 @@ class AgentEndToEndTest {
     private val fail = call("fail", null, null, null, "reason" to "I stop here.")
 
     @Test
+    fun waitingForASlowAppLetsTheTaskContinueWithoutClosingIt() = runBlocking {
+        TestAvdRole.assumeServes(AvdRole.CLEAN)
+        val slow = screen.open("SlowActivity", "Slow fixture")
+        // A click listener runs after the tap has returned. The second tap waits for the busy UI thread.
+        repeat(2) { screen.shell("input tap ${slow.bounds.centerX} ${slow.bounds.centerY}") }
+        screen.awaitElement(20_000) { it.packageName == "android" && it.label == "Wait" }
+        val model = ScriptedModel(listOf(fail))
+
+        val ended = AgentTests.ended(AgentTests.run("Read the fixture", model))
+
+        assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
+        assertEquals(1, model.requests.size)
+        val snapshot = screen.session.snapshots.reread().snapshot
+        assertTrue(snapshot.windows.none { it.active && it.packageName == "android" })
+        assertTrue(snapshot.elements.any { it.packageName == FIXTURES && it.label == "Recovered" })
+    }
+
+    @Test
     fun aDeleteIsAskedOnTheCardAndRunsOnceAfterTheOwnersYes() = runBlocking {
         screen.open("MessengerActivity", "Ana Petrović", "--es chat ana")
         val model = ScriptedModel(

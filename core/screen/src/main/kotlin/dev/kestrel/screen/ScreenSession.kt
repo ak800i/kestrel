@@ -6,6 +6,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
+import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -45,6 +47,7 @@ import dev.kestrel.screen.read.WindowEvents
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
@@ -353,6 +356,30 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     suspend fun startTouchWatcher(): Boolean = withContext(Dispatchers.Main) { watcher.start() }
 
     suspend fun stopTouchWatcher() = withContext(Dispatchers.Main) { watcher.stop() }
+
+    /** Requests a lit display only for this watch. A power-button press still switches it off. */
+    suspend fun watchScreen(block: suspend (StateFlow<Long>) -> Unit): Boolean {
+        var overlay: View? = null
+        try {
+            val shown = withContext(Dispatchers.Main.immediate) {
+                val view = View(overlays.context)
+                overlay = view
+                val params = OverlayHost.fullScreen("Kestrel screen wait").apply {
+                    width = 1
+                    height = 1
+                    flags = flags or LayoutParams.FLAG_KEEP_SCREEN_ON
+                }
+                overlays.show(view, params)
+            }
+            if (!shown) return false
+            block(tracker.version)
+            return true
+        } finally {
+            // A silent change that a poll saw must invalidate the snapshot used by the next action too.
+            snapshots.invalidate()
+            withContext(NonCancellable + Dispatchers.Main.immediate) { overlay?.let(overlays::hide) }
+        }
+    }
 
     // Returns once the main thread has handled every event that reached Kestrel before the call.
     private suspend fun drainMainThread() = suspendCancellableCoroutine { drained ->

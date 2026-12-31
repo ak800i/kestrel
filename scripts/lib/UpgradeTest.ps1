@@ -79,6 +79,8 @@ $UpgradeTestRoutineSteps = @('open_app', 'tap')
 # verified tasks proposed (active), one that only the first proposed (waiting) and a routine. The fact's two lines start
 # and end with words that no other text holds, so that a request that holds both holds the whole fact.
 $UpgradeTestFactKey = 'upgrade note'
+$UpgradeTestReadParts = "Read each part of my $UpgradeTestFactKey"
+$UpgradeTestParts = 20
 $UpgradeTestAliasKey = 'mom'
 $UpgradeTestAliasValue = 'contact Upgrade Mom'
 $UpgradeTestRoutineName = 'Upgrade views'
@@ -101,7 +103,7 @@ function Get-UpgradeFactLines {
     @("upgradefactstart colour = blue, $filler", "the second line, $filler upgradefactend")
 }
 
-# The customizations that the test makes in 1.2.x through 1.8.1, which a later release keeps as they are (design spec, 18.8's
+# The customizations that the test makes in 1.2.x through 1.9.0, which a later release keeps as they are (design spec, 18.8's
 # plan R4): a memory file of the Customizations screen (Get-UpgradeMemoryFileName) with the alias and a fact of one line
 # with an '=', which the memory's one entry rule (EntryText, spec 22.3.5) writes as a JSON string; the route line of the
 # two verified runs, which the old release suggests and the test accepts; and the routine that "Save that as" saves.
@@ -112,7 +114,7 @@ function Get-UpgradeMemoryFileName { 'upgrade' }
 # (Shown: the alias with the arrow U+2192). The fact's value starts and ends with the words that Get-UpgradeGuidanceMarks
 # finds, and the written entry stays within an entry's 1,000 characters.
 function Get-UpgradeMemoryFileEntries {
-    $filler = (1..20 | ForEach-Object { "part $_ of the long fact" }) -join ', '
+    $filler = (1..$UpgradeTestParts | ForEach-Object { "part $_ of the long fact" }) -join ', '
     $fact = "$UpgradeTestFactKey = ""upgradefactstart colour = blue, $filler upgradefactend"""
     [pscustomobject]@{ Typed = "$UpgradeTestAliasKey -> $UpgradeTestAliasValue"; Shown = "$UpgradeTestAliasKey $([char]0x2192) $UpgradeTestAliasValue" }
     [pscustomobject]@{ Typed = $fact; Shown = $fact }
@@ -367,6 +369,10 @@ function Get-UpgradeModelReply($Request, $Course) {
     }
     if ($tools.Count -eq 0) { return [pscustomobject]@{ Kind = 'other'; Tool = $null; Arguments = $null; Text = 'OK' } }
     $act = { param($Tool, $Arguments) [pscustomobject]@{ Kind = 'agent'; Tool = $Tool; Arguments = $Arguments; Text = $null } }
+    if ($Course.Parts -lt $UpgradeTestParts -and $tools -contains 'memory' -and
+        ((Get-UpgradeRequestTexts $Request) -join "`n").Contains($UpgradeTestReadParts)) {
+        return & $act 'memory' ([ordered]@{ action = 'recall'; query = "$UpgradeTestFactKey part $($Course.Parts + 1)" })
+    }
     $observation = Get-UpgradeObservation $Request
     if (-not $observation -or $observation.Package -ne $UpgradeTestFixturePackage) {
         return & $act 'open_app' ([ordered]@{ name = $UpgradeTestFixtureLabel; reason = 'The task is in the Kestrel fixtures app.' })
@@ -392,13 +398,14 @@ function Get-UpgradeModelReply($Request, $Course) {
 # The scripted model's course at the stub's start: no finish given (Finished), no label tapped (Tapped) and no tap in the
 # current run (RunTapped). The old release's requests show an earlier screen only as its step's result, so the stub keeps
 # the label that it tapped, in the screen's own letter case, which a route note must name exactly.
-function New-UpgradeModelCourse { [pscustomobject]@{ Finished = 0; Tapped = $null; RunTapped = $false } }
+function New-UpgradeModelCourse { [pscustomobject]@{ Finished = 0; Tapped = $null; RunTapped = $false; Parts = 0 } }
 
 # The course after the scripted model's $Reply (Get-UpgradeModelReply): one finish more and a new run after a finish, and
 # the label and the run's tap after a tap.
 function Step-UpgradeModelCourse($Course, $Reply) {
     [pscustomobject]@{
         Finished = $Course.Finished + $(if ($Reply.Tool -eq 'finish') { 1 } else { 0 })
+        Parts = if ($Reply.Tool -eq 'memory') { $Course.Parts + 1 } elseif ($Reply.Tool -eq 'finish') { 0 } else { $Course.Parts }
         Tapped = if ($Reply.Tool -eq 'tap') { $Reply.Tapped } else { $Course.Tapped }
         RunTapped = if ($Reply.Tool -eq 'tap') { $true } elseif ($Reply.Tool -eq 'finish') { $false } else { $Course.RunTapped }
     }
@@ -767,7 +774,7 @@ function Get-UpgradeDataChange($Before, $After) {
 
 # The data that the test makes in the old release $From for the new release $To (version names), by the old release's
 # version: 'memory', 1.1.x's memory, which 1.2.0 and every later release convert at their first start (plan R3); or
-# 'customizations', the customizations of 1.2.x through 1.8.1, which every later release keeps as they are (plan R4). $null for any other
+# 'customizations', the customizations of 1.2.x through 1.9.0, which every later release keeps as they are (plan R4). $null for any other
 # pair, and when $To is not newer than $From: a release that follows another version first teaches the test the data of
 # that version.
 function Get-UpgradeScenario([string]$From, [string]$To) {
@@ -776,7 +783,7 @@ function Get-UpgradeScenario([string]$From, [string]$To) {
     $new = & $parse $To
     if ($null -eq $old -or $null -eq $new -or $new -le $old -or $old.Major -ne 1) { return $null }
     if ($old.Minor -eq 1 -and $new -ge [version]'1.2.0') { return 'memory' }
-    if ($old -ge [version]'1.2.0' -and $old -le [version]'1.8.1') { return 'customizations' }
+    if ($old -ge [version]'1.2.0' -and $old -le [version]'1.9.0') { return 'customizations' }
     $null
 }
 

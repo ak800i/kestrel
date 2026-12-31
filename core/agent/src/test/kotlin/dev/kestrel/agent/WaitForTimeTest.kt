@@ -91,6 +91,32 @@ class WaitForTimeTest {
         assertTrue(harness.screen.actions.isEmpty())
     }
 
+    @Test
+    fun theMeasuredWaitStartsWithItsDeadlineEvenWhenSetupTakesTime() = runTest {
+        val harness = Harness(chats, listOf(seconds(20), stop))
+        harness.clock.step = 1
+        harness.owner.onWait = { wait ->
+            harness.clock.step = 0
+            val left = wait.left()
+            assertTrue(left in 19_001L..19_999L)
+            harness.pass(left)
+            WaitEnd.TIME
+        }
+
+        assertEquals("wait_for_time=20s,fail", StepNote.wire(harness.run("Wait 20 seconds").path))
+    }
+
+    @Test
+    fun thePathKeepsTheActualFractionWhenTheOwnerEndsAWaitEarly() = runTest {
+        val harness = Harness(chats, listOf(seconds(20), stop))
+        harness.owner.onWait = {
+            harness.pass(4_999)
+            WaitEnd.GO_ON
+        }
+
+        assertEquals("wait_for_time=4999ms,fail", StepNote.wire(harness.run("Wait 20 seconds").path))
+    }
+
     // `wait` ends with the first change of the screen; an owner's time does not.
     @Test
     fun aChangeOfTheScreenDoesNotEndAShortTimedWait() = runTest {

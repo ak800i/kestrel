@@ -1,5 +1,8 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
+import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
@@ -22,6 +25,23 @@ import org.junit.Test
  * request), so the run takes the turn as each such wait ends, before anything touches the screen again.
  */
 class ScreenTurnTest {
+    @Test
+    fun aCorrectionDuringTheHandOverTracePreventsThePromptAndLeavesTheGoalItsScreen() = runTest {
+        val harness = Harness(
+            Screens.chat("Mila Ilić", "Hi", call = true),
+            listOf(call("tap", "Call", "Button", null, "reason" to "call her", "category" to "calls"), call("fail", null, null, null, "reason" to "Stop.")),
+        )
+        harness.goal.onTraced = { if (it is TraceEntry.Said) harness.goal.steering += Steer("Don't call", SteerChannel.SPOKEN) }
+        var readWithoutTurn = false
+        harness.screen.onSnapshot = { if (!harness.goal.holdsScreen) readWithoutTurn = true }
+
+        harness.run("Call Mila")
+
+        assertEquals(0, harness.owner.handOvers.size)
+        assertTrue(!readWithoutTurn && harness.goal.holdsScreen)
+        assertTrue("Don't call" in harness.lastRequestText())
+    }
+
     // The access hand-over ends by itself once Android's page has left the front, maybe while the owner's command still
     // acts there; the run opens the task's app again only once the turn is its own.
     @Test

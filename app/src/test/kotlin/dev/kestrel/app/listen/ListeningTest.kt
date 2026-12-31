@@ -519,6 +519,50 @@ class ListeningTest {
         assertTrue(copy.await())
     }
 
+    @Test
+    fun aSecondUtteranceKeepsTheAcknowledgementOfYesAndProgressSilent() = runTest {
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        val inputs = mutableListOf<InputIntent>()
+        listening.converse = { inputs += it.intent }
+        listening.send(Event.Sounds(true))
+        listening.send(Event.ChannelCleared(4))
+        listening.send(Event.ChannelAsks(4, "Send it?", QuestionKind.CONFIRM))
+        runCurrent()
+        session.replies.single().complete(Spoke.FINISHED)
+        runCurrent()
+
+        session.listener.pendingInput(true)
+        session.listener.send(Event.Heard("yes", named = false))
+        runCurrent()
+        assertTrue(inputs.single() is InputIntent.Answer)
+        assertEquals(1, session.said.size)
+        val progress = backgroundScope.launch { listening.voicePath.narrate("Opening Keep", listening.voicePath.came()) { true } }
+        runCurrent()
+        assertTrue(progress.isCompleted)
+        assertEquals(1, session.said.size)
+        assertEquals(Recognition.ALL, session.recognition)
+    }
+
+    @Test
+    fun progressAndAnAcknowledgementCheckTheMicrophoneAgainAtPlayback() = runTest {
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        listening.send(Event.Sounds(true))
+        listening.send(Event.Heard("Kestrel, open Keep", named = true))
+        runCurrent()
+        session.listener.pendingInput(true)
+        assertFalse(session.sayingRules.single()())
+        session.replies.single().complete(Spoke.STOPPED)
+        session.listener.pendingInput(false)
+        runCurrent()
+        backgroundScope.launch { listening.voicePath.narrate("Opening Keep", listening.voicePath.came()) { true } }
+        runCurrent()
+        assertEquals(2, session.said.size)
+        session.listener.pendingInput(true)
+        assertFalse(session.sayingRules.last()())
+    }
+
     // Spec 8.4: the sound goes to the player with the words that it comes before, so that it never plays over speech.
     @Test
     fun theSoundsReachThePlayerWithTheirWordsAndNoTextOfTheirsReachesTheBar() = runTest {

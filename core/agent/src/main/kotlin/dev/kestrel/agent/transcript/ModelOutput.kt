@@ -1,5 +1,6 @@
 package dev.kestrel.agent.transcript
 
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.safety.Redactor
@@ -51,8 +52,14 @@ class ModelOutput private constructor(
                 parts.any { it is AssistantPart.Reasoning } || response.usage.reasoning > 0 -> ThinkingKind.UNREADABLE
                 else -> ThinkingKind.NONE
             }
-            val calls = parts.filterIsInstance<AssistantPart.ToolCall>().map { ModelCall(it.id, it.name, kept(it.arguments, arguments(it.arguments, redactor))) }
-            val unusable = response.invalidToolCall?.let { call -> decodedRaw(call.text, redactor).let { (decoded, redacted) -> UnusableCall(call.kind, kept(decoded, redacted)) } }
+            val calls = parts.filterIsInstance<AssistantPart.ToolCall>().map { ModelCall(it.id, it.name, kept(it.arguments, arguments(it, redactor))) }
+            val unusable = response.invalidToolCall?.let { call ->
+                if (call.tool == Tools.WAIT_FOR_SCREEN) {
+                    UnusableCall(call.kind, kept(call.text, "{}"))
+                } else {
+                    decodedRaw(call.text, redactor).let { (decoded, redacted) -> UnusableCall(call.kind, kept(decoded, redacted)) }
+                }
+            }
             return ModelOutput(text, thinking, summary, calls, unusable, hidden)
         }
 
@@ -64,6 +71,10 @@ class ModelOutput private constructor(
          * the transcript and the activity log.
          */
         fun arguments(arguments: JsonObject, redactor: Redactor): JsonObject = redacted(arguments, redactor) as JsonObject
+
+        /** A watch can name a private label even when it is not a secret that the redactor recognises. */
+        fun arguments(call: AssistantPart.ToolCall, redactor: Redactor): JsonObject =
+            if (call.name == Tools.WAIT_FOR_SCREEN) JsonObject(emptyMap()) else arguments(call.arguments, redactor)
 
         /** A raw call's [text], decoded as JSON and redacted as arguments are, or else read with its escapes and redacted. */
         fun raw(text: String, redactor: Redactor): String = decodedRaw(text, redactor).second

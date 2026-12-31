@@ -170,6 +170,7 @@ import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.engine.PastDeletion
 import dev.kestrel.conversation.engine.TimerSource
 import dev.kestrel.conversation.goal.GoalRunner
+import dev.kestrel.conversation.goal.PendingInputs
 import dev.kestrel.conversation.local.LocalRequests
 import dev.kestrel.conversation.machine.ConversationEvent
 import dev.kestrel.conversation.machine.ConversationState
@@ -983,6 +984,7 @@ class AppGraph(context: Context) {
      */
     internal val conversations: ConversationEngine by lazy {
         ConversationEngine(
+            pendingInputs = pendingInputs,
             scope = scope,
             store = conversationStore,
             transcript = conversationTranscript,
@@ -1246,6 +1248,8 @@ class AppGraph(context: Context) {
         found = { recentContacts.names() },
     )
 
+    private val pendingInputs = PendingInputs()
+
     /**
      * Kestrel's listening, one for the whole process (design spec, sections 7.2 and 7.3), so that the accessibility
      * service, the notification and the tile reach it whether or not ListeningService runs. Its thread runs one thing at a
@@ -1253,6 +1257,7 @@ class AppGraph(context: Context) {
      */
     val listening: Listening by lazy {
         Listening(
+            inputPending = pendingInputs::change,
             scope = scope,
             thread = Dispatchers.Default.limitedParallelism(1),
             sessions = object : VoiceSessions {

@@ -27,7 +27,7 @@ internal object RoutineRequest {
      */
     val UNREPEATABLE: Set<String> = Tools.NOT_IN_ROUTINES + setOf(
         Tools.FIND_MEDIA, Tools.LIST_EVENTS, Tools.LIST_NOTIFICATIONS, Tools.LIST_SMS, Tools.LIST_CALLS, Tools.GET_LOCATION, Tools.LIST_ALARMS,
-        Tools.SHARE_MEDIA, Tools.CREATE_EVENT, Tools.DELETE_CONTACT, Tools.REPEAT, Tools.WAIT_FOR_NOTIFICATION,
+        Tools.SHARE_MEDIA, Tools.CREATE_EVENT, Tools.DELETE_CONTACT, Tools.REPEAT, Tools.WAIT_FOR_NOTIFICATION, Tools.WAIT_FOR_SCREEN,
     )
 
     /** Whether [steps] carry out [said]: the owner's request, or a phrasing, with a `{slot}` marker for each slot's value. */

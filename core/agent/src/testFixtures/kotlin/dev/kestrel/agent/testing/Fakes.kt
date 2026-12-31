@@ -81,6 +81,7 @@ import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.port.TimedWait
+import dev.kestrel.agent.port.TimerNotice
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.transcript.TurnEvent
@@ -97,6 +98,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.yield
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -159,6 +162,21 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
      * still gives [current], and [reread] gives this. Null: the screen is [current].
      */
     var unreported: ScreenSnapshot? = null
+
+    val changes = MutableStateFlow(0L)
+    var watching = false
+        private set
+
+    override suspend fun watchScreen(block: suspend (StateFlow<Long>) -> Unit): Boolean {
+        check(!watching)
+        watching = true
+        try {
+            block(changes)
+            return true
+        } finally {
+            watching = false
+        }
+    }
 
     override suspend fun reread(): ScreenSnapshot? {
         onSnapshot()
@@ -361,6 +379,7 @@ class FakeOwner : OwnerPort {
 
 /** The data tools as the tests script them: one answer per tool, the next answer first when a queue holds one. */
 class FakeData : DataPort {
+    var timerNotices: (String) -> List<TimerNotice>? = { null }
     val results = mutableMapOf<String, ArrayDeque<DataResult>>()
     val calls = mutableListOf<String>()
 
@@ -421,6 +440,7 @@ class FakeData : DataPort {
     override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean) = next("set_alarm").also { alarmShowsClock += showClock }
     override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
     override suspend fun setTimer(seconds: Int, label: String?) = next("set_timer")
+    override suspend fun timerNotices(packageName: String): List<TimerNotice>? = timerNotices.invoke(packageName)
     override suspend fun listNotifications() = next("list_notifications")
 
     /** What each `wait_for_notification` watched for, in order. */
@@ -715,6 +735,8 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
  * time the loop drains.
  */
 class FakeGoal : GoalPort {
+    override val pendingInputs = kotlinx.coroutines.flow.MutableStateFlow(0)
+    override val steeringWaiting: Boolean get() = steering.isNotEmpty()
     val steering = ArrayDeque<Steer>()
     val steps = mutableListOf<Int>()
 
@@ -741,6 +763,8 @@ class FakeGoal : GoalPort {
 
     override val webUsed: Boolean get() = earlierWeb || TraceEntry.WebUsed in traces
 
+    override val screenWaitUsed: Boolean get() = TraceEntry.ScreenWaitUsed in traces
+
     /** The id of the goal's conversation (plan 8H), none by default. */
     var conversationId: String? = null
 
@@ -749,10 +773,16 @@ class FakeGoal : GoalPort {
     /** Answers each of the goal's screen turns: true when it waited for an instant command (design 6.5 of sub-project 7). */
     var screenTurn: suspend () -> Boolean = { false }
     var screenTurns = 0
+    var holdsScreen = true
+        private set
+
+    override fun releaseScreen() {
+        holdsScreen = false
+    }
 
     override suspend fun takeScreen(): Boolean {
         screenTurns++
-        return screenTurn()
+        return screenTurn().also { holdsScreen = true }
     }
 
     override fun takeSteering(): List<Steer> {

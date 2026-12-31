@@ -150,7 +150,9 @@ internal object TaskText {
             doneLine(resume.done, quoting),
             loadedLine(resume.loaded),
             waited,
-        ) + resume.steered.map { OwnerLines.added(it.channel, EARLIER_ROUND, it.text) } + "Look at the screen afresh; it may have changed."
+        ) + earlierSteering(resume) + "Look at the screen afresh; it may have changed."
+
+    fun earlierSteering(resume: ResumeNote): List<String> = resume.steered.map { OwnerLines.added(it.channel, EARLIER_ROUND, it.text) }
 
     // The skills and instructions files that the goal's earlier runs loaded (spec 22.6.2; plan 8F), by their names in their
     // record's form, each on this one line, so that the model can load them again in a run that starts with nothing loaded.

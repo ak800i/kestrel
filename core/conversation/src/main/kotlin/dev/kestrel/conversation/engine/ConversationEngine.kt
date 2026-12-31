@@ -22,6 +22,7 @@ import dev.kestrel.conversation.context.RecordText
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.goal.GoalListener
 import dev.kestrel.conversation.goal.GoalRunner
+import dev.kestrel.conversation.goal.PendingInputs
 import dev.kestrel.conversation.goal.RoundPlan
 import dev.kestrel.conversation.goal.RunningGoal
 import dev.kestrel.conversation.goal.SkillStart
@@ -140,6 +141,7 @@ class ConversationEngine(
     private val timers: TimerSource = TimerSource.REAL,
     private val alarm: WakeAlarm = WakeAlarm.NONE,
     private val mayTalk: () -> Boolean = { true },
+    private val pendingInputs: PendingInputs = PendingInputs(),
 ) {
     private sealed interface Message {
         class Event(val event: ConversationEvent) : Message
@@ -415,7 +417,10 @@ class ConversationEngine(
     }
 
     /** Any thread; never blocks. */
-    fun submit(input: OwnerInput) = post(ConversationEvent.Input(input))
+    fun submit(input: OwnerInput) {
+        pendingInputs.change(true)
+        post(ConversationEvent.Input(input))
+    }
 
     fun signal(signal: PhoneSignal) = post(ConversationEvent.Signal(signal))
 
@@ -623,6 +628,7 @@ class ConversationEngine(
             report("The conversation", e)
             settle(message)
         } finally {
+            if (message is Message.Event && message.event is ConversationEvent.Input) pendingInputs.change(false)
             ((message as? Message.Event)?.event as? ConversationEvent.Dialogue)?.let { owner.heard(it.event) }
             // A trace never waits for a save that a failure skipped.
             unsaved.forEach { it.complete(Unit) }
@@ -796,7 +802,7 @@ class ConversationEngine(
         val id = checkNotNull(state.id) { "A goal resumes in an open conversation" }
         val held = checkNotNull(state.goal) { "Only an open goal resumes" }
         val record = goalRecord(id, held)
-        val goal = running ?: RunningGoal(held.record, effect.command, emptyMap(), emptyList(), listener(id, held.record), secretTyped = record.secretTyped, webUsed = record.webUsed).also { running = it }
+        val goal = running ?: restoredGoal(id, held.record, effect.command, emptyList(), record).also { running = it }
         goal.command = effect.command
         effect.input?.let { goal.options = it.options }
         (effect.input?.id ?: effect.tap)?.let(goal::actedFor)
@@ -1235,15 +1241,20 @@ class ConversationEngine(
         recordsOf = snapshot.id
         dirty = false
         running = snapshot.goal?.let { goal ->
-            RunningGoal(
-                goal.record, 0, emptyMap(), snapshot.steering.map(SteeringMessage::restored), listener(snapshot.id, goal.record),
-                secretTyped = snapshot.records.getOrNull(goal.record - 1)?.secretTyped == true,
-                webUsed = snapshot.records.getOrNull(goal.record - 1)?.webUsed == true,
-            )
+            restoredGoal(snapshot.id, goal.record, 0, snapshot.steering.map(SteeringMessage::restored), snapshot.records.getOrNull(goal.record - 1))
         }
     }
 
+    private fun restoredGoal(id: ConversationId, number: Int, command: Int, steering: List<SteeringMessage>, record: CommandRecord?) = RunningGoal(
+        number, command, emptyMap(), steering, listener(id, number),
+        secretTyped = record?.secretTyped == true,
+        webUsed = record?.webUsed == true,
+        screenWaitUsed = record?.screenWaitUsed == true,
+    )
+
     private fun listener(conversation: ConversationId, record: Int): GoalListener = object : GoalListener {
+        override val pendingInputs = this@ConversationEngine.pendingInputs.pending
+
         override val conversationId: String = conversation.value
 
         override fun stepStarted(step: Int) {

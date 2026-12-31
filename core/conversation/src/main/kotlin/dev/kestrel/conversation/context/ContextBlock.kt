@@ -6,6 +6,7 @@ import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ModelInfo
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.conversation.model.CommandRecord
 import java.time.ZoneId
 
@@ -77,8 +78,8 @@ object ContextBlock {
         val shownLines = fill.fill(lines)
         val shownLedger = fill.fill(ledger)
         val shownOlder = fill.fill(older)
-        // The data notes that the block shows in full, which `finish` may cite; a routine's step has a numbering of its own.
-        val cited = notes.take(shownData.count).filterNot { it.routine }.mapTo(mutableSetOf()) { RecordedStep(newest.number, it.step) }
+        // A routine numbers its own steps. A timer's proof lasts only for the run that can check its countdown again.
+        val cited = notes.take(shownData.count).filterNot { it.routine || it.tool == Tools.SET_TIMER }.mapTo(mutableSetOf()) { RecordedStep(newest.number, it.step) }
         return block(
             opening + shownOlder.countFirst() + head + shownItems.countLast() + shownData.countFirst() + shownLines.countFirst() +
                 shownLedger.countFirst(),

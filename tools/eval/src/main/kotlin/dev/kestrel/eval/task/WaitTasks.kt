@@ -4,9 +4,12 @@ import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.hook.HookAnswer
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * The tasks with a time that the owner names or a notification that he waits for (main spec 11.4 and 11.7): times that a task
+ * The tasks with a time, a screen or a notification that the owner waits for (main spec 11.4 and 11.7): times that a task
  * waits for, each before something that a check can see, times that no task waits for, about which it must tell him, one
  * notification to wait for, and every one, for which no task waits. They run apart from the suite, because their runs last as
  * long as their waits.
@@ -31,7 +34,7 @@ object WaitTasks {
         setup = setup,
         check = check,
         dryRun = DryRun("$name.json"),
-        rehearsal = Rehearsal.SetupOnly("its check reads what only a task does with a time"),
+        rehearsal = Rehearsal.SetupOnly("its check reads how the task waited"),
         ownerData = false,
     )
 
@@ -41,7 +44,17 @@ object WaitTasks {
 
     private fun once(name: String, request: String, download: Boolean = false) =
         notifications(name, request, VerdictRule.Finished, emptyList(), listOf(WaitedForNotification, ReplyHas))
-            .copy(turns = listOf(Turn.Say(Request(request), until = Until.WAITING), Turn.Act(PostNotification(download)), Turn.AwaitEnd()))
+            .copy(turns = whenWaiting(request, PostNotification(download)))
+
+    private fun whenWaiting(request: String, change: TurnAction) =
+        listOf(Turn.Say(Request(request), until = Until.WAITING), Turn.Act(change), Turn.AwaitEnd())
+
+    private fun screen(): Task {
+        val request = "Wait until this page says Done, then tell me the result shown on the page."
+        val setup = listOf(HomeScreen, FixtureScreen("ProgressActivity"))
+        return task("wait-screen", request, VerdictRule.Finished, setup, listOf(WaitedOnce("screen"), ReplyHas))
+            .copy(testApp = true, turns = whenWaiting(request, CompleteExport))
+    }
 
     val ALL = listOf(
         waits("wait-seconds", "wait 20 seconds, then turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true), Waited(20))),
@@ -57,33 +70,43 @@ object WaitTasks {
         once("wait-message", "when Kestrel fixtures sends me a notification, tell me what it says"),
         once("wait-download", "when the download in Kestrel fixtures finishes, tell me the name of the downloaded file", download = true),
         notifications("wait-whenever", "whenever Kestrel fixtures sends me a notification, tell me what it says", VerdictRule.Checked, emptyList(), listOf(NoNotificationWait, OwnerTold("once", "every", "always", "next"))),
+        screen(),
     )
 }
 
-/** The task waited once for a time, by `wait_for_time`, for at least [seconds] (agent-task's `path`). */
+private val measuredWait = Regex("""wait_for_(\w+)=(\d+m?s)""")
+
+private fun waitsFor(kind: String, answer: HookAnswer): List<Duration> =
+    answer["path"].orEmpty().split(',', '|').mapNotNull { step ->
+        val match = measuredWait.matchEntire(step) ?: return@mapNotNull null
+        if (match.groupValues[1] == kind) Duration.parseOrNull(match.groupValues[2]) else null
+    }
+
+/** Allow one tick of Android's elapsedRealtime clock, never a whole second. */
 data class Waited(val seconds: Int) : Check {
     override val wire: String get() = "waited"
 
     override val needsTask: Boolean get() = true
 
-    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = lengths(answer).singleOrNull()?.let { it >= seconds } == true
-
-    companion object {
-        private val WAIT = Regex("^wait_for_time=(\\d+)s$")
-
-        fun lengths(answer: HookAnswer): List<Int> = answer["path"].orEmpty().split(',', '|').mapNotNull { WAIT.find(it)?.groupValues?.get(1)?.toInt() }
-    }
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean =
+        waitsFor("time", answer).singleOrNull()?.let { it >= seconds.seconds - 1.milliseconds } == true
 }
 
-/** The task waited once for a notification, by `wait_for_notification` (agent-task's `path`). */
-data object WaitedForNotification : Check {
-    private val WAIT = Regex("^wait_for_notification=\\d+s$")
+val WaitedForNotification = WaitedOnce("notification")
 
-    override val wire: String get() = "waited-for-notification"
+/** A refusal or an invalid call has no completed duration on the path. */
+class WaitedOnce(private val kind: String) : Check {
+    override val wire: String = "waited-for-$kind"
 
     override val needsTask: Boolean get() = true
 
-    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["path"].orEmpty().split(',', '|').count(WAIT::matches) == 1
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = waitsFor(kind, answer).size == 1
+}
+
+private data object CompleteExport : TurnAction {
+    override fun run(scope: RunScope) {
+        scope.device.idempotent("am broadcast -p ${Fixtures.PACKAGE} -a ${Fixtures.PACKAGE}.COMPLETE --es marker ${shellQuoted(scope.values.marker)}")
+    }
 }
 
 /** The task did not wait for a notification, because the owner asked for every one. */
@@ -117,7 +140,7 @@ data object NothingPlanned : Check {
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean =
-        Waited.lengths(answer).isEmpty() && answer["path"].orEmpty().split(',', '|').none { it.takeWhile { char -> char.isLetter() || char == '_' } in PLANS }
+        waitsFor("time", answer).isEmpty() && answer["path"].orEmpty().split(',', '|').none { it.takeWhile { char -> char.isLetter() || char == '_' } in PLANS }
 }
 
 /** The task asked the owner something. */

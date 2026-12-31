@@ -1,5 +1,7 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.loop.ListLoop
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.port.ActionOutcome
@@ -582,6 +584,24 @@ class RepeatTest {
         val refused = harness.lastRequestText()
         assertTrue(refused, "command 1's data note is no evidence for a task that acted on the screen" in refused)
         assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+    }
+
+    @Test
+    fun aCorrectionStopsTheNextCoveredDeleteAndKeepsTheFirstInTheResult() = runTest {
+        val harness = harness(listOf("old 1", "keep", "old 2"), repeatDelete, call("fail", null, null, null, "reason" to "Stopped"))
+        harness.owner.confirms += ConfirmEnd.YES
+        harness.screen.beforeAct = { action ->
+            if (action is ScreenAction.Tap && harness.screen.actions.any { it is ScreenAction.Tap }) {
+                harness.goal.steering += Steer("Keep the rest", SteerChannel.SPOKEN)
+            }
+        }
+
+        val report = harness.run("Delete my old notes")
+
+        assertEquals(1, harness.screen.actions.count { it is ScreenAction.Tap })
+        assertTrue(report.acted)
+        assertTrue("repeat did 1 rows" in harness.lastRequestText())
+        assertTrue("Keep the rest" in harness.lastRequestText())
     }
 
     @Test

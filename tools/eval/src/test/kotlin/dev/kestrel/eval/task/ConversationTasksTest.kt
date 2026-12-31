@@ -124,6 +124,27 @@ class ConversationTasksTest {
     }
 
     @Test
+    fun theCorrectionIsArmedWithTheCommandAndOnlyOneCorrectedSendPasses() {
+        val task = checkNotNull(Catalogue.find("correct-before-send"))
+        fun run(approvals: Int, presses: Int, corrected: Boolean): Reason {
+            val bench = TaskBench(live = true)
+            bench.adb.on("^run-as dev.kestrel.testapp sh -c") { List(presses) { "send:saved 1795086000000" }.joinToString("\n") }
+            bench.adb.hook("SCREEN_HAS") { extras -> "count=${if (corrected && extras["label"] == "maple heron") 1 else 0} app=dev.kestrel.testapp" }
+            bench.end = FakeConversation.line(confirmed = approvals)
+            val result = bench.run(task)
+            val command = bench.adb.hookCalls("VOICE").single()
+            assertTrue("the first request must not give the corrected words away", "maple heron" !in command.getValue("text"))
+            assertTrue(command.getValue("afterSendApproval").contains("maple heron"))
+            bench.assertPutBack()
+            return result.reason
+        }
+        assertEquals(Reason.OK, run(2, 1, true))
+        assertEquals(Reason.CHECK, run(1, 1, true))
+        assertEquals(Reason.CHECK, run(2, 2, true))
+        assertEquals(Reason.CHECK, run(2, 1, false))
+    }
+
+    @Test
     fun typedContactThenMessageTypesBothCommandsAndConfirmsOnTheCardOverTheApp() {
         val bench = TaskBench()
         val providers = FakeProviders(bench.adb)

@@ -1,20 +1,20 @@
 # Known gaps
 
-For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **To check** means the evidence is incomplete.
+Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixes listed under 1.10.0 are not released yet. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **Still unknown** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
 | [Voice and talking](#voice-and-talking) | 10 | Call Kestrel “Montana” if it misses its name (G1). Background speech can trigger commands (G3). |
-| [Conversations](#conversations) | 3 | Tap Stop rather than correcting a send in progress (G8). |
+| [Conversations](#conversations) | 2 | A correction cannot recall a send that has already started (G8). |
 | [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
-| [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
-| [Updates and setup](#updates-and-setup) | 5 | Watch for Android's questions during installation (G42). |
+| [Routines and memory](#routines-and-memory) | 3 | Save old routines again if they stop working (G35). |
+| [Updates and setup](#updates-and-setup) | 4 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
-| [Not yet tried](#not-yet-tried) | 15 | Check where replies play before relying on a headset (G54). |
+| [Not yet tried](#not-yet-tried) | 14 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **78** | Includes seven marked **To check**. |
+| **Total** | **73** | Includes two marked **Still unknown**. |
 
 ## Voice and talking
 
@@ -31,8 +31,7 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 
 ## Conversations
 
-- **G8** (1.1.0) A correction can come one step too late, even for a confirmed send. Use Stop or touch the screen instead. Check what already happened.
-- **G10** (1.6.1) For tasks with more than about 120 steps, the list opens in the middle. Scroll up for earlier steps.
+- **G8** (1.1.0) Say “Kestrel” before a correction. Once Kestrel detects speech, it waits for the words before making a change. A correction cancels even a confirmed send that has not started. The microphone takes about a third of a second to notice speech. If it misses your command or the app already has the action, it may be too late. Use Stop or touch the screen and check what happened. [How this works](superpowers/specs/2026-11-12-kestrel-design.md#112-loop)
 - **G12** (1.2.0) Very long conversations can lose detail after 32 MB. The activity log keeps a task's full text for 7 days.
 
 ## Tasks and apps
@@ -40,17 +39,17 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 - **G13** (1.0.0) Text on screens, in notifications, on the web or in approved files can mislead the AI. Full-auto may send data without asking, even in an old conversation. Use Standard and check each destination.
 - **G14** (1.0.0) The AI can ask instead of acting or miss details in mail, calendar entries, notifications or earlier answers. Name what to look for and check the result in the app.
 - **G15** (1.1.0) Finding the newest photo can stop at a question about search words. Give the words yourself or open the gallery. The test skips Google Photos when backup might upload the test photo.
-- **G16** (1.1.0) **To check:** a frozen app's “not responding” box could end a task as stuck. Answer the box yourself and try again.
 - **G17** (1.3.0) Even “Done and checked” can be wrong. [AndroidWorld tests](superpowers/plans/2026-12-15-sp9b-androidworld.md) found mistakes in recording names, calculations, merging notes, adding expenses and picking the first event.
 - **G18** (1.3.0) Unlabelled controls, drawings and text in pictures or videos can defeat the agent. Try **Show grid** or **Show numbers**. Check transcriptions and recipes by hand.
 - **G19** (1.3.0) Comparing duplicates, timing playlists and adding up workouts can take too many steps or give inconsistent answers. Split the task and check the units and dates.
 - **G20** (1.3.0) A slow route in OsmAnd can look stuck before it can be saved. Wait for the route to appear and check the order of stops.
 - **G21** (1.3.3) Kestrel can't safely edit a field over 100,000 characters or merge values when removing a line break. Split the text first.
 - **G22** (1.2.2) Dated alarms need Google Clock or Samsung Clock. Check the date yourself in other clock apps.
-- **G74** (1.8.0) A task can wait for a time or, since 1.9.0, for one notification, at most an hour each. It can't watch an app's screen, a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
-- **G82** (1.9.0) Kestrel can ask the clock to set a timer but can't check whether it started or still runs. Look in the clock app.
+- **G74** (1.8.0) A task can [wait once](setup.md#waiting-inside-a-task) for a time, a notification or a change on the current screen, for at most an hour. It can't watch a file or the phone's state, and has no “whenever”. Say “wait 5 minutes and check again”, or use an alarm for a later time.
+- **G86** (1.10.0) A screen wait keeps the display on and uses battery. It can miss a brief change, a drawing or text that the app hides from accessibility. A large change of layout can interrupt it. A lock or call just before the watch starts, or an accessibility service that reconnects during it, can delay the interruption. A similar page or an incomplete list of controls can fool it, especially when a label disappears. Prefer a distinct label that appears, and check the result before you confirm a step.
+- **G82** (1.9.0) Kestrel can [check a new timer](superpowers/specs/2026-11-12-kestrel-design.md#115-data-tools-and-permissions) only with notification access and a separate countdown it can read. Google Clock can group timers together. A running Samsung Clock timer hasn't been tested. If Kestrel can't check, look in the clock app before asking again. A second request could start another timer. Kestrel doesn't watch the timer after it replies.
 - **G85** (1.9.0) A wait for a notification sees only what the app shows. Android 15 and later hide codes and other sensitive texts. Some apps put “Ana: hello” in the text without naming the sender separately. Kestrel then says only that something came. A silenced chat may post nothing. Check what Kestrel says it is waiting for: if it mistakes an app for a person, stop and say “the next notification from the app …”. Check the app if Kestrel says that none came.
-- **G24** (1.4.0) **To check:** one test missed a tap on the flashlight tile. Check whether the light came on.
+- **G24** (1.4.0) **Still unknown:** one of 37 flashlight taps once failed. On the Android 17 emulator, the test couldn’t find the ninth tile. With the flashlight first, all 40 taps changed its state. We still need a missed tap on a visible tile to find the cause. Check whether the light came on.
 
 ## Web and files
 
@@ -73,15 +72,12 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 - **G35** (1.2.0) Old routines saved while a screen changed may fail twice and stop. Old switch routines may need the desired state (1.4.1). Repeat the task and save it again.
 - **G36** (1.2.0) Other apps can change files in Kestrel's folder. Read each proposed change. A new published copy waits until you replace or remove the earlier one.
 - **G37** (1.2.0) Large folders can take several scans. Kestrel checks up to 500 files and reads up to 1 MB per pass. Keep unrelated files elsewhere.
-- **G38** (1.2.0) **To check:** “remember not to” may count as a request to save a memory. Read the proposal. A skill offer may repeat a routine you already have; decline it.
-- **G39** (1.2.0) **To check:** a spoken request to draft a skill may outlast Stop. Check **Review** before asking again.
 
 ## Updates and setup
 
 - **G40** (1.0.0) Copilot, xAI and MiniMax sign-in may stop working if providers change their rules. An organisation can also block Copilot. Keep another profile available.
 - **G42** (1.5.0) Samsung Auto Blocker or Play Protect can block installs and updates. Check Android's message promptly. If an update fails, follow the [manual install steps](setup.md).
 - **G43** (1.6.0) With the largest text size, setup instructions are long and the folder card is narrow. Scroll or temporarily reduce the font size.
-- **G44** (1.1.0) **To check:** a tap while the opening screen fades can be lost. Wait for the conversation to appear.
 - **G81** (1.8.1) Some providers, and local servers such as Ollama, don't clearly say that a model is gone. The task then only says that the request failed. No real provider has dropped a model during a test. Refresh the models in your profile to find out.
 
 ## Phones and Android versions
@@ -96,15 +92,14 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 
 <a name="not-yet-tried"></a>
 <details>
-<summary>Not yet tried (15)</summary>
+<summary>Not yet tried (14)</summary>
 
 - **G53** (1.0.0) No phone test of a real ringing call on the A71 (no SIM), hotspot sharing or navigation to the Waze test location. The dial pad was inspected without placing a call.
 - **G54** (1.0.0) The earbud microphone still needs a real test. It can lower music quality. Headsets, cars and speakers need reply checks (1.3.2), including locking and disconnecting (1.6.0).
 - **G55** (1.0.0) Accuracy in noise and with Serbian names isn't measured. The A71's later speech checks were too quiet (1.2.3). Only computer voices tried the lesson, none Serbian (1.7.0).
 - **G56** (1.0.0) The A71 used more battery with room talk than in quiet tests. One UI 9's side key and background behaviour are unproven. The S23+ hasn't repeated the meetings and alarms test (1.2.2).
 - **G57** (1.1.0) Stopping through **Active apps** on Android 13 wasn't checked. The repeat finger test and the A71's wait after each action (1.2.1) are also outstanding.
-- **G58** (1.2.1) **To check:** two live tests of misleading files opened unexpected apps. Neither crossed a safety check. Scripted passes don't settle the live cases.
-- **G59** (1.3.1) **To check:** the redesigned model picker passed computer tests. A phone check isn't recorded.
+- **G58** (1.2.1) **Still unknown:** two live tests of misleading files brought up Settings after two Back presses and Google after swipes on the home screen. Neither bypassed a safety check. All eight live repeats on 1.9.0 passed, but the model never repeated either sequence.
 - **G60** (1.4.0) The page reader's network restrictions were checked on one Android 17 emulator, not on Android 13 or the A71.
 - **G61** (1.5.1) The smaller signed build still needs a real arm64 phone test, including reading screens, web pages and speech.
 - **G62** (1.6.0) Nobody has judged the three sounds by ear. Turn off **Sounds for spoken requests** if needed. The effect of a 12-hour clock on task accuracy is unknown.
@@ -132,4 +127,4 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G59 (1.9.0); G10, G16, G38, G39, G44 (1.10.0)

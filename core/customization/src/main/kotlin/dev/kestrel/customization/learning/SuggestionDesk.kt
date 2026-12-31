@@ -15,6 +15,8 @@ import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Privacy
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * What "Edit" on a suggestion gives Kestrel's editor (spec 22.8.1), by its kind: the file at [path] ([item] at its
@@ -113,7 +115,13 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
     override suspend fun offerSkill(signature: String, recording: Recording, conversation: String?): SuggestionRef? =
         store.writing { write -> ledger.propose(write, SkillOffers, listOf(SkillOfferDraft(signature, recording, conversation))).singleOrNull() }
 
-    override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging = store.writing { write -> DraftedSkills.stage(write, draft, offer) }
+    override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging {
+        val caller = currentCoroutineContext()
+        return store.writing { write ->
+            // The transaction does not suspend. Throw inside it to roll back both files and the offer together.
+            DraftedSkills.stage(write, draft, offer).also { caller.ensureActive() }
+        }
+    }
 
     override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome = store.writing { write -> ledger.answer(write, id, answer) }
 

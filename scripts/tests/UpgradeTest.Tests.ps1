@@ -306,6 +306,19 @@ Describe 'The memory of the update from 1.1.x' {
         $launcher = "Observation 1 $dot App: Pixel Launcher (com.google.android.apps.nexuslauncher) $dot Keyboard: hidden`n[1] ""Views"" @main"
     }
 
+    It 'reads the parts of the saved note before opening the fixture for the long transcript' {
+        $course = New-UpgradeModelCourse
+        $request = New-ChatRequest @('Read each part of my upgrade note then show the Views page of Kestrel fixtures') @('memory', 'open_app')
+        foreach ($part in 1..20) {
+            $reply = Get-UpgradeModelReply $request $course
+            $reply.Tool | Should -BeExactly 'memory'
+            $reply.Arguments.action | Should -BeExactly 'recall'
+            $reply.Arguments.query | Should -BeExactly "upgrade note part $part"
+            $course = Step-UpgradeModelCourse $course $reply
+        }
+        (Get-UpgradeModelReply $request $course).Tool | Should -BeExactly 'open_app'
+    }
+
     It 'opens the fixture app on its Views page, taps the check box once, and finishes once the box shows checked, with the route notes' {
         $course = New-UpgradeModelCourse
         $start = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page of Kestrel fixtures')) $course
@@ -498,7 +511,8 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScenario -From '1.7.1' -To '1.8.0' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.8.0' -To '1.8.1' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.8.1' -To '1.9.0' | Should -BeExactly 'customizations'
-        Get-UpgradeScenario -From '1.9.0' -To '1.9.1' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.9.0' -To '1.10.0' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.10.0' -To '1.10.1' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeNullOrEmpty
     }
 

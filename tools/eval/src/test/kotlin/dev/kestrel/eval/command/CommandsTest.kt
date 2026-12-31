@@ -49,7 +49,7 @@ class CommandsTest {
     @Test
     fun aDryCommandNeedsTheOwnersAvdOnlyWhenEveryTaskThatItNamesNeedsHisData() {
         val suite = Catalogue.suite(DeviceKind.EMULATOR, live = false).associateBy { it.name }
-        val tasks = listOf("brightness", "two-settings", "calendar-add", "maps-place", "photo-latest", "font-size").map(suite::getValue)
+        val tasks = listOf("brightness", "two-settings", "calendar-add", "maps-place", "photo-latest", "font-size", "timer").map(suite::getValue)
         assertEquals(listOf("photo-latest"), tasks.filter { it.ownerData }.map { it.name })
         assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks))
         assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks + suite.getValue("calendar-read")))
@@ -590,7 +590,7 @@ class CommandsTest {
     @Test
     fun listShowsEveryTaskOrThoseOfADevice() {
         assertEquals(Cli.EXIT_PASSED, fake.cli("list"))
-        assertEquals(73, fake.output.lines().count { it.startsWith("task=") })
+        assertEquals(75, fake.output.lines().count { it.startsWith("task=") })
         assertTrue(fake.output.contains("task=hotspot kind=d3 devices=kestrel-api37 dryRun=stand-in-hotspot.json_on_stand-in-hotspot rehearsal=setup-only"))
 
         fake.devices["R58N66RVD7Z"] = FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "", sdk = 33)

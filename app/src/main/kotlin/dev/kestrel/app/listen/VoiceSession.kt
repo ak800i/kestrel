@@ -93,6 +93,7 @@ internal class VoiceSession private constructor(
         scope = scope,
         recognitionContext = Dispatchers.Default.limitedParallelism(1),
         now = SystemClock::elapsedRealtime,
+        pendingInput = listener::pendingInput,
     )
 
     init {
@@ -112,7 +113,7 @@ internal class VoiceSession private constructor(
         set(value) {
             // Before the write: the pipeline's report of speech that the change brings must come after the drop, and the
             // call needs the recognition from before the change (VoiceSessionFailuresTest checks the order).
-            starts.recognitionChanged(pipeline.recognition, value)
+            if (!pipeline.capturing) starts.recognitionChanged(pipeline.recognition, value)
             pipeline.recognition = value
         }
 

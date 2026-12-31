@@ -78,7 +78,12 @@ internal class VoiceHooks(private val graph: AppGraph) {
         if (given != null) {
             if (event !is Event.Heard) throw HookError("only a transcript takes a tag; add --es event heard")
             val live = if (extras.containsKey(EXTRA_LIVE)) extras.getBoolean(EXTRA_LIVE, false) else null
-            tag(graph, given, event, taskOptions(extras.getString(EXTRA_MODEL), live, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_SESSION)))
+            val options = taskOptions(extras.getString(EXTRA_MODEL), live, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_SESSION))
+            val correction = extras.getString(DebugTaskWitness.AFTER_SEND_APPROVAL)
+            if (correction != null && (!emulator(Build.HARDWARE) || RoundCustomizations.OPTION !in options || correction.isBlank())) {
+                throw HookError("a correction needs an emulator evaluation session and a command")
+            }
+            tag(graph, given, event, if (correction == null) options else options + (DebugTaskWitness.AFTER_SEND_APPROVAL to correction))
         } else if (event is Event.Heard) {
             untagged(graph, event)
         }
@@ -340,7 +345,11 @@ internal class VoiceHooks(private val graph: AppGraph) {
             // Every input that a session heard through a clip microphone is the hooks' act (plan 7G).
             listening.inputs = { heard, heardBy, input -> tags.input(heard, input, clip = heardBy is ClipMicrophone) }
             graph.goalEnvironment.evidences = RoundEvidences()
-            graph.goalEnvironment.witnesses = { options -> DebugTaskWitness.open(options) }
+            graph.goalEnvironment.witnesses = { options ->
+                DebugTaskWitness.open(options) { words ->
+                    graph.listening.send(untagged(graph, Event.Heard("Kestrel, $words", named = true)))
+                }
+            }
             listening.steps = tags::onStep
         }
 

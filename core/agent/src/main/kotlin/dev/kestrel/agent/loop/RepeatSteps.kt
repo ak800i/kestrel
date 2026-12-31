@@ -66,6 +66,10 @@ internal class RepeatSteps(private val run: TaskRun) {
             covered = null
             offered = null
         }
+        if (record.stop == LoopStop.STEERING) {
+            if (record.handled.isEmpty()) throw SteeringGate.Withdrawn()
+            run.steering.awaitInput()
+        }
         val brief = if (call.effect == RowEffect.READ) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
         val start = when {
             call.from != LoopStart.HERE || call.effect == RowEffect.READ -> ""
@@ -298,7 +302,11 @@ internal class RepeatSteps(private val run: TaskRun) {
                 val pressed = now?.control
                 pressed != null && deletion(screen, pressed, now.index) == target.deletion
             }
-            val done = run.screenStep(AgentCall.Tap(number, call.reason, call.category), still)
+            val done = try {
+                run.screenStep(AgentCall.Tap(number, call.reason, call.category), still)
+            } catch (_: SteeringGate.Withdrawn) {
+                return LoopScreen.Acted(ran = false, LoopStop.STEERING)
+            }
             if (done.held != null || !done.executed) return LoopScreen.Acted(ran = false, LoopStop.PAUSED)
             return LoopScreen.Acted(ran = !done.failed, if (done.failed) LoopStop.REFUSED else null)
         }

@@ -356,14 +356,15 @@ class GoalRunner(
     }
 
     // The draft of offer [offer] after the owner's yes: what Kestrel says of it. The draft is the offer's one flight in
-    // [drafts] (review I2): a draft that the screen runs already is joined, with no second model call, and a stop of the round
-    // leaves it running. Its call goes to the draft's own log, never the round's (review I1). A draft that fails leaves the
+    // [drafts] (review I2): a draft that the screen runs already is joined, with no second model call, and Stop cancels
+    // either draft. Its call goes to the draft's own log, never the round's (review I1). A draft that fails leaves the
     // offer waiting.
     private suspend fun drafted(ready: RoundSetup.Ready, offer: String): String {
         val learning = ready.ports.guidance.learning
-        val staging = drafts.draft(offer) {
-            val wanted = learning.answer(offer, SuggestionAnswer.ACCEPT) as? SuggestionOutcome.DraftWanted ?: return@draft DraftStaging.Gone
+        val staging = drafts.draftForGoal(offer) {
+            val wanted = learning.answer(offer, SuggestionAnswer.ACCEPT) as? SuggestionOutcome.DraftWanted ?: return@draftForGoal DraftStaging.Gone
             val draft = maker(ready, RoutineMaker.logging(drafts.log(wanted.offer))).draft(wanted.recording, SkillDraft.taskId(wanted.offer))
+            currentCoroutineContext().ensureActive()
             draft?.let { learning.stageDraft(wanted.offer, it) }
         }
         return when (staging) {

@@ -39,6 +39,7 @@ enum class LoopStop(val wire: String) {
     BOUND("bound"),
     CANCELLED("cancelled"),
     PAUSED("paused"),
+    STEERING("new input arrived"),
     REFUSED("refused"),
     LIST_GONE("list-gone"),
 }

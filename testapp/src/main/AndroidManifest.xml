@@ -57,6 +57,9 @@
         <activity
             android:name=".ViewsActivity"
             android:exported="true" />
+        <activity
+            android:name=".SlowActivity"
+            android:exported="true" />
         <activity-alias
             android:name=".ViewsEntry"
             android:enabled="false"
@@ -109,6 +112,9 @@
             android:theme="@android:style/Theme.NoDisplay" />
         <activity
             android:name=".EditActivity"
+            android:exported="true" />
+        <activity
+            android:name=".ProgressActivity"
             android:exported="true" />
         <activity
             android:name=".SensitiveActivity"

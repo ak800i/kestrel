@@ -114,6 +114,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
             }
             val done = run.execute(call)
             run.replayed(done, started, index + 1)
+            if (!done.executed && !done.counted) return failed(ReplayFault.OWNER_SPOKE, "new input arrived before the action")
             if (!done.executed) return failed(ReplayFault.PAUSED, "the task was paused")
             // His words may change the wait or the task (spec 11.7), so the model gets them before anything else runs.
             if (run.ownerKeepsPhone) return failed(ReplayFault.OWNER_SPOKE, checkNotNull(done.last))

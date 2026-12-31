@@ -32,6 +32,14 @@ class AgentTextsTest {
     }
 
     @Test
+    fun aSpecificVerificationFailureReplacesTheOptimisticSummary() {
+        val warning = "I couldn't check that the new timer is running. Please check the clock."
+        val report = TaskReport(EndReason.UNVERIFIED, detail = warning, summary = "Your timer is running.", sends = listOf("Sent to My Notes."))
+
+        assertEquals("Sent to My Notes. $warning", AgentTexts.sentence(report, "Copilot"))
+    }
+
+    @Test
     fun anyOtherEndSaysItsReasonAndWhatTheTaskDid() {
         val stopped = TaskReport(EndReason.DECLINED, ledger = listOf("opened Viber", "typed the message", "scrolled down"))
         val failed = TaskReport(EndReason.PROVIDER, error = ProviderError.Timeout)

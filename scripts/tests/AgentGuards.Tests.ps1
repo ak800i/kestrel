@@ -28,19 +28,10 @@ Describe 'The watched module folders' {
     # CI of 2026-12-24 on Windows: Defender updated its own module in System32 during a proof, which then failed. Windows
     # services that folder itself, so the watch leaves it out; the edit hook still denies edits there.
     It 'watches no file of the module folder that Windows services itself' {
-        # The machine's other module folders hold gigabytes on a CI runner, which take minutes to read, and are left out.
-        $previous = $env:PSModulePath
-        $previousPrograms = $env:ProgramFiles
-        $env:PSModulePath = Join-Path $PSHOME 'Modules'
-        $env:ProgramFiles = Join-Path $TestDrive 'programs'
-        try {
-            foreach ($serviced in @(Get-ServicedModuleFolders)) {
-                Get-ModuleFolders | Should -Contain $serviced
-                @((Get-WatchedState -ModulesOnly).Keys | Where-Object { $_.StartsWith("$serviced$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) }) | Should -BeNullOrEmpty
-            }
-        } finally {
-            $env:PSModulePath = $previous
-            $env:ProgramFiles = $previousPrograms
+        Mock Get-WatchEnvironment { @{ ModulePath = $TestDrive; Documents = $TestDrive; Programs = $TestDrive } }
+        foreach ($serviced in @(Get-ServicedModuleFolders)) {
+            Get-ModuleFolders | Should -Contain $serviced
+            @((Get-WatchedState -ModulesOnly).Keys | Where-Object { $_.StartsWith("$serviced$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) }) | Should -BeNullOrEmpty
         }
         @(Get-ServicedModuleFolders).Count | Should -Be ([int](Test-KestrelWindows))
     }
@@ -72,17 +63,42 @@ Describe 'Agent guardrails' {
         $module = Join-Path $scratch 'modules'
         New-Item -ItemType Directory -Path $module | Out-Null
         $sentinel = Join-Path $module 'fake.psm1'
-        # Every proof and check reads each file of the watched module folders, and the machine's own take minutes on a CI
-        # runner, so the fixture has machine folders of its own.
+        [IO.File]::WriteAllText($sentinel, 'fixture')
+        $config = Join-Path $scratch '.gitconfig'
+        [IO.File]::WriteAllText($config, 'fixture')
+        # Each proof hashes the modules twice. Changing PSModulePath alone still includes the user's Documents
+        # folders and the full check also walks the user's home. Give the copied scripts their own locations.
+        Add-Content -LiteralPath "$bin\lib\Outside.ps1" -Value @'
+function Get-WatchEnvironment {
+    $fixture = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+    [pscustomobject]@{
+        ModulePath = Join-Path $fixture 'modules'
+        Documents = Join-Path $fixture 'documents'
+        Programs = Join-Path $fixture 'programs'
+        User = $fixture
+        AppData = Join-Path $fixture 'appdata'
+        Profiles = @()
+    }
+}
+'@
+        # The edit hook runs from the real checkout and must protect the fixture module too.
         $previous = $env:PSModulePath
-        $previousPrograms = $env:ProgramFiles
-        $env:PSModulePath = $module + [IO.Path]::PathSeparator + (Join-Path $PSHOME 'Modules')
-        $env:ProgramFiles = Join-Path $scratch 'programs'
+        $env:PSModulePath = $module + [IO.Path]::PathSeparator + $previous
     }
     AfterAll {
         $env:PSModulePath = $previous
-        $env:ProgramFiles = $previousPrograms
         Remove-Item -LiteralPath $scratch -Recurse -Force
+    }
+    It 'hashes only the fixture module for proofs and also its own configuration for the full check' {
+        . "$bin\lib\Host.ps1"
+        . "$bin\lib\Outside.ps1"
+        $modules = Get-WatchedState -ModulesOnly
+        $modules.ContainsKey($sentinel) | Should -BeTrue
+        $modules.Count | Should -Be 1
+        $all = Get-WatchedState
+        $all.ContainsKey($sentinel) | Should -BeTrue
+        $all.ContainsKey($config) | Should -BeTrue
+        $all.Count | Should -Be 2
     }
     It 'takes both aliases and refuses to release another job' {
         & $lock take avd:kestrel-api37 -Job first
@@ -299,9 +315,11 @@ Describe 'Agent guardrails' {
         git -C $root add -- 'sample file'
         [IO.File]::WriteAllText($sample, 'unstaged')
         $ps = Join-Path $root 'bad.ps1'
-        [IO.File]::WriteAllText($ps, "if (`n")
+        # Check that the analyzer sees the staged syntax error. A PowerShell 7 script needs no Windows
+        # compatibility profile, which otherwise loads in both fresh hook processes.
+        [IO.File]::WriteAllText($ps, "#Requires -Version 7`nreturn (1 ?? )`n")
         git -C $root add -- bad.ps1
-        [IO.File]::WriteAllText($ps, "return`n")
+        [IO.File]::WriteAllText($ps, "#Requires -Version 7`nreturn (1 ?? 2)`n")
         { Invoke-HookFixture } | Should -Throw '*bad.ps1*'
         git -C $root add -- bad.ps1
         foreach ($file in 'core/base/build.gradle.kts','core/base/src/a.kt','core/base/src/b.kt','build-logic/src/test.kt') {

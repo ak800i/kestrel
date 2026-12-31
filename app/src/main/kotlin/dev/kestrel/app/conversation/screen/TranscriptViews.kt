@@ -100,6 +100,7 @@ internal class TranscriptActions(
     val nowWall: () -> Long,
     val openReference: (GuidanceReference) -> Unit,
     val suggestions: TranscriptSuggestions = TranscriptSuggestions.NONE,
+    val openWork: (TranscriptItem.Work) -> Unit = { toggle(it.key) },
 )
 
 /**
@@ -176,7 +177,15 @@ private fun OpenTranscriptList(
     val held by open.cache.held.collectAsState()
     val form = LocalContext.current.clockForm
     var expanded by rememberSaveable(open.id.value, stateSaver = ExpandedKeys.Saver) { mutableStateOf(ExpandedKeys()) }
-    val built by produceState<TranscriptPage?>(null, window, held, expanded, records, continuedAtWall, endedAtWall, card, task, live, zone, form) {
+    var opening by remember(open) { mutableStateOf<TranscriptItem.Work?>(null) }
+    LaunchedEffect(open, opening) {
+        val work = opening ?: return@LaunchedEffect
+        if (open.pager.reveal(checkNotNull(work.loadAfter))) expanded = expanded.toggled(work.key)
+        opening = null
+    }
+    val built by produceState<TranscriptPage?>(null, window, held, expanded, opening, records, continuedAtWall, endedAtWall, card, task, live, zone, form) {
+        // Show the new window and the open steps together, never the tail of the work or a closed line in the new window.
+        if (opening != null) return@produceState
         val source = TranscriptSource(
             window.events, window.atStart, window.atEnd, window.outline, records, window.firstEventCommand, continuedAtWall, endedAtWall,
             expanded.keys.toSet(), held.details, held.failed, card, task, live, zone, form, { run, call -> host.screenshot(run, call) != null }, open.markdown,
@@ -197,6 +206,9 @@ private fun OpenTranscriptList(
             nowWall = nowWall,
             openReference = host.openReference,
             suggestions = host.suggestions,
+            openWork = { work ->
+                if (work.loadAfter == null) expanded = expanded.toggled(work.key) else opening = work
+            },
         )
     }
     if (!window.loaded || page == null) {
@@ -246,7 +258,7 @@ internal fun TranscriptList(
     // items held the conversation's end, which only then the list follows.
     val atEnd by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= list.layoutInfo.totalItemsCount - 1 } ?: true } }
     val endBefore = remember { Held(atConversationEnd) }
-    val following = atEnd && endBefore.value
+    val following = atEnd && endBefore.value && atConversationEnd
     SideEffect { endBefore.value = atConversationEnd }
     LaunchedEffect(newest) { if (following && items.isNotEmpty()) list.scrollToItem(items.lastIndex) }
     // The rows on the screen, whose details the cache keeps (spec 22.2.4).
@@ -283,17 +295,23 @@ internal fun TranscriptList(
         val index = places.getValue(moved.key)
         if (index > moved.index) list.requestScrollToItem(index, -moved.offset)
     }
-    // The steps that the owner closes from their end go from above it, so their line takes the end's place on the screen.
-    val closing = remember { Held<ClosedWork?>(null) }
+    // When opening changes the window, keep the tapped line in place. Closing from the end puts the line there instead.
+    val anchored = remember { Held<WorkPosition?>(null) }
+    val openWork: (TranscriptItem.Work) -> Unit = { work ->
+        inSight = emptyList()
+        anchored.value = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == work.key }?.let { WorkPosition(work.key, true, it.offset) }
+        actions.openWork(work)
+    }
     val closeWork: (TranscriptItem.WorkEnd) -> Unit = { end ->
-        closing.value = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == end.key }?.let { ClosedWork(end, it.offset) }
+        anchored.value = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == end.key }?.let { WorkPosition(end.work, false, it.offset) }
         acts.toggle(end.work)
     }
     SideEffect {
-        val closed = closing.value?.takeIf { items.none { item -> item.key == it.end.key } } ?: return@SideEffect
-        closing.value = null
-        val line = items.indexOfFirst { it.key == closed.end.work }
-        if (line >= 0) list.requestScrollToItem(line, -closed.offset)
+        val position = anchored.value ?: return@SideEffect
+        val line = items.indexOfFirst { it is TranscriptItem.Work && it.key == position.key && it.expanded == position.expanded }
+        if (line < 0) return@SideEffect
+        anchored.value = null
+        list.requestScrollToItem(line, -position.offset)
     }
     if (items.isEmpty()) {
         Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
@@ -304,7 +322,7 @@ internal fun TranscriptList(
         val onLink = askedLinks(actions.openLink)
         LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
             items(items.size, key = { items[it].key }, contentType = { items[it]::class }) { index ->
-                Item(items[index], index == 0, zone, actions, cardRow, onLink, closeWork) { cardInView }
+                Item(items[index], index == 0, zone, actions, cardRow, onLink, openWork, closeWork) { cardInView }
             }
         }
     }
@@ -325,8 +343,7 @@ private fun timeOf(wall: Long, zone: ZoneId): String = LocalContext.current.cloc
 // list's top it began.
 private class SeenItem(val key: String, val index: Int, val offset: Int)
 
-// The end of the steps that the owner closed there, and how far below the list's top it stood.
-private class ClosedWork(val end: TranscriptItem.WorkEnd, val offset: Int)
+private class WorkPosition(val key: String, val expanded: Boolean, val offset: Int)
 
 @Composable
 private fun Item(
@@ -336,6 +353,7 @@ private fun Item(
     actions: TranscriptActions,
     cardRow: @Composable (OwnerCard) -> Unit,
     onLink: (String) -> Unit,
+    openWork: (TranscriptItem.Work) -> Unit,
     closeWork: (TranscriptItem.WorkEnd) -> Unit,
     cardInView: () -> Boolean,
 ) {
@@ -345,7 +363,7 @@ private fun Item(
         is TranscriptItem.Continued -> Aside(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged.padding(top = 24.dp))
         is TranscriptItem.Ended -> Aside(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged.padding(top = 24.dp))
         is TranscriptItem.OwnerWords -> OwnerWords(item, zone, if (item.kind == OwnerLine.COMMAND) tagged.padding(top = if (first) 4.dp else 28.dp) else tagged.padding(vertical = 6.dp))
-        is TranscriptItem.Work -> WorkRow(item, actions.toggle, tagged)
+        is TranscriptItem.Work -> WorkRow(item, { if (item.expanded) actions.toggle(it) else openWork(item) }, tagged)
         is TranscriptItem.WorkEnd -> WorkEndRow(tagged) { closeWork(item) }
         is TranscriptItem.KestrelWords -> Box(tagged.padding(vertical = 6.dp).kestrelSays()) { MarkdownView(item.words.blocks, onLink, Modifier.fillMaxWidth()) }
         is TranscriptItem.KestrelQuestion -> Column(tagged.padding(vertical = 6.dp)) {
