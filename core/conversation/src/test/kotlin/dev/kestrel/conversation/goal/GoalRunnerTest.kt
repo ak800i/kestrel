@@ -883,6 +883,60 @@ class GoalRunnerTest {
         assertEquals(listOf("Should I save this as a skill?"), owner.asked.map { it.first })
     }
 
+    @Test
+    fun stopDuringTheSpokenDraftCancelsItsModelCallAndStagesNothing() = runTest {
+        val environment = offering(after = listOf(draftReply()))
+        val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
+        val release = CompletableDeferred<Unit>()
+        var calling = false
+        environment.beforeCall = { call ->
+            if (call == 3) {
+                calling = true
+                try {
+                    release.await()
+                } finally {
+                    calling = false
+                }
+            }
+        }
+        val owner = FakeOwner().apply { answers += Answer.Yes }
+        runner(environment).run(this, goal, plan(record()), owner)
+        runCurrent()
+        assertTrue(calling)
+
+        goal.cancel(EndReason.CANCELLED)
+        runCurrent()
+        val stillCalling = calling
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse("The model call continued after Stop", stillCalling)
+        assertTrue(environment.guidance.learning.staged.isEmpty())
+        assertNull(listener.ends.single().reply)
+        assertTrue(draftFailures.isEmpty())
+    }
+
+    @Test
+    fun stopAlsoCancelsTheScreenDraftThatTheSpokenYesJoined() = runTest {
+        val drafts = drafts()
+        val release = CompletableDeferred<Unit>()
+        val screen = async { drafts.draft(OFFER.id) { release.await(); DraftStaging.Staged("group-1", 2, "Screen's draft") } }
+        runCurrent()
+        val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
+        val owner = FakeOwner().apply { answers += Answer.Yes }
+        runner(offering(), drafts = drafts).run(this, goal, plan(record()), owner)
+        runCurrent()
+        assertEquals(1, owner.asked.size)
+
+        goal.cancel(EndReason.CANCELLED)
+        runCurrent()
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue("The shared draft survived Stop", screen.isCancelled)
+        assertNull(listener.ends.single().reply)
+    }
+
     // Plan 8H, behaviour 14: a draft that fails says so, is reported by its class, and leaves the offer waiting.
     @Test
     fun aDraftThatFailsSaysSoAndLeavesTheOffer() = runTest {

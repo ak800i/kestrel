@@ -10,6 +10,7 @@ import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.SkillDraft
 import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.customization.format.RoutineFormat
@@ -41,6 +42,8 @@ import dev.kestrel.privacy.crypto.KeystoreErasableKey
 import dev.kestrel.privacy.customizations.CustomizationArchiveStore
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.settings.SettingsStore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -105,6 +108,32 @@ class LearningStoreDeviceTest {
         assertEquals(DraftStaging.Gone, result)
         assertNull(desk.offerSkill("photo.task", recording, null))
         assertTrue(desk.pending().isEmpty())
+    }
+
+    @Test
+    fun stopInsideStagingRollsBackBothFilesAndKeepsTheOffer() = runBlocking {
+        var staging: Job? = null
+        val local = testStore(CustomizationContext.Owner, rows, { now }, newId = {
+            staging?.cancel()
+            UUID.randomUUID().toString()
+        })
+        val desk = SuggestionDesk(local)
+        val steps = listOf(RoutineStep("back"))
+        val recording = Recording("Do photos", steps, "photo.task")
+        val offer = desk.offerSkill("photo.task", recording, null)!!
+        val routine = Routine("photos", listOf("do photos"), emptyList(), steps, now)
+        val draft = SkillDraft("Photos", "Show photos.", "Open photos.", routine, "photo.task")
+
+        val job = launch {
+            // The first new candidate ID is allocated inside the transaction, after removing the offer.
+            staging = coroutineContext[Job]
+            desk.stageDraft(offer.id, draft)
+        }
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertEquals(0, local.view().pending.size)
+        assertEquals(listOf(offer.id), desk.pending().map { it.id })
     }
 
     // Behaviour 1 (spec 22.8.3; plan 8H, "Reading the owner's existing rows" and decision 10): a route line's row as an 8E
