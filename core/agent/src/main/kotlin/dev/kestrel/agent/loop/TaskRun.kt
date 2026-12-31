@@ -875,6 +875,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.Wait -> screenSteps.wait(call)
         is AgentCall.WaitForTime -> waits.forTime(call)
         is AgentCall.WaitForNotification -> waits.forNotification(call)
+        is AgentCall.WaitForScreen -> waits.forScreen(call)
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
@@ -1050,7 +1051,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The model's fields by ModelOutput's one rule, whose vault gives a value its one placeholder (spec 22.2.2).
         val parts = priced.response.message.parts.joinToString("; ") { part ->
             when (part) {
-                is AssistantPart.ToolCall -> "${part.name} ${ModelOutput.arguments(part.arguments, redactor)}"
+                is AssistantPart.ToolCall -> "${part.name} ${ModelOutput.arguments(part, redactor)}"
                 is AssistantPart.Text -> "text ${ModelOutput.text(part.text, redactor)}"
                 is AssistantPart.Reasoning -> "reasoning"
             }

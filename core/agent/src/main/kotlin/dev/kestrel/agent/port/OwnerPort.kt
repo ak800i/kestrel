@@ -111,8 +111,8 @@ enum class ConfirmEnd { YES, NO, TIMEOUT, INTERRUPTED }
 
 enum class HandOverEnd { CONTINUED, CANCELLED, EXPIRED, DONE_BY_ITSELF }
 
-/** What a task waits for (spec 11.7): a time that the owner named, or a notification, for at most a time. */
-enum class WaitFor { TIME, NOTIFICATION }
+/** What a task waits for (spec 11.7). Only a screen condition needs the same app to stay in front. */
+enum class WaitFor { TIME, NOTIFICATION, SCREEN }
 
 /**
  * A wait as the owner sees it: [words], "Waiting until 14:33", how many milliseconds are [left] of it now, and what it is

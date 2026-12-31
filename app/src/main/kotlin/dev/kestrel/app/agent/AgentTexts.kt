@@ -83,6 +83,7 @@ internal object AgentTexts {
         EndReason.AGENT_FREE -> "${report.detail ?: "The app in front"} is on your list of agent-free apps, so I won't act in it."
         EndReason.INTERRUPTED -> when (report.interruption) {
             Interruption.KESTREL_SCREEN -> "I stopped because Kestrel's own screen stayed in front."
+            Interruption.SCREEN_LOST -> "I could no longer watch that page."
             // Plan 7E: the conversation adds how to go on (design 10.6 of sub-project 7).
             Interruption.BACKGROUND_REFUSED -> ConversationTexts.BACKGROUND_REFUSED
             Interruption.TOUCH, null -> STOPPED

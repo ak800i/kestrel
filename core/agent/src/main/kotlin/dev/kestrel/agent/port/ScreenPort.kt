@@ -5,6 +5,7 @@ import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScrollMeasure
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The screen as the agent sees and moves it (design D1 of sub-project 5). `:app`'s `AppScreenPort` (plan 5B) implements
@@ -20,6 +21,9 @@ interface ScreenPort {
      * from before the capture while no event has reported a change yet.
      */
     suspend fun reread(): ScreenSnapshot?
+
+    /** Keep the display on during [block], supplying the screen's change counter. False if no watch was possible. */
+    suspend fun watchScreen(block: suspend (StateFlow<Long>) -> Unit): Boolean = false
 
     suspend fun act(action: ScreenAction): ActionOutcome
 

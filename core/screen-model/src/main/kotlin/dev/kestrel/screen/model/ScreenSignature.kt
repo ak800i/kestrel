@@ -40,11 +40,14 @@ object ScreenSignature {
     /** Two signatures at least this alike are the same screen (design D6 of sub-project 5). */
     const val SAME = 0.8
 
-    fun of(snapshot: ScreenSnapshot): Signature {
+    fun of(snapshot: ScreenSnapshot): Signature = of(snapshot, emptySet())
+
+    /** Compare what surrounds a label that may be added or removed, without changing any node's parent index. */
+    fun of(snapshot: ScreenSnapshot, excluding: Set<String>): Signature {
         val window = ScreenTree.frontWindow(snapshot) ?: return Signature(null, null, null, emptyList())
         val area = ScreenTree.visibleArea(snapshot, window)
         val counts = snapshot.elements.indices
-            .filter { snapshot.elements[it].windowId == window.id && !ScreenTree.insideScrollable(snapshot, it) }
+            .filter { snapshot.elements[it].windowId == window.id && snapshot.elements[it].key !in excluding && !ScreenTree.insideScrollable(snapshot, it) }
             .map { snapshot.elements[it] }
             .groupingBy { Triple(it.className, ScreenTree.idName(it.viewId), Region.of(it.bounds, area)) }
             .eachCount()

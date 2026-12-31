@@ -111,6 +111,9 @@
             android:name=".EditActivity"
             android:exported="true" />
         <activity
+            android:name=".ProgressActivity"
+            android:exported="true" />
+        <activity
             android:name=".SensitiveActivity"
             android:exported="true" />
         <activity

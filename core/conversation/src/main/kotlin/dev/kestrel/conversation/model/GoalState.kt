@@ -49,6 +49,7 @@ enum class GoalHold(val phase: GoalPhase, val resume: ResumeCause?) {
     LIMIT(GoalPhase.PAUSED_AT_LIMIT, ResumeCause.LIMIT),
     TOUCH(GoalPhase.INTERRUPTED, ResumeCause.INTERRUPTION),
     KESTREL_SCREEN(GoalPhase.INTERRUPTED, ResumeCause.INTERRUPTION),
+    SCREEN_LOST(GoalPhase.INTERRUPTED, ResumeCause.INTERRUPTION),
     RESTART(GoalPhase.INTERRUPTED, ResumeCause.RESTART),
     BACKGROUND_REFUSED(GoalPhase.INTERRUPTED, ResumeCause.INTERRUPTION),
     ;
@@ -63,6 +64,7 @@ enum class GoalHold(val phase: GoalPhase, val resume: ResumeCause?) {
             EndReason.PAUSED_AT_LIMIT -> LIMIT
             EndReason.INTERRUPTED -> when (report.interruption) {
                 Interruption.KESTREL_SCREEN -> KESTREL_SCREEN
+                Interruption.SCREEN_LOST -> SCREEN_LOST
                 Interruption.BACKGROUND_REFUSED -> BACKGROUND_REFUSED
                 Interruption.TOUCH, null -> TOUCH
             }

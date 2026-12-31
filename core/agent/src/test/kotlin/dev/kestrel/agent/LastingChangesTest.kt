@@ -174,7 +174,7 @@ class LastingChangesTest {
         val KINDS: Map<String, Kind> = mapOf(
             Kind.CHANGES to listOf(Tools.MEMORY, Tools.SET_ALARM, Tools.SET_TIMER, Tools.MEDIA_CONTROL, Tools.ADD_CONTACT, Tools.DELETE_CONTACT, Tools.MOVE_FILE, Tools.DELETE_FILE),
             Kind.OPENS to listOf(Tools.SHARE_MEDIA, Tools.CREATE_EVENT, Tools.COMPOSE_SMS, Tools.NAVIGATE, Tools.OPEN_FILE, Tools.INSTALL_APK),
-            Kind.WAITS to listOf(Tools.WAIT_FOR_TIME, Tools.WAIT_FOR_NOTIFICATION),
+            Kind.WAITS to listOf(Tools.WAIT_FOR_TIME, Tools.WAIT_FOR_NOTIFICATION, Tools.WAIT_FOR_SCREEN),
             Kind.SCREEN to listOf(
                 Tools.TAP, Tools.LONG_PRESS, Tools.TYPE_TEXT, Tools.SCROLL, Tools.SWIPE, Tools.BACK, Tools.HOME, Tools.OPEN_APP, Tools.OPEN_URL, Tools.OPEN_DEEP_LINK,
                 Tools.OPEN_SETTINGS, Tools.SET_SLIDER, Tools.REPEAT,

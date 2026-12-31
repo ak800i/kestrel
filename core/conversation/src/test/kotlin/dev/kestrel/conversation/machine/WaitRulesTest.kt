@@ -31,6 +31,22 @@ class WaitRulesTest : MachineTesting() {
 
     private fun timeUp(state: ConversationState): MachineStep = step(state, ConversationEvent.TimerEnded(Timer.WAIT, state.timers.wait))
 
+    private fun watching(state: ConversationState = acting()): MachineStep =
+        step(state, ConversationEvent.Dialogue(DialogueEvent.Waits(7, words, FIVE_MINUTES, WaitFor.SCREEN)))
+
+    @Test
+    fun onlyAScreenWaitIsInterruptedByATouchLockOrCallEvenAsItRegisters() {
+        val watch = watching().state
+        assertEquals(Interruption.TOUCH, step(watch, ConversationEvent.Touched).effect<ConversationEffect.InterruptGoal>().cause)
+        for (away in listOf(PhoneSignal.LOCKED, PhoneSignal.RINGING, PhoneSignal.CALL_ACTIVE)) {
+            for (interrupted in listOf(signal(watch, away), watching(signal(acting(), away).state))) {
+                assertTrue(interrupted.has<ConversationEffect.InterruptGoal>())
+                assertFalse(timeUp(interrupted.state).has<ConversationEffect.EndWait>())
+                assertTrue(step(interrupted.state, spoken(InputIntent.Stop)).has<ConversationEffect.CancelGoal>())
+            }
+        }
+    }
+
     @Test
     fun theOwnerUsesHisPhoneWhileTheGoalWaitsAndItGoesOnAtItsTime() {
         val began = waiting()

@@ -65,6 +65,19 @@ class WaitTasksTest {
     }
 
     @Test
+    fun theScreenTaskRequiresOneScreenWaitAndTheNewMarker() {
+        val task = checkNotNull(Catalogue.find("wait-screen")) { "missing screen task" }
+        val check = task.check.single { it.wire == "waited-for-screen" }
+        fun once(path: String) = check.passes(run.scope, HookAnswer("path=$path"))
+        assertTrue(once("wait_for_screen=3s,finish"))
+        assertFalse(once("wait_for_time=3s,finish"))
+        assertFalse(once("wait_for_screen~failed,finish"))
+        assertFalse(once("wait_for_screen=1s,wait_for_screen=2s,finish"))
+        assertTrue(ReplyHas in task.check)
+        assertEquals(Until.WAITING, (task.turns.first() as Turn.Say).until)
+    }
+
+    @Test
     fun theFixturePostsOnlyOnceTheTaskIsWaitingAndTheRestoreCancelsIt() {
         for (task in listOf("wait-message", "wait-download")) {
             val bench = TaskBench()

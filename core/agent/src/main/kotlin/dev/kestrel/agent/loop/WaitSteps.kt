@@ -2,6 +2,7 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.goal.OpenWait
 import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.port.Answer
@@ -14,6 +15,7 @@ import dev.kestrel.agent.port.WaitEnd
 import dev.kestrel.agent.port.WaitFor
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.cancelAndJoin
@@ -27,7 +29,7 @@ import java.time.temporal.ChronoUnit
 
 /**
  * The waits that the owner asked for (spec 11.4 and 11.7), with no model reply until they end: `wait_for_time` for a time that
- * [WaitTime] keeps, and `wait_for_notification` until a notification arrives, for at most such a time. A wait for a time of
+ * [WaitTime] keeps, `wait_for_screen` on the current page and `wait_for_notification` until a notification arrives. A wait for a time of
  * at most [HELD] keeps the screen, as an action does. During every other one he has his phone. When the time comes Kestrel
  * lets him finish typing, says that it goes on, opens the task's app again and reads the screen afresh ([takeBack]); after a
  * notification it does so only once a step needs the screen, since he may only want to hear of it. A run that goes on much too late asks
@@ -39,7 +41,7 @@ internal class WaitSteps(private val run: TaskRun) {
     private var waited = Duration.ZERO
 
     // The wait that ended by itself and left the owner his phone; null when his words ended it, which ask for the next step.
-    private var leftHim: Awaited? = null
+    private var leftHim: Awaited.Away? = null
 
     suspend fun forTime(call: AgentCall.WaitForTime): Done {
         val clock = run.ports.clock
@@ -66,6 +68,17 @@ internal class WaitSteps(private val run: TaskRun) {
         }
     }
 
+    suspend fun forScreen(call: AgentCall.WaitForScreen): Done {
+        val length = Duration.ofMinutes(call.minutes.toLong())
+        if (length > WaitTime.MAX) return Done(call.tool, Outcome.Failed("a task watches a screen for at most ${WaitTime.MAX_MINUTES} minutes. Do not wait in parts"))
+        if (tooMuch(length)) return Done(call.tool, Outcome.Failed(ENOUGH))
+        if (run.gate()) return run.paused(call.tool)
+        val watch = ScreenWatch(call, run.snapshot, run.settings, run.ports.screen)
+        watch.refusal()?.let { return Done(call.tool, Outcome.Failed(it)) }
+        val clock = run.ports.clock
+        return wait(call, Awaited.Screen(WaitTime.lasting(length, clock), clock, watch))
+    }
+
     private fun tooMuch(length: Duration): Boolean = waits == MAX_WAITS || waited + length > MAX_TOTAL
 
     private suspend fun wait(call: AgentCall, awaited: Awaited): Done {
@@ -78,7 +91,7 @@ internal class WaitSteps(private val run: TaskRun) {
         // The app that the model saw, because the owner may already use another one, as after his words ended an earlier wait.
         val front = run.frontApp()
         // While he has his phone already, a short wait leaves it to him too.
-        val held = left <= HELD && !run.ownerKeepsPhone
+        val held = awaited is Awaited.Time && left <= HELD && !run.ownerKeepsPhone
         val end = if (held) {
             run.limits.waiting { delay(time.left()) }
             WaitEnd.TIME
@@ -86,7 +99,7 @@ internal class WaitSteps(private val run: TaskRun) {
             run.waitForOwner {
                 run.ports.owner.whileWaiting(awaited.wait) { ended ->
                     coroutineScope {
-                        val announced = launch { if (waits == 1) run.status(announcement(awaited, left)) }
+                        val announced = launch { if (waits == 1 || awaited is Awaited.Screen) run.status(announcement(awaited, left)) }
                         ended.await().also { announced.cancelAndJoin() }
                     }
                 }
@@ -97,10 +110,12 @@ internal class WaitSteps(private val run: TaskRun) {
         waited += took
         run.path.waited(took.toSeconds())
         run.trace.waited(awaited.record(end))
-        if (!held) run.hadPhone()
+        run.hadPhone()
         run.ownerKeepsPhone = !held
         // He spoke to the task: his words come next.
         if (end == WaitEnd.SPOKE) return done(call, "the owner spoke during the wait, which had ${time.left() / MILLIS} seconds left, so it ended. Follow his words; wait again if the wait still holds")
+        if (awaited is Awaited.Screen) return screenResult(call, awaited.watch, end)
+        check(awaited is Awaited.Away)
         // How late it is because he was away; a pause from here on ends with his own "continue".
         val late = end != WaitEnd.GO_ON && awaited.late() > WaitTime.MUCH_TOO_LATE
         // At a time that he named he expects the next step. Of a notification, or that none came, he may only want to hear.
@@ -118,7 +133,22 @@ internal class WaitSteps(private val run: TaskRun) {
             takeBack(front, awaited.takeUnless { end == WaitEnd.GO_ON }, late)
         }
         val result = awaited.result(end)
-        return done(call, listOfNotNull(result.text, back).joinToString(". "), screen = true, kept = result.kept)
+        return done(call, listOfNotNull(result.text, back).joinToString(". "), after = run.fresh(), kept = result.kept)
+    }
+
+    private suspend fun screenResult(call: AgentCall, watch: ScreenWatch, end: WaitEnd): Done {
+        fun lost(): Nothing = throw Ended(EndReason.INTERRUPTED, RunCourse.OUTSIDE, interruption = Interruption.SCREEN_LOST)
+        if (holds()) lost()
+        run.takePhone()
+        if (holds()) lost()
+        val after = run.ports.screen.reread() ?: lost()
+        val matched = watch.confirmed(after) ?: lost()
+        val result = when {
+            end == WaitEnd.GO_ON -> "the owner ended the screen wait early; the condition was not confirmed"
+            matched -> "the screen condition was met. Check the new observation before acting. This step proves the condition only"
+            else -> "the screen wait timed out or the condition no longer holds. Tell the owner; do not act on it or wait again unless asked"
+        }
+        return done(call, result, after = after, kept = matched && end != WaitEnd.GO_ON)
     }
 
     /**
@@ -128,6 +158,9 @@ internal class WaitSteps(private val run: TaskRun) {
      */
     suspend fun takenBack(call: AgentCall): Done? {
         if (!run.ownerKeepsPhone || !needsScreen(call)) return null
+        if (call is AgentCall.WaitForScreen) {
+            return Done(call.tool, Outcome.Refused("the owner has the phone. Ask him to return to the page before watching it", rule = null))
+        }
         val back = takeBack(run.frontApp(), leftHim, late = false)
         leftHim = null
         val why = listOfNotNull("the screen that you saw is old, because the owner had his phone; nothing was done", back, "Choose again from this screen").joinToString(". ")
@@ -138,7 +171,7 @@ internal class WaitSteps(private val run: TaskRun) {
     // finish typing first and hears that the task goes on, or is asked when it is much too [late]. A lock or a call can come
     // at any point, above all in the minute for typing, so what covers his app waits for the gate both before and after the
     // conversation knows that the task has the phone: the first takes what came until then, the second what came just before.
-    private suspend fun takeBack(front: String?, awaited: Awaited?, late: Boolean): String? {
+    private suspend fun takeBack(front: String?, awaited: Awaited.Away?, late: Boolean): String? {
         val typing = awaited != null && !run.waitForOwner(::stopsTyping)
         val continued = holds()
         when {
@@ -163,12 +196,12 @@ internal class WaitSteps(private val run: TaskRun) {
     private fun needsScreen(call: AgentCall): Boolean =
         call.tool in Tools.NEEDS_SCREEN && !(call is AgentCall.Finish && run.sends.confirmed.isEmpty() && call.evidence.isNotEmpty() && call.evidence.all { it.target == null })
 
-    private suspend fun done(call: AgentCall, how: String, screen: Boolean = false, line: DataLine? = null, kept: Boolean = false): Done {
+    private fun done(call: AgentCall, how: String, after: ScreenSnapshot? = null, line: DataLine? = null, kept: Boolean = false): Done {
         val words = "$how. It is ${shown(run.ports.clock.now())} now."
         return Done(
             call.tool, outcome = line?.let { Outcome.DataOk(1) }, result = words, summary = "Step ${run.replies}: $words", last = how,
             data = line?.let { DataResultText.of(DataResult.Ok(listOf(it)), run.redactor, run.quoting) },
-            after = if (screen) run.fresh() else null, counted = false,
+            after = after, counted = false,
             // That nothing came is what the step read of the notifications, and evidence as they are.
             read = leftHim != null, proves = kept,
         )
@@ -212,7 +245,7 @@ internal class WaitSteps(private val run: TaskRun) {
 
     private fun announcement(awaited: Awaited, left: Duration): String = listOfNotNull(
         awaited.begins(),
-        "You can use your phone until then.".takeIf { left >= Awaited.A_MINUTE },
+        "You can use your phone until then.".takeIf { awaited is Awaited.Away && left >= Awaited.A_MINUTE },
         "Then I'll need your yes.".takeIf { run.safety.allowance.asksLater(run.settings.safety.mode) },
     ).joinToString(" ")
 
@@ -242,6 +275,7 @@ internal class WaitSteps(private val run: TaskRun) {
             val over = left.isNegative || left.isZero
             val stands = if (over) "which was ${WaitTime.words(left.abs())} ago" else "which is ${left.toSeconds()} seconds away"
             return when (wait.waitsFor) {
+                WaitFor.SCREEN -> "The goal was watching a screen until ${shown(end)} at most, $stands. The watch was interrupted. Check the screen afresh; do not assume the condition was met."
                 WaitFor.TIME -> "The goal was waiting until ${shown(end)}, $stands; ${if (over) "that wait is over" else "wait for the rest first"}."
                 WaitFor.NOTIFICATION ->
                     "The goal was waiting for a notification until ${shown(end)} at most, $stands. One may have come meanwhile: look with ${Tools.LIST_NOTIFICATIONS} first" +

@@ -85,6 +85,23 @@ class ConversationOwnerTest {
     }
 
     @Test
+    fun noScreenReadBeforeTheConversationHasTakenTheWatchAndEarlierPhoneSignals() = runTest {
+        takes = false
+        var read = false
+        val task = launch {
+            owner.whileWaiting(TimedWait("Watching this page", { 60_000 }, WaitFor.SCREEN) { read = true }) { it.await() }
+        }
+        runCurrent()
+        assertFalse("registration is still pending", read)
+        takes = true
+        owner.heard(events.single())
+        runCurrent()
+        assertTrue(read)
+        owner.endWait(1, WaitEnd.CAME)
+        task.join()
+    }
+
+    @Test
     fun aWaitThatEndsAtItsTimeStopsLooking() = runTest {
         var stopped = false
         val waits = launch {

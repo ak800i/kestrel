@@ -18,34 +18,40 @@ internal sealed class Awaited(val time: WaitTime, protected val clock: AgentCloc
     /** What Kestrel says as the wait begins. */
     abstract fun begins(): String
 
-    /** What happened as the wait ended by itself: "The time is up". */
-    abstract fun happened(): String
-
-    /** What Kestrel says before it takes the screen. */
-    abstract fun goingOn(): String
-
-    /** The question of a run that goes on much too late. */
-    abstract fun lateQuestion(): String
-
     /** The conversation's line of a wait that ended with [end]. */
     abstract fun record(end: WaitEnd): String
 
-    /** What the model reads of a wait that ended with [end], by itself or because the owner said to go on. */
-    abstract fun result(end: WaitEnd): Result
-
     class Result(val text: String, val kept: Boolean = false)
-
-    /** How long ago the wait ended by itself. */
-    abstract fun late(): Duration
 
     protected fun now(): String = clock.form.time(clock.now())
 
-    protected fun minutes(): String = WaitTime.words(late().truncatedTo(ChronoUnit.MINUTES))
+    /** The owner can leave the app during these waits. The task may need to bring it back later. */
+    sealed class Away(time: WaitTime, clock: AgentClock) : Awaited(time, clock) {
+        abstract fun happened(): String
 
-    protected fun lateByAMinute(): Boolean = late() >= A_MINUTE
+        abstract fun goingOn(): String
+
+        abstract fun lateQuestion(): String
+
+        abstract fun result(end: WaitEnd): Result
+
+        abstract fun late(): Duration
+
+        protected fun minutes(): String = WaitTime.words(late().truncatedTo(ChronoUnit.MINUTES))
+
+        protected fun lateByAMinute(): Boolean = late() >= A_MINUTE
+    }
+
+    class Screen(time: WaitTime, clock: AgentClock, val watch: ScreenWatch) : Awaited(time, clock) {
+        override val wait = TimedWait("Watching this page, ${time.until()} at most", time::left, WaitFor.SCREEN) { watch.await(time) }
+
+        override fun begins() = "I'll watch this page ${time.until()} at most. Please leave it open. The screen will stay on."
+
+        override fun record(end: WaitEnd) = "Watched the page until ${now()}"
+    }
 
     /** A time that the owner named, as a [clock time][ofDay] or a length. */
-    class Time(time: WaitTime, clock: AgentClock, private val ofDay: Boolean) : Awaited(time, clock) {
+    class Time(time: WaitTime, clock: AgentClock, private val ofDay: Boolean) : Away(time, clock) {
         override val wait = TimedWait("Waiting ${time.until()}", time::left)
 
         override fun begins(): String = "I'll go on ${time.at()}."
@@ -81,7 +87,7 @@ internal sealed class Awaited(val time: WaitTime, protected val clock: AgentCloc
      * the notification decides, whichever is first by its own time: what comes after the limit, while a lock or a call
      * still holds the wait's end back, changes nothing.
      */
-    class Notification(time: WaitTime, clock: AgentClock, private val watch: NotificationWatch, private val thing: String, private val quoted: (String) -> String) : Awaited(time, clock) {
+    class Notification(time: WaitTime, clock: AgentClock, private val watch: NotificationWatch, private val thing: String, private val quoted: (String) -> String) : Away(time, clock) {
         private var came: Arrival? = null
         private var lost = false
         private var unsure: String? = null

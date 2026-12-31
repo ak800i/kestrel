@@ -29,7 +29,7 @@ class ToolsTest {
                 "skill",
                 "list_alarms",
                 "repeat",
-                "wait_for_time", "wait_for_notification",
+                "wait_for_time", "wait_for_notification", "wait_for_screen",
                 "web_search", "web_fetch",
                 "list_files", "read_file", "open_file", "move_file", "delete_file", "install_apk",
             ),
