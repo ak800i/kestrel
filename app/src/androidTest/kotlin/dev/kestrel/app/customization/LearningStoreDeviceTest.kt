@@ -4,14 +4,19 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.guidance.RunUse
+import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.SkillDrafts
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.learning.LearningOperations
 import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.learning.PutBack
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.learning.UseLedger
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ChangeResult
@@ -79,6 +84,27 @@ class LearningStoreDeviceTest {
         context.deleteDatabase(name)
         KeystoreErasableKey.of(storeKey).erase()
         KeystoreErasableKey.of(settingsKey).erase()
+    }
+
+    @Test
+    fun savingARoutineBeforeDraftItUsesNoModel() = runBlocking {
+        val desk = SuggestionDesk(store)
+        val steps = listOf(RoutineStep("back"))
+        val recording = Recording("Do photos", steps, "photo.task")
+        val offer = desk.offerSkill("photo.task", recording, null)!!
+        store.skills.saveRoutine(Routine("photos", listOf("do photos"), emptyList(), steps, now))
+        var choices = 0
+        val drafting = SkillDrafting(
+            SkillDrafts(this, { error("No call to log") }, {}) { _, error -> throw error },
+            desk, store.skills.routineWrites, { null }, { choices++; null }, { Quoting.OFF }, { now },
+        )
+
+        val result = drafting.draft(offer.id)
+
+        assertEquals(0, choices)
+        assertEquals(DraftStaging.Gone, result)
+        assertNull(desk.offerSkill("photo.task", recording, null))
+        assertTrue(desk.pending().isEmpty())
     }
 
     // Behaviour 1 (spec 22.8.3; plan 8H, "Reading the owner's existing rows" and decision 10): a route line's row as an 8E

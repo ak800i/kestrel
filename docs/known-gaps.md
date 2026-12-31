@@ -1,6 +1,6 @@
 # Known gaps
 
-For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **Still unknown** means the evidence is incomplete.
+Since [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. The fixes listed under 1.9.1 are not released yet. Each number stays with its gap. The version is when we first knew about it, not necessarily when it began. **Still unknown** means the evidence is incomplete.
 
 | Group | Open | What to know in daily use |
 | --- | ---: | --- |
@@ -9,12 +9,12 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 | [Tasks and apps](#tasks-and-apps) | 14 | Use Standard (G13). Check important results yourself (G17). |
 | [Web and files](#web-and-files) | 7 | File names and balances can reach your AI provider (G29). |
 | [Calls](#calls) | 3 | Make emergency calls yourself (G32). |
-| [Routines and memory](#routines-and-memory) | 5 | Save old routines again if they stop working (G35). |
+| [Routines and memory](#routines-and-memory) | 4 | Save old routines again if they stop working (G35). |
 | [Updates and setup](#updates-and-setup) | 5 | Watch for Android's questions during installation (G42). |
 | [Phones and Android versions](#phones-and-android-versions) | 7 | Samsung can stop listening in the background (G46). |
 | [Not yet tried](#not-yet-tried) | 14 | Check where replies play before relying on a headset (G54). |
 | [Decided limits](#decided-limits) | 9 | Deleting files skips the trash (G70). |
-| **Total** | **77** | Includes two marked **Still unknown**. |
+| **Total** | **76** | Includes two marked **Still unknown**. |
 
 ## Voice and talking
 
@@ -73,7 +73,6 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 - **G35** (1.2.0) Old routines saved while a screen changed may fail twice and stop. Old switch routines may need the desired state (1.4.1). Repeat the task and save it again.
 - **G36** (1.2.0) Other apps can change files in Kestrel's folder. Read each proposed change. A new published copy waits until you replace or remove the earlier one.
 - **G37** (1.2.0) Large folders can take several scans. Kestrel checks up to 500 files and reads up to 1 MB per pass. Keep unrelated files elsewhere.
-- **G38** (1.2.0) Kestrel can offer a skill for a routine that you saved yourself. It checks for overlapping phrases only after the model has drafted the skill. Decline a duplicate offer to avoid spending credits.
 - **G39** (1.2.0) Stop cancels the spoken question about drafting a skill. Once you say yes and drafting starts, Stop ends the task but not the draft. Check **Review** before asking again. The skill still needs your approval.
 
 ## Updates and setup
@@ -131,4 +130,4 @@ For [Kestrel 1.9.0](release-notes/1.9.0.md), tagged 30 December 2026. Each numbe
 
 </details>
 
-Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G59 (1.9.0)
+Closed: G11, G73 (1.7.1); G23 (1.8.0); G5, G9, G41, G45 (1.8.1); G59 (1.9.0); G38 (1.9.1)
