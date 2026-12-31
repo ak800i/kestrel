@@ -1,0 +1,9 @@
+[
+  {
+    "packageName": "android",
+    "crashSuffix": "keeps stopping",
+    "unresponsiveSuffix": "isn't responding",
+    "waitId": "android:id/aerr_wait",
+    "waitLabel": "Wait"
+  }
+]

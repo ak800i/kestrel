@@ -14,6 +14,7 @@ import dev.kestrel.safety.PlayServices
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * What may be in front when the run looks at the screen (design D16, D20 and D24; design 10.2 of sub-project 7): Kestrel's
@@ -24,6 +25,7 @@ import kotlinx.coroutines.delay
 internal class FrontCheck(private val run: TaskRun) {
     // An app stopped and Kestrel went back; the next result says so.
     private var appStopped = false
+    private var waits = 0
 
     /** Whether an app stopped since the last call, which the next result names; the note is taken once. */
     fun takeAppStopped(): Boolean = appStopped.also { appStopped = false }
@@ -78,13 +80,22 @@ internal class FrontCheck(private val run: TaskRun) {
     suspend fun checked(snapshot: ScreenSnapshot): ScreenSnapshot {
         var current = snapshot
         var checks = 0
-        while (checks < CHECKS) {
+        while (true) {
             current = pastKestrel(current) { run.fresh() }
             val front = ScreenTree.frontWindow(current)?.packageName
+            val dialog = AppErrorDialog.read(current)
             when {
                 run.settings.agentFree.isAgentFree(front) -> throw Ended(EndReason.AGENT_FREE, RunCourse.OUTSIDE, detail = run.label(front) ?: front)
+                dialog is AppErrorDialog.Unresponsive -> {
+                    current = if (run.gate()) run.fresh() else waitForApp(dialog)
+                    continue
+                }
+                checks == CHECKS -> {
+                    if (PlayServices.handsOver(current) || dialog != null) throw Ended(EndReason.STUCK, RunCourse.OUTSIDE)
+                    return current
+                }
                 PlayServices.handsOver(current) -> run.handOverOnly(HandOver.of(HandOverKind.PLAY_SERVICES))
-                crashed(current) -> {
+                dialog == AppErrorDialog.Crash -> {
                     // Back acts on the screen, so it passes the pause gate first (D2; plan 7E). A gate that held the run
                     // is no check: the screen, which may have changed meanwhile, is read again, and every check is kept.
                     if (run.gate()) {
@@ -99,12 +110,23 @@ internal class FrontCheck(private val run: TaskRun) {
             checks++
             current = run.fresh()
         }
-        // The screen after the last round is checked too: it is never observed while it shows one of these.
-        current = pastKestrel(current) { run.fresh() }
-        val front = ScreenTree.frontWindow(current)?.packageName
-        if (run.settings.agentFree.isAgentFree(front)) throw Ended(EndReason.AGENT_FREE, RunCourse.OUTSIDE, detail = run.label(front) ?: front)
-        if (PlayServices.handsOver(current) || crashed(current)) throw Ended(EndReason.STUCK, RunCourse.OUTSIDE)
-        return current
+    }
+
+    private suspend fun waitForApp(dialog: AppErrorDialog.Unresponsive): ScreenSnapshot {
+        val stopped = Ended(EndReason.NOT_RESPONDING, RunCourse.OUTSIDE)
+        if (waits >= MAX_WAITS) throw stopped
+        val action = dialog.waitAction() ?: throw stopped
+        waits++
+        run.ports.screen.act(action)
+        // A stale snapshot of the same dialog is not a second request to wait.
+        return withTimeoutOrNull(DISMISS_MILLIS) {
+            var next = run.fresh()
+            while ((AppErrorDialog.read(next) as? AppErrorDialog.Unresponsive)?.window == dialog.window) {
+                delay(100)
+                next = run.fresh()
+            }
+            next
+        } ?: throw stopped
     }
 
     /**
@@ -127,19 +149,12 @@ internal class FrontCheck(private val run: TaskRun) {
 
     private fun kestrelStayed(): Ended = Ended(EndReason.INTERRUPTED, RunCourse.OUTSIDE, interruption = Interruption.KESTREL_SCREEN)
 
-    private fun crashed(snapshot: ScreenSnapshot): Boolean {
-        val system = snapshot.windows.filter { it.packageName == ANDROID }.map { it.id }.toSet()
-        val texts = snapshot.windows.filter { it.id in system }.mapNotNull { it.title } +
-            snapshot.elements.filter { it.windowId in system }.mapNotNull { it.label }
-        return texts.any { CRASHED.containsMatchIn(it) }
-    }
-
     override fun toString(): String = "FrontCheck(appStopped=$appStopped)"
 
     private companion object {
         const val CHECKS = 3
         const val MOVE_SEEN_MILLIS = 250L
-        const val ANDROID = "android"
-        val CRASHED = Regex("""(isn't responding|keeps stopping)$""")
+        const val MAX_WAITS = 2
+        const val DISMISS_MILLIS = 2_000L
     }
 }

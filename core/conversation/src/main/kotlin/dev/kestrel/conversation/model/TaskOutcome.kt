@@ -17,7 +17,7 @@ enum class TaskOutcome {
             EndReason.CANCELLED, EndReason.DECLINED, EndReason.HAND_OVER_EXPIRED, EndReason.STOPPED_AT_LIMIT, EndReason.PAUSED_AT_LIMIT,
             EndReason.INTERRUPTED, EndReason.PAUSED_TOO_LONG,
             -> STOPPED
-            EndReason.FAILED_BY_MODEL, EndReason.STUCK, EndReason.INVALID_CALLS, EndReason.PROVIDER, EndReason.NO_PROFILE, EndReason.NO_SCREEN,
+            EndReason.FAILED_BY_MODEL, EndReason.STUCK, EndReason.NOT_RESPONDING, EndReason.INVALID_CALLS, EndReason.PROVIDER, EndReason.NO_PROFILE, EndReason.NO_SCREEN,
             EndReason.AGENT_FREE, EndReason.TEST_MODE, EndReason.CONTEXT_TOO_SMALL, EndReason.MODEL_UNUSABLE, EndReason.KESTREL_ERROR,
             -> COULD_NOT
         }

@@ -47,6 +47,7 @@ object EndReasonWords : FixedWords<EndReason>("EndReason", EndReason.entries, { 
         EndReason.PAUSED_AT_LIMIT -> "paused-at-limit"
         EndReason.INTERRUPTED -> "interrupted"
         EndReason.STUCK -> "stuck"
+        EndReason.NOT_RESPONDING -> "not-responding"
         EndReason.INVALID_CALLS -> "invalid-calls"
         EndReason.PROVIDER -> "provider"
         EndReason.NO_PROFILE -> "no-profile"

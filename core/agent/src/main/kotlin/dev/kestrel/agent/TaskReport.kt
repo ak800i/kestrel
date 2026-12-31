@@ -27,6 +27,7 @@ enum class EndReason {
      */
     INTERRUPTED,
     STUCK,
+    NOT_RESPONDING,
     INVALID_CALLS,
     PROVIDER,
     NO_PROFILE,

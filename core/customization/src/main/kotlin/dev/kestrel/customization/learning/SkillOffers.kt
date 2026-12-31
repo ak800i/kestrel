@@ -3,6 +3,8 @@ package dev.kestrel.customization.learning
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.Recording
+import dev.kestrel.agent.memory.RoutineMatcher
+import dev.kestrel.customization.skills.SkillOperations
 import dev.kestrel.customization.store.CandidateKind
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Origin
@@ -48,13 +50,20 @@ internal object SkillOffers : SuggestionKindRules<SkillOfferDraft, RowCodec.Skil
             val known = (waiting + offers).any { it.signature == draft.signature }
             if (known || fingerprint in rejected || fingerprint in made || fingerprint in drafting) continue
             val recording = draft.recording
+            if (covered(write.read, recording.request)) continue
             offers += RowCodec.SkillOffer(write.newId(), draft.signature, draft.conversation, recording.request, recording.steps, write.read.now)
         }
         return offers
     }
 
-    override fun accept(write: StoreWrite, waiting: RowCodec.SkillOffer): SuggestionOutcome =
-        SuggestionOutcome.DraftWanted(waiting.id, Recording(waiting.request, waiting.steps, waiting.signature), waiting.conversation)
+    override fun accept(write: StoreWrite, waiting: RowCodec.SkillOffer): SuggestionOutcome {
+        // The owner may have saved a routine since the offer, without adding a signature to the ledger.
+        if (covered(write.read, waiting.request)) return SuggestionOutcome.Gone
+        return SuggestionOutcome.DraftWanted(waiting.id, Recording(waiting.request, waiting.steps, waiting.signature), waiting.conversation)
+    }
+
+    private fun covered(read: Decoded, request: String): Boolean =
+        SkillOperations.routines(read).any { (_, routine) -> routine.phrasings.any { RoutineMatcher.overlaps(request, it) } }
 
     override fun edit(write: StoreWrite, waiting: RowCodec.SkillOffer): SuggestionEdit? = null
 

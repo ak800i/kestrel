@@ -78,6 +78,24 @@ class SkillOffersTest {
 
     private suspend fun offers(): RowCodec.SkillOffers? = rows.read { tables -> tables.usage(UsageIds.SKILL_OFFERS)?.payload?.let(RowCodec::skillOffers) }
 
+    @Test
+    fun aSavedRoutineCoversTheRecordedWordsEvenWithoutAMadeSignature() = runTest {
+        store.skills.saveRoutine(routine())
+
+        assertNull(offered())
+        val other = recording.copy(request = "Open fixtures")
+        assertNotNull(desk.offerSkill(SIGNATURE, other, null))
+    }
+
+    @Test
+    fun savingARoutineAfterTheOfferPreventsTheDraftRequest() = runTest {
+        val offer = offered()!!
+        store.skills.saveRoutine(routine())
+
+        assertEquals(SuggestionOutcome.Gone, desk.answer(offer.id, SuggestionAnswer.ACCEPT))
+        assertTrue(desk.pending().isEmpty())
+    }
+
     // 5. An offer in the full scope is stored with its task and asks the fixed question, which holds no model text.
     @Test
     fun anOfferIsStoredWithItsTaskAndAsksTheFixedQuestion() = runTest {

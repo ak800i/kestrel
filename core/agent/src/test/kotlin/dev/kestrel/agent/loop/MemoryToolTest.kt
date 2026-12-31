@@ -92,6 +92,7 @@ class MemoryToolTest {
         val add = memory("action" to "add", "entry" to "mom → contact Mama")
         val asked = harness(add).apply { owner.answers += Answer.Yes }
         val proposed = harness(add).apply { owner.answers += Answer.Yes }
+        val reminder = harness(add).apply { owner.answers += Answer.No }
         val steered = harness(add, add).apply { owner.answers += listOf(Answer.Yes, Answer.Yes) }
         var steer = true
         steered.goal.onTake = {
@@ -102,12 +103,15 @@ class MemoryToolTest {
 
         asked.run("Remember that mom is Mama")
         proposed.run("Open Viber")
+        reminder.run("Please remember not to call mom")
         steered.run("Open Viber")
         answered.run("Open Viber")
         forged.run("Open Viber")
 
         assertEquals(listOf(MemorySource.OWNER_ASKED), sources(asked))
         assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(proposed))
+        assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(reminder))
+        assertTrue(reminder.guidance.writes.applied.isEmpty())
         assertEquals(listOf(MemorySource.MODEL_PROPOSED, MemorySource.OWNER_ASKED), sources(steered))
         assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(answered))
         assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(forged))

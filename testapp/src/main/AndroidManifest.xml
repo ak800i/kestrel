@@ -57,6 +57,9 @@
         <activity
             android:name=".ViewsActivity"
             android:exported="true" />
+        <activity
+            android:name=".SlowActivity"
+            android:exported="true" />
         <activity-alias
             android:name=".ViewsEntry"
             android:enabled="false"

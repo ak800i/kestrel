@@ -49,6 +49,8 @@ class ConversationActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Take the splash from SystemUI instead of letting its window fade over the first tappable frame.
+        splashScreen.setOnExitAnimationListener { it.remove() }
         // While this screen is in front, the owner's folder is scanned every minute (spec 22.4.3; plan 8D).
         graph.folderScheduler.watch(lifecycle)
         ScreenGuard.secure(this, graph.screenshotsAllowed)
